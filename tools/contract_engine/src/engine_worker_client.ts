@@ -1,3 +1,4 @@
+import {protocol ,installedCohort,verifyCohortScript,type RuntimeCohort} from './worker_response';
 import {join} from 'node:path';
 import {Worker} from 'node:worker_threads';
 import {SourceError,sourceErrorKind,type Range} from './document';
@@ -23,16 +24,19 @@ type Pending={resolve:(value:Record<string,unknown>)=>void;reject:(error:Error)=
 export class EngineWorkerClient {
     private readonly capture:Record<string,unknown>;
     private readonly captureBytes:number;
+    private readonly cohort:RuntimeCohort;
+    get runtimeIdentity():string{return this.cohort.identity;}
     constructor(capture:Record<string,unknown>){
         this.captureBytes=Buffer.byteLength(JSON.stringify(capture));
         if(this.captureBytes>maximumFrame)throw new SourceError('limit.request','The native validation capture exceeds 64 MiB');
         this.capture=structuredClone(capture);
+        this.cohort=installedCohort(__dirname);
     }
     private serial=0n;
     private closed=false;
     private readonly pending=new Map<string,Pending>();
     private readonly dispatcher=new WorkerDispatcher(
-        request=>new Worker(join(__dirname,'engine.cjs'),{workerData:{streaming:request.method.startsWith('responseStream'),capture:this.capture},resourceLimits:{maxOldGenerationSizeMb:512,stackSizeMb:8}}),
+        request=>{const path=join(__dirname,'engine.cjs');verifyCohortScript(this.cohort,'engine.cjs',path);return new Worker(path,{workerData:{streaming:request.method.startsWith('responseStream'),capture:this.capture},resourceLimits:{maxOldGenerationSizeMb:512,stackSizeMb:8}});},
         payload=>this.reply(payload),
         (id,code,message)=>this.finish(id,undefined,this.pending.get(id)?.stopped??new SourceError(code,message)),maximumFrame);
 
@@ -60,7 +64,7 @@ export class EngineWorkerClient {
         let value:unknown;
         try {value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(payload));}
         catch {this.failProtocol();return;}
-        if(!record(value)||value.protocol!==1||typeof value.id!=='string'||!this.pending.has(value.id)){this.failProtocol();return;}
+        if(!record(value)||value.protocol!==protocol||typeof value.id!=='string'||!this.pending.has(value.id)){this.failProtocol();return;}
         if(value.ok===true&&record(value.result))this.finish(value.id,value.result);
         else if(value.ok===false){
             const error=engineFailure(value.error);

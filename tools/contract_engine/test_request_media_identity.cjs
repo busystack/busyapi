@@ -15,12 +15,12 @@ for(const version of versions)for(const format of ['json','yaml'])for(const mult
  const {input,selected,other,text}=packet(version,format,multipart),plan=requestOperation(input);
  const sources=plan.requestBody.content.map(item=>item.mediaType);assert.deepEqual(sources,[other,selected]);
  const args={...input,mediaType:selected,parts:multipart?['payload']:['note'],choices:multipart?{payload:'application/json'}:{},files:[]};
- const result=requestFormMediaTypes(args);assert.equal(result.identity,plan.identity);
+ const result=requestFormMediaTypes(args);
  if(multipart){
   assert.equal(result.types.payload,'application/json');
   const first=requestFormMediaTypes({...args,mediaType:other,choices:{payload:'text/plain'}});assert.equal(first.types.payload,'text/plain');
   const encoding=await requestMultipartEncoding({...input,mediaType:selected,parts:[{name:'payload',kind:'other'}],files:[]});
-  assert(encoding.parts.payload.other);assert.equal(encoding.identity,plan.identity);
+  assert(encoding.parts.payload.other);
  }else{assert.deepEqual(Object.keys(result.types),[]);assert.deepEqual(result.files,[]);}
  const nonAuthored=selected.toUpperCase();
  assert.throws(()=>requestFormMediaTypes({...args,mediaType:nonAuthored}),error=>error.code==='mock.content-type.ambiguous'&&error.kind==='unsupported');

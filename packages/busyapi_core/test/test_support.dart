@@ -19,6 +19,23 @@ String get fixtureDirectory =>
     p.join(repositoryRoot, 'build/test-runtime');
 String get runtimeNode => p.join(testBundle, 'libexec/busyapi/node');
 String get runtimeHelper => p.join(testBundle, 'libexec/busyapi/engine.cjs');
+/// Controlled transport fixtures use the same actual four-file admission as
+/// packaged runtimes. Unused worker entries are explicit inert fixture bytes.
+Future<void> writeEngineFixtureInventory(File helper) async {
+  final directory = helper.parent;
+  final files = <String, String>{};
+  for (final name in ['engine.cjs', 'conversion-worker.cjs', 'policy-worker.cjs', 'mock-server.cjs']) {
+    final file = name == 'engine.cjs' ? helper : File(p.join(directory.path, name));
+    if (!await file.exists()) await file.writeAsString('// Unused controlled worker fixture.\n');
+    files[name] = sha256.convert(await file.readAsBytes()).toString();
+  }
+  await File(p.join(directory.path, 'build.json')).writeAsString(jsonEncode({
+    'version': 1, 'node': '24.15.0', 'runtimeEntrypoints': files.keys.toList(),
+    'helperSha256': files['engine.cjs'], 'conversionHelperSha256': files['conversion-worker.cjs'],
+    'policyHelperSha256': files['policy-worker.cjs'], 'mockHelperSha256': files['mock-server.cjs'],
+  }));
+}
+
 /// Assert a successful source publication through the same journalled publisher
 /// used by desktop and CLI. Failure/partial-outcome tests inspect that publisher
 /// directly so its honest receipts remain part of their assertions.

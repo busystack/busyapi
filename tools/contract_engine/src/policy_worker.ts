@@ -1,3 +1,4 @@
+import {protocol} from './worker_response';
 import {createRequire} from 'node:module';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -19,7 +20,7 @@ void process.stderr;
 const keepAlive=setInterval(()=>{},1000);
 let bytes=Buffer.alloc(0),submitted=false;
 const reply=(request:any,result:any)=>{
-    const payload=Buffer.from(JSON.stringify({protocol:1,id:request.id,snapshot:request.params?.snapshot,...result}));
+    const payload=Buffer.from(JSON.stringify({protocol,id:request.id,snapshot:request.params?.snapshot,...result}));
     if(payload.length>maxFrame)process.exit(2);
     const header=Buffer.alloc(4);header.writeUInt32BE(payload.length);
     output.write(Buffer.concat([header,payload]),error=>{clearInterval(keepAlive);process.exit(error?2:0);});
@@ -35,7 +36,7 @@ process.stdin.once('end',async()=>{
     try {
         if(process.versions.node!=='24.15.0'||bytes.length<6||bytes.readUInt32BE(0)!==bytes.length-4)throw Error();
         request=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(4)));bytes=Buffer.alloc(0);
-        if(request?.protocol!==1||typeof request.id!=='string'||request.method!=='govern'||typeof request.params?.snapshot!=='string')throw Error();
+        if(request?.protocol!==protocol||typeof request.id!=='string'||request.method!=='govern'||typeof request.params?.snapshot!=='string')throw Error();
         phase='assets';
         const isolation=requireNative(join(__dirname,'policy-isolation.node'));
         // These threads inherit the launcher's pre-exec Landlock restrictions.

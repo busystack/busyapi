@@ -21,6 +21,16 @@ async function exchange(input,chunks,end=true) {
   assert.equal(JSON.stringify(input.resources),original);assert(!Object.hasOwn(last,'state'));return {...last,records};
  }finally{await responseStreamClose({stream});}
 }
+test('a stream transfers its actual evaluator attribution once and continuations retain only owned evidence',async()=>{
+ const stream='attribution-once',initial=await responseStreamOpen({...capture('application/x-ndjson'),stream});
+ try{
+  for(const name of ['producer','producerVersion','configuration'])assert.equal(typeof initial[name],'string');
+  const chunk=await responseStreamChunk({stream,text:Buffer.from('1\n').toString('base64'),end:false});
+  assert.equal(chunk.stream,stream);assert.equal(chunk.snapshot,initial.snapshot);assert.equal(chunk.identity,initial.identity);
+  assert.equal(chunk.records[0].data,'1');assert.equal(chunk.records[0].valid,true);
+  for(const name of ['producer','producerVersion','configuration','revision','version'])assert(!Object.hasOwn(chunk,name));
+ }finally{assert.deepEqual(await responseStreamClose({stream}),{stream,closed:true});}
+});
 for(const version of ['2.0','3.0.0','3.0.1','3.0.2','3.0.3','3.0.4','3.1.0','3.1.1','3.1.2','3.2.0','3.2.1'])for(const yaml of [false,true])for(const type of ['application/jsonl','application/x-ndjson','application/json-seq','application/example+json-seq'])test(`${version} ${yaml?'YAML':'JSON'} ${type} captured records precede complete-content proof`,async()=>{
  const seq=type.endsWith('json-seq'),wire=Buffer.from(seq?'\x1e9007199254740993\n\x1e-1\n':'9007199254740993\n-1\n'),input=capture(type,{version,yaml});
  const live=await exchange(input,[wire.subarray(0,seq?18:17),wire.subarray(seq?18:17)],false);

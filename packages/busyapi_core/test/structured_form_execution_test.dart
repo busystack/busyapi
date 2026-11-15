@@ -159,18 +159,51 @@ class _DelayedFormEngine extends EngineProcess {
   }
 }
 
+class _FormProtocolEngine extends EngineProcess {
+  _FormProtocolEngine() : super(executable: runtimeNode, helper: runtimeHelper);
+  late Map<String, dynamic> data;
+  @override
+  Future<Map<String, dynamic>> request(
+    String method,
+    Map<String, Object?> params, {
+    String? requestId,
+  }) async {
+    final result = await super.request(method, params, requestId: requestId);
+    if (method == 'requestInputPreparation') {
+      data = Map<String, dynamic>.from((result['body'] as Map)['data'] as Map);
+    }
+    return result;
+  }
+}
+
 void main() {
   test('exact form protocol rejects missing nulls and rounded numeric projections and freezes data', () async {
-    final engine = EngineProcess(
-      executable: runtimeNode,
-      helper: runtimeHelper,
-    );
+    final directory = await Directory.systemTemp.createTemp('busyapi-form-protocol-');
+    addTearDown(() => directory.delete(recursive: true));
+    final source = File('${directory.path}/api.json');
+    await source.writeAsString(jsonEncode({
+      'swagger': '2.0', 'info': {'title': 'Form protocol', 'version': '1'},
+      'host': '127.0.0.1:1', 'schemes': ['http'],
+      'paths': {'/form': {'post': {
+        'consumes': ['application/x-www-form-urlencoded'],
+        'parameters': [{'name': 'n', 'in': 'formData', 'type': 'number'}],
+        'responses': {'204': {'description': 'Empty'}},
+      }}},
+    }));
+    final engine = _FormProtocolEngine();
     addTearDown(engine.close);
+    final project = await BusyProject.open(source.path, engine);
+    addTearDown(project.close);
+    final plan = await project.prepareRequest(source.uri.toString(),
+      resource: source.uri.toString(), pointer: '/paths/~1form/post');
+    addTearDown(plan.close);
     const input = '{"n":$_large,"nil":null,"nested":{"n":$_large}}';
-    final result = await engine.request('requestFormDataValues', {
-      'text': input,
-    });
-    final data = RequestFormData.fromJson(result, input);
+    final prepared = await const ContractRequestBuilder().prepareInputs(plan,
+      OperationRequestDraft(planIdentity: plan.identity,
+        body: const RequestBodyDraft.formValue(json: input)));
+    addTearDown(prepared.close);
+    final result = engine.data;
+    final data = RequestFormData.fromJson(result);
     expect(data.fields['n']!.kind, RequestDataKind.number);
     expect(data.fields['n']!.value, _large);
     expect(data.fields['nil']!.kind, RequestDataKind.nullValue);
@@ -190,7 +223,7 @@ void main() {
         fields[0]['value'] = '900719925474099300000000000000000000';
       if (fault == 'wrong-number-kind') fields[0]['value'] = 1;
       expect(
-        () => RequestFormData.fromJson(changed, input),
+        () => RequestFormData.fromJson(changed),
         throwsA(
           isA<CoreFailure>().having(
             (failure) => failure.code,

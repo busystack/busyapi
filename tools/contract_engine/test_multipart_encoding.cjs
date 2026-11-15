@@ -19,7 +19,6 @@ function packet(version,format='json'){
 for(const version of ['3.0.0','3.0.4','3.1.0','3.1.2','3.2.0','3.2.1'])for(const format of ['json','yaml'])test(`${version} ${format} resolves native implicit, explicit and referenced transfer encodings`,async()=>{
  const input=packet(version,format),before=input.resources.map(value=>value.text);
  const result=await requestMultipartEncoding(input);
- assert.equal(result.snapshot,input.snapshot);assert.match(result.identity,/^[0-9a-f]{64}$/);
  assert.equal(result.parts.encoded.string.encoding,'base64');assert.equal(result.parts.encoded.string.schemaEncoded,true);
  assert.equal(result.parts.encoded.string.source.resource,input.root);
  assert.match(result.parts.encoded.string.source.pointer,/headers\/Content-Transfer-Encoding$/);

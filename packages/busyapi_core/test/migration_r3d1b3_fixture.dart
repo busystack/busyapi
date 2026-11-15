@@ -35,9 +35,9 @@ void finiteTupleMultipartMigrationRegressions(String group) {
         expect(review.unsaved, true);
         if (group == 'swagger') {expect(review.publishable, false);expect(review.result['outputs'], isEmpty);return;}
         expect(review.publishable, true, reason: '${review.result}');expect(review.result['manifestText'], contains('9007199254740993.00'));
-        expect(review.result['manifest']['tests'][0]['body']['partMediaTypes'], {'tag': 'application/json'});
-        expect(review.result['manifest']['tests'][1]['body']['value'], {'tag': []});expect(review.result['manifest']['tests'][2]['body'], isNull);
-        expect(review.result['manifest']['environments']['dev']['variables']['keep'], 'unchanged');
+        expect((jsonDecode(review.result['manifestText'] as String) as Map)['tests'][0]['body']['partMediaTypes'], {'tag': 'application/json'});
+        expect((jsonDecode(review.result['manifestText'] as String) as Map)['tests'][1]['body']['value'], {'tag': []});expect((jsonDecode(review.result['manifestText'] as String) as Map)['tests'][2]['body'], isNull);
+        expect((jsonDecode(review.result['manifestText'] as String) as Map)['environments']['dev']['variables']['keep'], 'unchanged');
         await expectLater(review.publish(cancelled: () => true), throwsA(isA<CoreFailure>().having((failure) => failure.code, 'code', 'cancelled')));
         final stale = await project.prepareMigration(root, '${directory.path}/stale', targetVersion: target);addTearDown(stale.close);
         final race = await project.prepareMigration(root, '${directory.path}/race', targetVersion: target);addTearDown(race.close);

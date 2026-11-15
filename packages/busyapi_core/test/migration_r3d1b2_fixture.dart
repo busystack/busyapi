@@ -45,10 +45,10 @@ void multiNameMultipartMigrationRegressions(String group) {
           final projections = review.result['configurationProjections'] as List;
           expect(projections.where((record) => record['multipart'] != null).length, 2);
           expect(projections.firstWhere((record) => record['multipart'] != null)['multipart'], {'names': ['a', 'b', '雪']});
-          expect(review.result['manifest']['tests'][0]['body']['value'], {'b': [binary ? 'AP8=' : 'snow'], 'a': ['', binary ? 'AQI=' : '雪']});
-          expect(review.result['manifest']['tests'][1]['body']['value'], {'a': [], 'b': [], '雪': []});
-          expect(review.result['manifest']['tests'][2]['body'], isNull);
-          expect(review.result['manifest']['tests'][3]['body']['value'], {'a': [], 'b': [binary ? 'AQI=' : '雪']});
+          expect((jsonDecode(review.result['manifestText'] as String) as Map)['tests'][0]['body']['value'], {'b': [binary ? 'AP8=' : 'snow'], 'a': ['', binary ? 'AQI=' : '雪']});
+          expect((jsonDecode(review.result['manifestText'] as String) as Map)['tests'][1]['body']['value'], {'a': [], 'b': [], '雪': []});
+          expect((jsonDecode(review.result['manifestText'] as String) as Map)['tests'][2]['body'], isNull);
+          expect((jsonDecode(review.result['manifestText'] as String) as Map)['tests'][3]['body']['value'], {'a': [], 'b': [binary ? 'AQI=' : '雪']});
           await expectLater(review.publish(cancelled: () => true), throwsA(isA<CoreFailure>().having((failure) => failure.code, 'code', 'cancelled')));
           expect(await Directory(review.destination).exists(), false);
           final stale = await project.prepareMigration(root, '${directory.path}/stale', targetVersion: target);addTearDown(stale.close);

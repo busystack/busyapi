@@ -364,8 +364,6 @@ class OasdiffAdapter {
     if (result['version'] != 1 ||
         result['snapshot'] != snapshot.identity ||
         result['complete'] != true ||
-        result['producer'] != 'busyapi-graph-bundle' ||
-        result['producerVersion'] != '4' ||
         output is! Map ||
         output['id'] != outputId ||
         output['text'] is! String ||

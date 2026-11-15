@@ -1,3 +1,4 @@
+import {protocol} from './worker_response';
 import {MockConnectTransport,tunnelPolicy,mockTunnelProducer,type TunnelPolicy} from './mock_connect';
 import {mockStreamResponse} from './mock_stream_response';
 import { createServer, IncomingMessage, ServerResponse } from 'node:http';
@@ -32,7 +33,8 @@ const maximumRequestBody = 10 * 1024 * 1024;
 const maximumUpstreamBody = 64 * 1024 * 1024;
 
 interface StartInput {
-  version: 1;
+  protocol: number;
+  runtimeIdentity: string;
   snapshot: string;
   capture: MockCapture;
   derived: Record<string,unknown>;
@@ -68,7 +70,7 @@ async function readInput(): Promise<StartInput> {
   const input:unknown = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
   if (
     !record(input) ||
-    input.version !== 1 ||
+    input.protocol !== protocol || typeof input.runtimeIdentity!=='string' ||
     typeof input.snapshot !== 'string' ||
     !/^[0-9a-f]{64}$/.test(input.snapshot) ||
     !record(input.derived) ||
@@ -89,7 +91,7 @@ async function readInput(): Promise<StartInput> {
       upstream.username || upstream.password || upstream.search || upstream.hash)
       throw new Error('validation proxy target must be an HTTP(S) base URL without credentials, query or fragment');
   }
-  return {version:1,snapshot:input.snapshot,capture,tunnels:tunnelPolicy(input.tunnels),derived:input.derived,
+  return {protocol,runtimeIdentity:input.runtimeIdentity,snapshot:input.snapshot,capture,tunnels:tunnelPolicy(input.tunnels),derived:input.derived,
     ...(typeof input.port==='number'?{port:input.port}:{}),...(typeof input.errors==='boolean'?{errors:input.errors}:{}),...(typeof input.upstream==='string'?{upstream:input.upstream}:{})};
 }
 
@@ -289,6 +291,7 @@ function send(reply: ServerResponse, status: number, payload: string | Buffer | 
 async function main(): Promise<void> {
   const input = await readInput();
   const native=new MockNativeValidation(input.capture);
+  if(native.runtimeIdentity!==input.runtimeIdentity){await native.close();throw new SourceError('engine.assets.cohort','Mock startup belongs to a different contract helper cohort');}
   let listening=false;
   try {
     const documentText=await native.prepare(input.derived);
@@ -588,7 +591,7 @@ async function main(): Promise<void> {
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('mock listener has no TCP address');
     listening=true;
-    write({ version: 1, event: 'ready', snapshot: input.snapshot, tool: 'Prism',
+    write({protocol,cohortIdentity:native.runtimeIdentity,event:'ready',snapshot: input.snapshot, tool: 'Prism',
       toolVersion: '5.15.11', adapter: 'in-memory-http-spec-7.1.0', host: '127.0.0.1',
       port: address.port, operations: operations.length, nativeValidation:native.identity,
       nativeResponseValidation:native.responseIdentity,nativeParameterValidation:native.parameterIdentity,nativeSecurityValidation:native.securityIdentity,

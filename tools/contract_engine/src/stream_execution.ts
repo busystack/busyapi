@@ -1,7 +1,7 @@
 import {createGraph} from './engine';
 import {requestOperation} from './execution';
 import {SourceDocument,SourceError} from './document';
-import {frameStream,streamingMedia,streamRevision,type StreamState} from './runtime_stream';
+import {frameStream,streamingMedia,type StreamState} from './runtime_stream';
 import {runtimeBinaryMedia} from './runtime_binary';
 import {selectNativeMedia} from './mock_projection';
 import {evaluateSchemas,schemaProducer} from './schema_evaluation';
@@ -29,7 +29,7 @@ class ResponseStream {
    try{this.rawBinary=wholeBodyEncoding(this.context.graph,{...this.media.schema,kind:'schema'})===undefined;}
    catch(error){if(!(error instanceof SourceError)||error.kind!=='unsupported')throw error;}
   }
-  this.base={version:1,revision:streamRevision,stream:capture.stream,snapshot:capture.snapshot,identity:this.plan.identity,producer:schemaProducer.name,producerVersion:schemaProducer.version,configuration:schemaProducer.configuration};
+  this.base={stream:capture.stream,snapshot:capture.snapshot,identity:this.plan.identity};
   this.retained=capture.resources.reduce((bytes:number,resource:any)=>bytes+resource.text.length*2,0);
  }
  async chunk(input:any){
@@ -94,7 +94,7 @@ export async function responseStreamOpen(input:any,context?:ReturnType<typeof cr
  const owner=new ResponseStream({...input,resources:input.resources.map((resource:any)=>({...resource,aliases:resource.aliases?.slice()}))},context);
  const initial=await owner.chunk({text:'',end:false});
  if(initial.supported){streams.set(stream,owner);retainedSources+=owner.retained;}
- return initial;
+ return {...initial,producer:schemaProducer.name,producerVersion:schemaProducer.version,configuration:schemaProducer.configuration};
 }
 export async function responseStreamChunk(input:any){
  const stream=streamIdentity(input),owner=streams.get(stream);
@@ -114,5 +114,5 @@ export async function responseStreamChunk(input:any){
 export async function responseStreamClose(input:any){
  const stream=streamIdentity(input),owner=streams.get(stream);
  if(owner){release(stream,owner);await owner.busy?.catch(()=>{});}
- return {version:1,stream,closed:true};
+ return {stream,closed:true};
 }

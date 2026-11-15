@@ -62,8 +62,8 @@ test(`${version} -> ${targetVersion} ${format} migrates captured ${independent?'
  for(const source of input.resources){const change=result.changes.find(change=>change.resource===source.id);assert(change,'Every captured source has a reviewed delivered copy');
   assert.equal(result.outputs.find(output=>output.id===change.destination)?.text,change.after);}
  const descriptions=input.resources.filter(r=>Object.hasOwn(YAML.parse(r.text),'openapi')||Object.hasOwn(YAML.parse(r.text),'swagger'));
- assert.equal(result.manifest.roots.length,descriptions.length);
- assert(result.manifest.roots.every(root=>!root.path.includes('/')),'Every complete API must reopen within the output directory boundary');
+ assert.equal(JSON.parse(result.manifestText).roots.length,descriptions.length);
+ assert(JSON.parse(result.manifestText).roots.every(root=>!root.path.includes('/')),'Every complete API must reopen within the output directory boundary');
  const resources=result.outputs.map(o=>({id:o.id,text:o.text,generation:0}));
  for(const source of descriptions){
   const output=result.outputs.find(o=>o.id===result.changes.find(c=>c.resource===source.id).destination);assert(output);

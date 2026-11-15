@@ -4,6 +4,7 @@ const {analyse,createGraph}=require('./dist/model.cjs');
 const {evaluateSchemas,schemaProducer}=require('./dist/schema_evaluation.cjs');
 const {SourceDocument}=require('./dist/document.cjs');
 const {pointerFragment}=require('./dist/reference_graph.cjs');
+const {protocol}=require('./runtime.lock.json');
 const targets=['3.0.0','3.0.1','3.0.2','3.0.3','3.0.4','3.1.0','3.1.1','3.1.2','3.2.0','3.2.1'];
 const escape=value=>value.replaceAll('~','~0').replaceAll('/','~1');
 const render=(value,format)=>(format==='json'?JSON.stringify(value):'# Keep exact model organization 雪\r\n'+YAML.stringify(value).replaceAll('\n','\r\n')).replace(/"?EXACT"?/g,'9007199254740993.00');
@@ -53,7 +54,7 @@ for(const targetVersion of targets)for(const format of ['yaml','json'])for(const
 test(`Swagger ${format} ${mode} -> ${targetVersion} specializes dispatch without flattening accepted values`,async()=>{
  const {input,cat,catPointer}=fixture(format,mode,targetVersion),original=input.resources.map(value=>value.text),texts=samples(cat,mode==='multi');
  const before=await evaluate(input,'/definitions/Base',texts),plan=await planMigration(input);
- assert.equal(plan.complete,true,JSON.stringify(plan.problems));assert.equal(plan.status,'faithfully-convertible');const output={root:plan.outputRoot,snapshot:'cold-dispatch',resources:plan.outputs.map(value=>({id:value.id,text:value.text,generation:0,aliases:Object.entries(plan.manifest.resourceMappings).filter(([,path])=>path===value.path).map(([uri])=>uri)}))};
+ assert.equal(plan.complete,true,JSON.stringify(plan.problems));assert.equal(plan.status,'faithfully-convertible');const output={root:plan.outputRoot,snapshot:'cold-dispatch',resources:plan.outputs.map(value=>({id:value.id,text:value.text,generation:0,aliases:Object.entries(JSON.parse(plan.manifestText).resourceMappings).filter(([,path])=>path===value.path).map(([uri])=>uri)}))};
  assert.equal(analyse(output).status,'complete',JSON.stringify(analyse(output).findings));
  assert.deepEqual(await evaluate(output,'/components/schemas/Base',texts),before);
  assert.equal(before[0],true);assert.equal(before[1],true);assert.equal(before[2],false);assert.equal(before[3],false);assert.equal(before[4],true);assert.equal(before[5],false);assert.equal(before[6],false);assert.equal(before[11],true);assert.equal(before[12],false);assert.equal(before[13],false);
@@ -106,7 +107,7 @@ test(`${format} shared Swagger model namespaces retain independent selection thr
  assert.deepEqual(expected.get(other).slice(0,6),[true,false,true,false,false,false]);
  const result=await planMigration(input);assert.equal(result.complete,true,JSON.stringify(result.problems));
  const cold={snapshot:'cold-shared-dispatch',resources:result.outputs.map(output=>({id:output.id,text:output.text,generation:0,
-  aliases:Object.entries(result.manifest.resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}))};
+  aliases:Object.entries(JSON.parse(result.manifestText).resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}))};
  for(const entry of [root,other]){
   const outputRoot=result.changes.find(change=>change.resource===entry).destination,packet={...cold,root:outputRoot};
   assert.equal(analyse(packet).status,'complete',JSON.stringify(analyse(packet).findings));
@@ -155,9 +156,9 @@ test('model completeness identifies the current evaluator rules and excludes obs
  assert(!configuration.includes('discriminator-models-v1'));
 });
 
-test('native mock admission rejects a complete proof with only obsolete discriminator rules',{timeout:20000},async t=>{
+test('native mock admission rejects an independently installed obsolete evaluator cohort',{timeout:20000},async t=>{
  const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
- const {mockStart,startMock}=require('./mock_test_capture.cjs');
+ const {mockStart,startMock,prepareRuntimeFixture}=require('./mock_test_capture.cjs');
  const input=mockStart({openapi:'3.0.4',info:{title:'Discriminator proof',version:'1'},paths:{'/value':{post:{responses:{204:{description:'Empty'}}}}}});
  const proof=await evaluateSchemas(input.capture);
  assert.equal(proof.complete,true,JSON.stringify(proof.findings));
@@ -176,14 +177,15 @@ const proof=${JSON.stringify(obsolete)};
 assert.deepEqual(workerData.capture,capture);
 parentPort.on('message',request=>{
  assert.equal(request.method,'evaluateSchemas');assert.deepEqual(request.params,{});
- const payload=new TextEncoder().encode(JSON.stringify({protocol:1,id:request.id,ok:true,result:proof}));
+ const payload=new TextEncoder().encode(JSON.stringify({protocol:${protocol},id:request.id,ok:true,result:proof}));
  parentPort.postMessage(payload,[payload.buffer]);
 });\n`;
  await fs.writeFile(path.join(directory,'engine.cjs'),worker);
  const helper=path.join(directory,'mock-server.cjs');
  await fs.copyFile(path.join(__dirname,'dist/mock-server.cjs'),helper);
+ prepareRuntimeFixture(directory);
  const before=JSON.stringify(input),result=await startMock(t,input,{helper,failure:true});
- assert.equal(result.event,'failed');assert.equal(result.failure.code,'mock.validation.revision');
+ assert.equal(result.event,'failed');assert.equal(result.failure.code,'engine.assets.cohort');
  assert.equal(JSON.stringify(input),before);
 });
 

@@ -282,7 +282,7 @@ function operations(input) {
 function reopened(result) {
   return {root: result.outputRoot, snapshot: 'cold-media', resources: result.outputs.map(output => ({
     id: output.id, generation: 0, text: output.text,
-    aliases: Object.entries(result.manifest.resourceMappings).filter(([, path]) => path === output.path).map(([identity]) => identity).sort()
+    aliases: Object.entries(JSON.parse(result.manifestText).resourceMappings).filter(([, path]) => path === output.path).map(([identity]) => identity).sort()
   }))};
 }
 function standalone(result) {

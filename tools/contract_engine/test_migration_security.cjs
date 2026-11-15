@@ -44,7 +44,7 @@ function fixture(format,target,roles=false){
 function reopen(review,destination='file:///cold/security/'){
  return {root:new URL(review.entry,destination).href,snapshot:'cold-security',resources:review.outputs.map(output=>({
   id:new URL(output.path,destination).href,text:output.text,generation:0,
-  aliases:Object.entries(review.manifest.resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri).sort(),
+  aliases:Object.entries(JSON.parse(review.manifestText).resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri).sort(),
  }))};
 }
 function security(input){
@@ -232,7 +232,7 @@ for(const target of ['3.1.2','3.0.4','2.0'])test(`${target} shared URI security 
  const review=await planMigration(input);
  assert.equal(review.complete,true,JSON.stringify(review.problems));
  const cold=reopen(review);
- const entries=review.manifest.roots.map(entry=>new URL(entry.path,'file:///cold/security/').href);
+ const entries=JSON.parse(review.manifestText).roots.map(entry=>new URL(entry.path,'file:///cold/security/').href);
  const names=[];
  for(const root of entries){
   const selected={...cold,root},after=security(selected);
@@ -351,7 +351,7 @@ for(const format of ['json','yaml'])test(`${format} legacy ignored security sibl
  if(otherFormat==='yaml')assert(retained.doc.text.includes('# Keep ignored reference comment 雪'));
  assert.equal(retained.doc.dataJson(retained.pointer),original.dataJson('/components/securitySchemes/Alias'));
  assert(!graph.references.some(reference=>reference.resource===retained.doc.id&&reference.pointer.startsWith(retained.pointer)));
- const entry=review.manifest.roots.find(entry=>entry.name!=='migrated'),selected={...cold,root:new URL(entry.path,'file:///cold/security/').href};
+ const entry=JSON.parse(review.manifestText).roots.find(entry=>entry.name!=='migrated'),selected={...cold,root:new URL(entry.path,'file:///cold/security/').href};
  const after=security(selected);assert.equal(analyse(selected).status,'complete');
  assert.equal(after.plan.schemes.Alias.type,'apiKey');assert.equal(after.plan.schemes.Alias.parameterName,'X-Key');
  assert.equal(after.plan.schemes.Alias.description,'Terminal');
@@ -424,4 +424,38 @@ for(const [scheme,targetVersion,code]of [
  const input={root,snapshot:'security-restriction',resources:[{id:root,text:JSON.stringify(value),generation:1}],targetVersion,destination:'file:///restricted-security/'};
  const review=await planMigration(input);assert.equal(review.complete,false);assert.deepEqual(review.outputs,[]);
  assert(review.problems.some(problem=>problem.code===code&&problem.reason==='target-representation'&&problem.pointer.startsWith('/components/securitySchemes/Auth')),JSON.stringify(review.problems));
+});
+
+for(const style of ['block','flow','alias'])test(`${style} OAuth requirement expansion preserves captured syntax, literal aliases and exact scopes`,async()=>{
+ const root='file:///sequence/security.yaml',targetVersion='2.0';
+ const requirement=style==='flow'?
+  'security: &requirements [ &and { &scheme OAuth: &scopes [!!str \'read\'], Key: [] }, {} ] # sequence note\r\n':
+  (style==='alias'?'x-template':'security')+': &requirements\r\n'+
+  '  - &and\r\n    &scheme OAuth: &scopes [!!str \'read\'] # scope note\r\n    Key: []\r\n  - {} # anonymous alternative\r\n'+
+  (style==='alias'?'security: *requirements\r\n':'');
+ const text='openapi: "3.0.4"\r\ninfo: {title: Sequence, version: "business"}\r\nservers: [{url: https://api.invalid}]\r\n'+
+  'paths: {/p: {get: {responses: {204: {description: Done}}}}}\r\n'+requirement+
+  'components:\r\n  securitySchemes:\r\n    OAuth:\r\n      type: oauth2\r\n      flows:\r\n'+
+  '        authorizationCode: {authorizationUrl: https://auth.invalid/authorize, tokenUrl: https://auth.invalid/token, scopes: {read: Read}}\r\n'+
+  '        clientCredentials: {tokenUrl: https://auth.invalid/client, scopes: {read: Read}}\r\n'+
+  '    Key: {type: apiKey, in: header, name: X-Key}\r\n'+
+  'x-captured-array: *requirements\r\nx-captured-member: *and\r\nx-captured-scopes: *scopes\r\nx-captured-name: *scheme\r\n'+
+  'x-exact: 9007199254740993.00 # exact note\r\n';
+ const input={root,snapshot:'sequence-'+style,targetVersion,destination:'file:///sequence-output/',resources:[{id:root,text,generation:8}]};
+ assert.equal(analyse(input).status,'complete',JSON.stringify(analyse(input).findings));
+ const captured=new SourceDocument(text,root),review=await planMigration(input);
+ assert.equal(review.complete,true,JSON.stringify(review.problems));assert.equal(input.resources[0].text,text);
+ const cold=reopen(review,'file:///moved/sequence/'),after=security(cold),requirements=after.plan.requirements;
+ assert.equal(analyse(cold).status,'complete',JSON.stringify(analyse(cold).findings));
+ assert.deepEqual(requirements.map(row=>row.schemes.length),[2,2,0]);
+ assert.deepEqual(requirements.slice(0,2).map(row=>row.scopes[row.schemes.find(name=>after.plan.schemes[name].type==='oauth2')]),[['read'],['read']]);
+ assert.deepEqual(requirements.slice(0,2).map(row=>Object.keys(after.plan.schemes[row.schemes.find(name=>after.plan.schemes[name].type==='oauth2')].flows)),[['authorizationCode'],['clientCredentials']]);
+ const delivered=after.graph.docs.get(cold.root);
+ for(const pointer of ['/x-captured-array','/x-captured-member','/x-captured-scopes','/x-captured-name','/x-exact'])
+  assert.equal(delivered.dataJson(pointer),captured.dataJson(pointer),pointer);
+ if(style==='alias')assert.equal(delivered.dataJson('/x-template'),captured.dataJson('/x-template'));
+ assert(delivered.text.includes('9007199254740993.00 # exact note\r\n'));
+ assert(!delivered.text.replaceAll('\r\n','').includes('\n'));
+ assert(delivered.text.includes(style==='flow'?'# sequence note':'# scope note'));
+ assert(delivered.text.includes("!!str 'read'"),'The retained scope occurrence keeps its scalar tag and quote style');
 });

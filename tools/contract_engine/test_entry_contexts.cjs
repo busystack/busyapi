@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {analyse,createGraph}=require('./dist/model.cjs');
+const {analyse,acquireSources,createGraph}=require('./dist/model.cjs');
 const {evaluateSchemas}=require('./dist/schema_evaluation.cjs');
 const {requestOperation}=require('./dist/execution.cjs');
 const {planMigration}=require('./dist/migration.cjs');
@@ -119,19 +119,20 @@ test('ordinary discovery stays in its entry while explicit migration capture dis
  const input={root:a,snapshot:'entry-discovery',resources:[{id:a,text:JSON.stringify(primary),generation:0},
   {id:b,text:JSON.stringify(secondary),generation:0},{id:'file:///entries/stale.json',text:JSON.stringify(unrelated),generation:0}]};
  const ordinary=analyse(input);assert.equal(ordinary.status,'complete',JSON.stringify(ordinary.findings));assert.deepEqual(ordinary.externalExamples,[]);
- const captured=analyse({...input,captureEntries:[a]});assert.equal(captured.status,'complete',JSON.stringify(captured.findings));
- assert.deepEqual(captured.references,ordinary.references,'Collection purpose does not replace the native selected-entry projection');
- assert.deepEqual(captured.entryDiscovery.roots,[a,b]);
- assert(captured.entryDiscovery.references.some(reference=>reference.targetResource==='file:///entries/numbers.json'));
- assert(captured.entryDiscovery.externalExamples.some(request=>request.targetResource==='file:///entries/b.bin'));
- assert(!captured.entryDiscovery.externalExamples.some(request=>request.targetResource?.includes('unapproved.invalid')));
- assert(!captured.entryDiscovery.references.some(reference=>reference.targetResource?.includes('literal-only')));
+ const captured=acquireSources({...input,captureEntries:[a]});assert.equal(captured.rootParsed,true,JSON.stringify(captured.findings));
+ assert.deepEqual(analyse(input).references,ordinary.references,'Acquisition must not replace or mutate the native selected-entry projection');
+ assert(!Object.hasOwn(captured,'operations'));assert(!Object.hasOwn(captured,'categories'));assert(!Object.hasOwn(captured,'authoring'));
+ assert.deepEqual(captured.roots,[a,b]);
+ assert(captured.references.some(reference=>reference.targetResource==='file:///entries/numbers.json'));
+ assert(captured.externalExamples.some(request=>request.targetResource==='file:///entries/b.bin'));
+ assert(!captured.externalExamples.some(request=>request.targetResource?.includes('unapproved.invalid')));
+ assert(!captured.references.some(reference=>reference.targetResource?.includes('literal-only')));
  const independent={...input,resources:input.resources.map(resource=>resource.id===a?{...resource,text:JSON.stringify({...primary,components:{}})}:resource)};
- const configured=analyse({...independent,captureEntries:[a,b]});
- assert.deepEqual(configured.entryDiscovery.roots,[a,b],'Explicit configured roots do not need a forward link from the selected root');
- assert(configured.entryDiscovery.references.some(reference=>reference.targetResource==='file:///entries/numbers.json'));
- assert(configured.entryDiscovery.externalExamples.some(request=>request.targetResource==='file:///entries/b.bin'));
- assert(!configured.entryDiscovery.externalExamples.some(request=>request.targetResource?.includes('unapproved.invalid')));
+ const configured=acquireSources({...independent,captureEntries:[a,b]});
+ assert.deepEqual(configured.roots,[a,b],'Explicit configured roots do not need a forward link from the selected root');
+ assert(configured.references.some(reference=>reference.targetResource==='file:///entries/numbers.json'));
+ assert(configured.externalExamples.some(request=>request.targetResource==='file:///entries/b.bin'));
+ assert(!configured.externalExamples.some(request=>request.targetResource?.includes('unapproved.invalid')));
 });
 
 test('an independent native schema does not activate a physical containing schema resource with another base or dialect',async()=>{

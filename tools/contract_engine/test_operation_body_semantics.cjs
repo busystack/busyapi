@@ -63,7 +63,7 @@ for(const targetVersion of ['3.0.4','3.1.2','3.2.1'])test(`Swagger GET body migr
   assert.ok(result.problems.some(problem=>problem.code==='migration.body.target-ignored'&&problem.pointer==='/paths/~1payload/get/parameters/0'));
  }else{
   assert.equal(result.complete,true,JSON.stringify(result.problems));
-  const resources=result.outputs.map(output=>({id:output.id,text:output.text,generation:0,aliases:Object.entries(result.manifest.resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)})),analysis=analyse({root:result.outputRoot,snapshot:'migrated',resources});
+  const resources=result.outputs.map(output=>({id:output.id,text:output.text,generation:0,aliases:Object.entries(JSON.parse(result.manifestText).resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)})),analysis=analyse({root:result.outputRoot,snapshot:'migrated',resources});
   assert.equal(analysis.complete,true);
   const operation=analysis.operations[0],plan=requestOperation({root:result.outputRoot,snapshot:'migrated',resources,resource:operation.resource,pointer:operation.pointer,occurrence:operation.occurrence});
   assert.equal(plan.requestBody.required,true);assert.equal(plan.ignoredRequestBody,undefined);assert.deepEqual(plan.requestBody.content.map(media=>media.mediaType),['application/json']);

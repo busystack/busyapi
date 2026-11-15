@@ -29,7 +29,7 @@ test(`${targetVersion} entry-owned resource namespaces retain official dynamic s
  for(const root of [first,second])assert.deepEqual(await outcomes(input,root,fixture.tests),expected);
  const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
  const cold={snapshot:'cold-resource-owners',resources:review.outputs.map(value=>({id:value.id,text:value.text,generation:0,
-  aliases:Object.entries(review.manifest.resourceMappings).filter(([,path])=>path===value.path).map(([uri])=>uri)}))};
+  aliases:Object.entries(JSON.parse(review.manifestText).resourceMappings).filter(([,path])=>path===value.path).map(([uri])=>uri)}))};
  for(const source of [first,second]){
   const root=review.changes.find(value=>value.resource===source).destination;
   assert.deepEqual(await outcomes(cold,root,fixture.tests),expected);
@@ -53,7 +53,7 @@ for(const format of ['yaml','json'])test(`${format} resource specialization reta
  const before=input.resources.map(value=>value.text),samples=[{text:'{"n":9007199254740993}',description:'exact'},{text:'{"n":9007199254740992}',description:'rounded'}];
  const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
  const cold={snapshot:'cold-exact-resources',resources:review.outputs.map(value=>({id:value.id,text:value.text,generation:0,
-  aliases:Object.entries(review.manifest.resourceMappings).filter(([,path])=>path===value.path).map(([uri])=>uri)}))};
+  aliases:Object.entries(JSON.parse(review.manifestText).resourceMappings).filter(([,path])=>path===value.path).map(([uri])=>uri)}))};
  const source=new SourceDocument(input.resources[2].text,id);
  for(const entry of [first,second]){
   const root=review.changes.find(value=>value.resource===entry).destination;

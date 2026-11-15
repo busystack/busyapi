@@ -45,8 +45,8 @@ void namedMultipartMigrationRegressions(String group) {
           }
           expect(review.publishable, true, reason: '${review.result}');
           expect(review.configurationProjections.where((projection) => projection.pointer.endsWith('/body')).length, 2);
-          expect(review.result['manifest']['tests'][0]['body']['value'], {'tag': [binary ? 'AP8=' : 'snow', '']});
-          expect(review.result['manifest']['tests'][1]['body']['value'], {'tag': []});
+          expect((jsonDecode(review.result['manifestText'] as String) as Map)['tests'][0]['body']['value'], {'tag': [binary ? 'AP8=' : 'snow', '']});
+          expect((jsonDecode(review.result['manifestText'] as String) as Map)['tests'][1]['body']['value'], {'tag': []});
           await expectLater(review.publish(cancelled: () => true), throwsA(isA<CoreFailure>().having((failure) => failure.code, 'code', 'cancelled')));
           expect(await Directory(review.destination).exists(), false);
           final stale = await project.prepareMigration(root, '${directory.path}/stale', targetVersion: target);addTearDown(stale.close);

@@ -6,6 +6,7 @@ const {tmpdir}=require('node:os');
 const path=require('node:path');
 const {spawn}=require('node:child_process');
 const {createInterface}=require('node:readline');
+const {protocol}=require('./runtime.lock.json');
 const transport=process.env.BUSYAPI_TEST_POLICY_TRANSPORT??require.resolve('./dist/policy_process_worker.cjs');
 const {PolicyProcessWorker}=require(transport);
 const launcher=process.env.BUSYAPI_TEST_POLICY_LAUNCHER;
@@ -18,7 +19,7 @@ process.stdin.on('data',data=>input=Buffer.concat([input,data]));
 process.stdin.on('end',async()=>{
  const request=JSON.parse(input.subarray(4));
  const mode=request.params.mode;
- const frame={protocol:1,id:request.id,snapshot:request.params.snapshot,ok:true,
+ const frame={protocol:${protocol},id:request.id,snapshot:request.params.snapshot,ok:true,
   result:{pid:process.pid,environment:Object.keys(process.env),value:'actual awaited result'}};
  const output=(value)=>{const payload=Buffer.from(JSON.stringify(value)),header=Buffer.alloc(4);header.writeUInt32BE(payload.length);return Buffer.concat([header,payload]);};
  if(mode==='stderr')process.stderr.write('controlled non-sensitive output'.repeat(4000));

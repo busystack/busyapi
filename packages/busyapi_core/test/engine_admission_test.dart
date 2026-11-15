@@ -13,12 +13,13 @@ Future<EngineProcess> heldEngine({Duration? timeout}) async {
   final temp = await Directory.systemTemp.createTemp('busyapi-admission-');
   addTearDown(() => temp.delete(recursive: true));
   final helper = File('${temp.path}/held.cjs');
-  await helper.writeAsString(r'''
-const hello={protocol:1,engineVersion:'0.1.0',nodeVersion:'24.15.0',range:'half-open',lineBase:1,columnBase:1,bom:'excluded',offsetUnit:'utf16',lineEndings:'raw'};
+  await helper.writeAsString('''
+const protocol=${EngineProcess.protocol};
+const hello={protocol,engineVersion:'0.1.0',nodeVersion:'24.15.0',range:'half-open',lineBase:1,columnBase:1,bom:'excluded',offsetUnit:'utf16',lineEndings:'raw'};
 let bytes=Buffer.alloc(0),held=new Map(),received=[],cancelled=[];
-function send(id,value){const data=Buffer.from(JSON.stringify({protocol:1,id,...value})),header=Buffer.alloc(4);header.writeUInt32BE(data.length);process.stdout.write(header);process.stdout.write(data);}
+function send(id,value){const data=Buffer.from(JSON.stringify({protocol,id,...value})),header=Buffer.alloc(4);header.writeUInt32BE(data.length);process.stdout.write(header);process.stdout.write(data);}
 process.stdin.on('data',chunk=>{bytes=Buffer.concat([bytes,chunk]);while(bytes.length>=4&&bytes.length>=bytes.readUInt32BE(0)+4){const n=bytes.readUInt32BE(0),q=JSON.parse(bytes.subarray(4,4+n));bytes=bytes.subarray(4+n);
-if(q.method==='hello')send(q.id,{ok:true,result:{...hello,received,cancelled,captures:[...held.values()].map(q=>({id:q.id,resources:q.params.resources}))}});
+if(q.method==='hello')send(q.id,{ok:true,result:{...hello,cohortIdentity:q.params?.cohort?.identity,received,cancelled,captures:[...held.values()].map(q=>({id:q.id,resources:q.params.resources}))}});
 else if(q.method==='cancel'){
  cancelled.push(q.params.id);const job=held.get(q.params.id);held.delete(q.params.id);
  setTimeout(()=>{if(job)send(job.id,{ok:false,error:{code:'cancelled',message:'Cancelled'}});send(q.id,{ok:true,result:{cancelled:q.params.id}});},30);
@@ -27,6 +28,7 @@ else if(q.params.failure)send(q.id,{ok:false,error:q.params.failure});
 else {received.push(q.id);if(q.params.crash)setTimeout(()=>process.exit(7),30);if(q.params.hold)held.set(q.id,q);else send(q.id,{ok:true,result:{snapshot:q.params.snapshot,resources:q.params.resources}});}
 }});
 ''');
+  await writeEngineFixtureInventory(helper);
   final engine = EngineProcess(
     executable: runtimeNode,
     helper: helper.path,
@@ -55,6 +57,92 @@ Future<void> received(EngineProcess engine, int count) async {
 }
 
 void main() {
+  for (final mutation in ['missing', 'changed']) test('actual helper cohort rejects a $mutation independently loaded entry', () async {
+    final temp = await Directory.systemTemp.createTemp('busyapi-cohort-');
+    addTearDown(() => temp.delete(recursive: true));
+    final helper = File('${temp.path}/engine.cjs');
+    await helper.writeAsString('process.exit(99);');
+    await writeEngineFixtureInventory(helper);
+    final conversion = File('${temp.path}/conversion-worker.cjs');
+    if (mutation == 'missing') await conversion.delete();
+    else await conversion.writeAsString('// Changed after the actual inventory was captured.');
+    final engine = EngineProcess(executable: runtimeNode, helper: helper.path);
+    addTearDown(engine.close);
+    await expectLater(engine.start(), throwsA(failure('engine.assets.cohort')));
+  });
+  test('an old transport cannot be admitted by a self-consistent old helper cohort', () async {
+    final temp = await Directory.systemTemp.createTemp('busyapi-old-cohort-');
+    addTearDown(() => temp.delete(recursive: true));
+    final helper = File('${temp.path}/engine.cjs');
+    await helper.writeAsString(r'''let bytes=Buffer.alloc(0);process.stdin.on('data',data=>{bytes=Buffer.concat([bytes,data]);if(bytes.length<4||bytes.length<4+bytes.readUInt32BE(0))return;const request=JSON.parse(bytes.subarray(4)),payload=Buffer.from(JSON.stringify({protocol:1,id:request.id,ok:true,result:{protocol:1}})),header=Buffer.alloc(4);header.writeUInt32BE(payload.length);process.stdout.write(Buffer.concat([header,payload]));});''');
+    await writeEngineFixtureInventory(helper);
+    final engine = EngineProcess(executable: runtimeNode, helper: helper.path);
+    addTearDown(engine.close);
+    await expectLater(engine.start(), throwsA(isA<CoreFailure>()));
+    expect(engine.assetIdentity, isNull);
+    expect(engine.helperIdentity, isNull);
+    await File(runtimeHelper).copy(helper.path);
+    await writeEngineFixtureInventory(helper);
+    await engine.start();
+    expect(engine.assetIdentity, isNotNull);
+    expect((await engine.request('hello', const {}))['protocol'], EngineProcess.protocol);
+  });
+  test('successful admission survives same-byte restart and cannot change under captured source and review', () async {
+    final temp = await Directory.systemTemp.createTemp('busyapi-pinned-cohort-');
+    addTearDown(() => temp.delete(recursive: true));
+    final runtime = await Directory('${temp.path}/runtime').create();
+    for (final name in ['engine.cjs', 'conversion-worker.cjs', 'policy-worker.cjs', 'mock-server.cjs']) {
+      await File('${File(runtimeHelper).parent.path}/$name').copy('${runtime.path}/$name');
+    }
+    final helper = File('${runtime.path}/engine.cjs');
+    await writeEngineFixtureInventory(helper);
+    final source = File('${temp.path}/project/api.yaml');
+    await source.parent.create();
+    const original = 'openapi: 3.1.2\ninfo: {title: Pinned cohort, version: "1"}\npaths: {}\n';
+    await source.writeAsString(original);
+    Process? launched;
+    var starts = 0;
+    final engine = EngineProcess(executable: runtimeNode, helper: helper.path,
+        processStarter: (executable, arguments, {required environment,
+          required includeParentEnvironment, required workingDirectory, required runInShell}) async {
+          starts++;
+          launched = await Process.start(executable, arguments, environment: environment,
+              includeParentEnvironment: includeParentEnvironment,
+              workingDirectory: workingDirectory, runInShell: runInShell);
+          return launched!;
+        });
+    addTearDown(engine.close);
+    final project = await BusyProject.open(source.path, engine);
+    addTearDown(project.close);
+    final buffer = await project.buffer(source.uri.toString());
+    final capture = await project.captureContractSnapshot(buffer.id);
+    final review = await project.prepareMigration(buffer.id, '${temp.path}/reviewed', targetVersion: '3.2.1');
+    addTearDown(review.close);
+    expect(review.publishable, true, reason: '${review.result}');
+    final cohort = engine.assetIdentity, snapshot = capture.snapshot.identity, reviewed = review.identity;
+    launched!.kill(ProcessSignal.sigkill);
+    await launched!.exitCode;
+    await engine.start();
+    expect(starts, 2);
+    expect(engine.assetIdentity, cohort);
+    expect(capture.snapshot.current(project.store), true);
+    expect(review.outdated, false);
+    launched!.kill(ProcessSignal.sigkill);
+    await launched!.exitCode;
+    await File('${runtime.path}/conversion-worker.cjs').writeAsString(
+        '\n// A different, coherently inventoried cohort.\n', mode: FileMode.append);
+    await writeEngineFixtureInventory(helper);
+    await expectLater(engine.start(), throwsA(failure('engine.assets.cohort')));
+    expect(starts, 2);
+    expect(engine.assetIdentity, cohort);
+    expect(capture.snapshot.identity, snapshot);
+    expect(capture.snapshot.current(project.store), true);
+    expect(review.identity, reviewed);
+    expect(review.outdated, false);
+    expect(buffer.text, original);
+    expect(await source.readAsString(), original);
+    expect(await Directory('${temp.path}/reviewed').exists(), false);
+  });
   test('specification failure metadata stays distinct from operational and unsupported failures', () async {
     final engine = await heldEngine();
     await expectLater(
@@ -86,7 +174,7 @@ void main() {
             .having(outputFailureExitCode, 'exit', 1),
       ),
     );
-    expect((await engine.request('hello', const {}))['protocol'], 1);
+    expect((await engine.request('hello', const {}))['protocol'], EngineProcess.protocol);
   });
   test('engine errors retain typed unsupported meaning and exact source locations independently of their code', () async {
     final engine = await heldEngine();

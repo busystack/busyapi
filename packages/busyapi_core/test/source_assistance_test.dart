@@ -10,8 +10,11 @@ import 'test_support.dart';
 class HeldAssistance extends EngineProcess {
   HeldAssistance() : super(executable: runtimeNode, helper: runtimeHelper);
   Completer<void>? entered, release;
-  String? priorProducer;
+  String? heldPresentation;
+  Completer<void>? presentationEntered, presentationRelease;
   final List<String> methods = [];
+  final acquisitionSizes = <int>[];
+  final acquisitionCarriesBytes = <bool>[];
   @override
   Future<Map<String, dynamic>> request(
     String method,
@@ -19,13 +22,20 @@ class HeldAssistance extends EngineProcess {
     String? requestId,
   }) async {
     methods.add(method);
+    if (method == 'acquireSources') {
+      acquisitionSizes.add((params['resources'] as List).length);
+      acquisitionCarriesBytes.add(params.containsKey('exampleResources'));
+    }
+    if (method == 'analyse' && heldPresentation != null && requestId == heldPresentation) {
+      presentationEntered!.complete();
+      await presentationRelease!.future;
+    }
     if (['assistSource', 'sourceFolds'].contains(method) && release != null) {
       entered!.complete();
       await release!.future;
     }
     final result = await super.request(method, params, requestId: requestId);
-    return method == 'assistSource' && priorProducer!=null
-        ? {...result, 'producerVersion': priorProducer} : result;
+    return result;
   }
 }
 
@@ -89,6 +99,78 @@ void main() {
     final second = await multi.inspectObject(other.uri.toString(), other.uri.toString(), '/info');
     expect(second['value']['title'], 'Changed');
     expect(engine.methods.where((method) => method == 'analyse'), hasLength(1));
+  });
+
+  test('dependency acquisition does no presentation and external bytes do not add a discovery round', () async {
+    final root = buffer.id;
+    final one = File('${temp.path}/one.json'), two = File('${temp.path}/two.json'),
+        payload = File('${temp.path}/payload.bin');
+    await one.writeAsString('{"Node":{"\$ref":"two.json#/Node"}}');
+    await two.writeAsString('{"Node":{"type":"string"}}');
+    await payload.writeAsBytes([0, 255, 128, 0]);
+    project.store.replace(root, jsonEncode({
+      'openapi': '3.2.1', 'info': {'title': 'Acquire once', 'version': '1'}, 'paths': {},
+      'components': {
+        'schemas': {'Use': {r'$ref': 'one.json#/Node'}},
+        'examples': {'Payload': {'externalValue': 'payload.bin'}},
+      },
+      'x-data': {r'$ref': 'literal-only.json', 'externalValue': 'literal-only.bin'},
+    }));
+    engine.methods.clear();engine.acquisitionSizes.clear();engine.acquisitionCarriesBytes.clear();
+    final assisted = await project.assistSource(root, root, const SourceSelection(0, 0));
+    expect(assisted.current, true);
+    expect(engine.acquisitionSizes, [1, 2, 3]);
+    expect(engine.acquisitionCarriesBytes, everyElement(false));
+    expect(engine.methods.where((method) => method == 'analyse' || method == 'evaluateSchemas'), isEmpty);
+    final reference = await project.referencePage(root, root, '/components/schemas/Use');
+    expect(reference['references'].single['target']['resource'], one.uri.toString());
+    expect(engine.methods.where((method) => method == 'analyse' || method == 'evaluateSchemas'), isEmpty);
+    final inspected = await project.inspectObject(root, root, '/info');
+    expect(inspected['value']['title'], 'Acquire once');
+    expect((inspected['authoringContext']['inputs'] as List).any((input) => input['id'] == payload.uri.toString() && input['kind'] == 'external-example'), true);
+    await project.inspectObject(root, root, '/components/schemas/Use');
+    expect(engine.methods.where((method) => method == 'analyse'), hasLength(1));
+    expect(engine.methods.where((method) => method == 'evaluateSchemas'), isEmpty);
+    expect(engine.acquisitionSizes, [1, 2, 3]);
+    expect(project.dependencies[root], containsAll([root, one.uri.toString(), two.uri.toString()]));
+    expect(project.store.buffers.keys, [root]);
+    expect(await payload.readAsBytes(), [0, 255, 128, 0]);
+    engine.methods.clear();
+    final checked = await project.check(root, schemaEvaluation: false);
+    expect(identical(checked['authoringContext'], inspected['authoringContext']), true);
+    expect(engine.methods.where((method) => method == 'analyse'), isEmpty);
+    engine.methods.clear();
+    final searched = await project.semanticSearch().run('Use', category: 'components');
+    expect(searched.matches.any((match) => match['pointer'] == '/components/schemas/Use'), true);
+    expect(engine.methods, contains('semanticSearch'));
+    expect(engine.methods.where((method) => method == 'analyse' || method == 'evaluateSchemas'), isEmpty);
+  });
+
+  test('uncached presentation callers cancel independently and reuse only completed feedback', () async {
+    engine.heldPresentation = 'capture-a-presentation';
+    engine.presentationEntered = Completer();
+    engine.presentationRelease = Completer();
+    final first = project.check(buffer.id, schemaEvaluation: false, requestId: 'capture-a');
+    final cancelled = expectLater(first,
+        throwsA(isA<CoreFailure>().having((error) => error.code, 'code', 'cancelled')));
+    await engine.presentationEntered!.future;
+    final secondAcquired = Completer<void>();
+    final second = project.check(buffer.id, schemaEvaluation: false, requestId: 'capture-b',
+        onSnapshot: (_) => secondAcquired.complete());
+    await secondAcquired.future;
+    await engine.cancel('capture-a-presentation');
+    engine.presentationRelease!.complete();
+    await cancelled;
+    final accepted = await second;
+    expect(accepted['specification']['declaredVersion'], '3.2.1');
+    expect(engine.methods.where((method) => method == 'analyse'), hasLength(2));
+    final count = engine.methods.length;
+    final reused = await project.check(buffer.id, schemaEvaluation: false);
+    expect(identical(reused['authoringContext'], accepted['authoringContext']), true);
+    expect(engine.methods.skip(count).where((method) => method == 'analyse'), isEmpty);
+    expect(buffer.hasBom, true);
+    expect(buffer.text, contains('"title":"Kept"'));
+    expect(buffer.dirty, false);
   });
 
   test('reconciled disk changes mark captured feedback outdated', () async {
@@ -172,7 +254,6 @@ void main() {
     final selected = await project.assistSource(project.roots.single.id,
         buffer.id, buffer.selection, contextPointer: pointer, contextKind: 'header');
     expect(selected.result['contextKind'], 'header');
-    expect(selected.result['producerVersion'], '3');
     final index = selected.completions.indexWhere((choice) => choice['label'] == 'required = true');
     expect(index, greaterThanOrEqualTo(0));
     project.store.apply([selected.completion(index, buffer)], label: 'Source Header required');
@@ -183,11 +264,6 @@ void main() {
     await expectLater(project.assistSource(project.roots.single.id,
         buffer.id, buffer.selection, contextPointer: '/info', contextKind: 'header'),
         throwsA(isA<CoreFailure>().having((error) => error.code, 'code', 'assist.context.stale')));
-    for(final obsolete in ['1','2']) {
-      engine.priorProducer = obsolete;
-      await expectLater(capture(), throwsA(isA<CoreFailure>().having(
-          (error) => error.code, 'code', 'assist.protocol')));
-    }
   });
   test(
     'assistance snapshot collection notifies clean physical reloads',

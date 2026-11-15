@@ -18,11 +18,9 @@ import 'atomic_directory_writer.dart';
 import 'reference_markdown.dart';
 import 'documentation_runtime.dart';
 import 'generator_runtime.dart';
-import 'request_form_values.dart';
 import 'mime_text_materialization.dart';
 import 'form_media_types.dart';
 import 'multipart_encoding.dart';
-import 'request_parameters.dart' show requestParameterKey;
 
 part 'governance.dart';
 part 'policy_code_review.dart';
@@ -58,10 +56,15 @@ Future<void> _resourceBatch<T>(
 }
 
 class _SourceCapture {
-  _SourceCapture(this.snapshot, this.revision, Map<String, dynamic> result,
-      this.saved, int owner) {
+  _SourceCapture(this.snapshot, this.revision, this.saved, this.owner);
+  final AnalysisSnapshot snapshot;
+  final int revision, owner;
+  final bool saved;
+  Map<String, dynamic>? structural;
+
+  Map<String, dynamic> feedback(Map<String, dynamic> result) {
     final feedback = _freezeResult(result);
-    structural = Map.unmodifiable({
+    return Map.unmodifiable({
       ...feedback,
       'authoringContext': Map<String, dynamic>.unmodifiable({
         'owner': owner, 'root': snapshot.root, 'snapshot': snapshot.identity,
@@ -80,10 +83,6 @@ class _SourceCapture {
       }),
     });
   }
-  final AnalysisSnapshot snapshot;
-  final int revision;
-  late final Map<String, dynamic> structural;
-  final bool saved;
 }
 
 class ProjectRoot {
@@ -1618,13 +1617,18 @@ class BusyProject {
   }) async {
     for (var attempt = 0; attempt < 3; attempt++) {
       final capture = await _acquireSource(root, saved: saved,
-          captureEntries: captureEntries, requestId: requestId, measure: measure,
+          captureEntries: captureEntries, requestId: requestId,
           cancelled: cancelled, onResourceRefreshed: onResourceRefreshed,
           onSnapshot: onSnapshot);
-      if (!schemaEvaluation) return capture.structural;
       try {
+        if (!schemaEvaluation) {
+          final structural = await _structuralCapture(capture,
+              requestId: requestId, measure: measure);
+          if (cancelled?.call() ?? false) throw CoreFailure('cancelled', 'Snapshot analysis was cancelled');
+          return structural;
+        }
         return await _analyseCapture(capture, requestId: requestId,
-            cancelled: cancelled, onProgress: onProgress);
+            measure: measure, cancelled: cancelled, onProgress: onProgress);
       } on CoreFailure catch (error) {
         if (error.code != 'snapshot.changed' || attempt == 2) rethrow;
       }
@@ -1632,9 +1636,49 @@ class BusyProject {
     throw StateError('Unreachable capture retry');
   }
 
+  // Acquisition closes IO and reference requirements. Only a consumer that
+  // needs structural feedback starts its own cancellable request. Only the
+  // completed immutable presentation belongs to the capture.
+  Future<Map<String, dynamic>> _structuralCapture(
+    _SourceCapture capture, {
+    String? requestId,
+    bool measure = false,
+  }) async {
+    final previous = capture.structural;
+    if (previous != null) return previous;
+    final snapshot = capture.snapshot, clock = Stopwatch()..start();
+    final result = await _requestSource('analyse', {
+      'root': snapshot.root, 'snapshot': snapshot.identity,
+      'resources': snapshot.resources,
+      if (measure) 'measure': true,
+    }, requestId: requestId == null ? null : '$requestId-presentation');
+    if (result['snapshot'] != snapshot.identity) {
+      throw CoreFailure('engine.snapshot', 'Analysis returned an unrelated snapshot identity');
+    }
+    if (_closed || capture.revision != _resourceRevision ||
+        !(capture.saved ? snapshot._diskInputsCurrent(store) : snapshot.current(store))) {
+      throw CoreFailure('snapshot.changed', 'The captured source changed during presentation');
+    }
+    lastTimings['presentationUs'] = clock.elapsedMicroseconds;
+    if (measure) lastTimings['engine'] = result['timings'];
+    for (final finding in result['findings'] as List) {
+      finding['snapshot'] = snapshot.sourceIdentity;
+    }
+    for (final category in (result['categories'] as Map? ?? {}).values) {
+      if (category is Map) category['snapshot'] = snapshot.sourceIdentity;
+    }
+    return capture.structural ??= capture.feedback({
+      ...result, 'contextSnapshot': snapshot.identity,
+      'snapshot': snapshot.sourceIdentity, 'checkedRoots': [snapshot.root],
+      'unsaved': !capture.saved && snapshot.allInputs.any(
+        (input) => store.buffers[input['id']]?.dirty ?? false),
+    });
+  }
+
   Future<Map<String, dynamic>> _analyseCapture(
     _SourceCapture capture, {
     String? requestId,
+    bool measure = false,
     bool Function()? cancelled,
     void Function(Map<String, dynamic> result)? onProgress,
   }) async {
@@ -1648,7 +1692,8 @@ class BusyProject {
     final clock = Stopwatch()..start();
     var coherent = true;
     const attempt = 0;
-        final structural = capture.structural;
+        final structural = await _structuralCapture(capture, requestId: requestId, measure: measure);
+        ensureActive();
         final structuralCategory = {
           'complete': structural['complete'] == true,
           'producer': 'busyapi',
@@ -1730,7 +1775,6 @@ class BusyProject {
     bool saved = false,
     bool captureEntries = false,
     String? requestId,
-    bool measure = false,
     bool Function()? cancelled,
     void Function(String resource)? onResourceRefreshed,
     void Function(AnalysisSnapshot snapshot)? onSnapshot,
@@ -1886,13 +1930,9 @@ class BusyProject {
         }
       });
       collection += clock.elapsedMicroseconds - collectionStart;
-      Map<String, dynamic>? result;
-      AnalysisSnapshot? snapshot;
+      late AnalysisSnapshot snapshot;
       final unavailable = <String>{};
-      for (var depth = 0; depth < 129; depth++) {
-        ensureActive();
-        _watchSources([...resources.keys, ...unavailable]);
-        snapshot = AnalysisSnapshot(
+      AnalysisSnapshot captureSnapshot() => AnalysisSnapshot(
           resourceVersions: _captureDiskVersions([...resources.keys, ...exampleResources.keys, ...unavailable, if (configuration != null) configuration['id'] as String]),
           root: root,
           resources: resources.values.toList()
@@ -1902,67 +1942,42 @@ class BusyProject {
           configuration: [if (configuration != null) configuration],
           exampleResources: exampleResources.values.toList(),
         );
+      for (var depth = 0; depth < 129; depth++) {
+        ensureActive();
+        _watchSources([...resources.keys, ...unavailable]);
+        snapshot = captureSnapshot();
         final ipcStart = clock.elapsedMicroseconds;
-        result = await _requestSource('analyse', {
-          ...snapshot.toJson(),
+        final result = await _requestSource('acquireSources', {
+          'root': snapshot.root, 'snapshot': snapshot.identity,
+          'resources': snapshot.resources,
           if (captureEntries) 'captureEntries': entryRoots.toList()..sort(),
-          if (measure) 'measure': true,
         }, requestId: requestId == null ? null : '$requestId-$depth-$attempt');
         ensureActive();
         ipc += clock.elapsedMicroseconds - ipcStart;
         if (result['snapshot'] != snapshot.identity) {
           throw CoreFailure(
             'engine.snapshot',
-            'Analysis returned an unrelated snapshot identity',
+            'Source acquisition returned an unrelated snapshot identity',
           );
         }
-        final entryDiscovery = result['entryDiscovery'];
-        if (captureEntries && result['info'] != null) {
-          if (result['versions'] case {'entryDiscoveryRules': '1'}) {
-            if (entryDiscovery is! Map ||
-                entryDiscovery['version'] != 1 ||
-                entryDiscovery['roots'] is! List ||
-                (entryDiscovery['roots'] as List).length > 256 ||
-                !entryRoots.every((id) => (entryDiscovery['roots'] as List).contains(id)) ||
-                (entryDiscovery['roots'] as List).any(
-                  (value) => value is! String,
-                ) ||
-                entryDiscovery['references'] is! List ||
-                entryDiscovery['externalExamples'] is! List ||
-                (entryDiscovery['references'] as List).any(
-                  (value) =>
-                      value is! Map ||
-                      value['resource'] is! String ||
-                      value['pointer'] is! String ||
-                      value['keyword'] is! String ||
-                      value['kind'] is! String ||
-                      value['resolution'] is! String ||
-                      value['targetResource'] != null &&
-                          value['targetResource'] is! String ||
-                      value['candidateResources'] != null &&
-                          (value['candidateResources'] is! List ||
-                              (value['candidateResources'] as List).any(
-                                (candidate) => candidate is! String,
-                              )),
-                )) {
-              throw CoreFailure(
-                'engine.entry-discovery',
-                'The engine returned invalid connected-entry discovery',
-              );
-            }
-          } else {
-            throw CoreFailure(
-              'engine.entry-discovery',
-              'The engine omitted the connected-entry discovery revision',
-            );
-          }
+        final discoveryReferences = result['references'];
+        if (result['version'] != 1 || result['rootParsed'] is! bool ||
+            result['roots'] is! List || (result['roots'] as List).length > 256 ||
+            (result['roots'] as List).any((value) => value is! String) ||
+            result['rootParsed'] == true && !entryRoots.every((id) => (result['roots'] as List).contains(id)) ||
+            discoveryReferences is! List || discoveryReferences.length > 2000000 ||
+            discoveryReferences.any((value) => value is! Map ||
+              value['resource'] is! String || value['pointer'] is! String ||
+              value['keyword'] is! String || value['kind'] is! String ||
+              value['resolution'] is! String ||
+              value['targetResource'] != null && value['targetResource'] is! String ||
+              value['candidateResources'] != null && (value['candidateResources'] is! List ||
+                (value['candidateResources'] as List).any((candidate) => candidate is! String)))) {
+          throw CoreFailure('engine.source-acquisition', 'The engine returned invalid source acquisition requirements');
         }
-        final discoveryReferences = captureEntries && entryDiscovery is Map
-            ? entryDiscovery['references'] as List
-            : result['references'] as List? ?? const [];
-        if (result['info'] != null) {
+        if (result['rootParsed'] == true) {
           final reached = <String>{root,
-            if (captureEntries && entryDiscovery is Map) ...List<String>.from(entryDiscovery['roots'] as List),
+            ...List<String>.from(result['roots'] as List),
           };
           for (final ref in discoveryReferences) {
             if (ref['resource'] is String) {
@@ -1983,26 +1998,15 @@ class BusyProject {
               resources.remove(id);
               disk.remove(id);
             }
-            continue; // Recheck after a dependency was removed; no stale resource can poison a clean graph.
+            continue; // Reinterpret only the remaining dependency capture.
           }
         }
         final requestedExamples = <String>{};
-        final discovery = captureEntries && entryDiscovery is Map
-            ? entryDiscovery['externalExamples']
-            : result['externalExamples'];
-        final versions = result['versions'];
-        if (discovery != null && discovery is! List ||
-            result['info'] != null &&
-                (discovery is! List ||
-                    versions is! Map ||
-                    versions['externalExampleRules'] != '2')) {
-          throw CoreFailure(
-            'engine.external-examples',
-            'The engine omitted the captured external example discovery revision',
-          );
+        final discovery = result['externalExamples'];
+        if (discovery is! List || discovery.length > 20000) {
+          throw CoreFailure('engine.external-examples', 'The engine returned invalid external example acquisition requirements');
         }
-        if (discovery is List)
-          for (final value in discovery) {
+        for (final value in discovery) {
             if (value is! Map ||
                 value['version'] != 1 ||
                 value['resource'] is! String ||
@@ -2019,12 +2023,10 @@ class BusyProject {
               requestedExamples.add(target);
             }
           }
-        var examplesChanged = false;
         exampleResources.removeWhere((id, resource) {
           final obsolete = !requestedExamples.any(
             (target) => target == id || resource.aliases.contains(target),
           );
-          examplesChanged |= obsolete;
           return obsolete;
         });
         for (final target in requestedExamples) {
@@ -2042,7 +2044,6 @@ class BusyProject {
           exampleResources[captured.id] = captured._withAliases(
             exampleResources[captured.id]?.aliases ?? const [],
           );
-          examplesChanged = true;
         }
         final cost =
             resources.values.fold<int>(
@@ -2060,14 +2061,6 @@ class BusyProject {
             'Contracts and external examples exceed the captured resource budget',
           );
         }
-        if (examplesChanged) {
-          if (depth == 128)
-            throw CoreFailure(
-              'limit.graph',
-              'External example discovery exceeds the captured graph depth limit',
-            );
-          continue;
-        }
         final missing = <String, Set<String>>{};
         for (final ref in discoveryReferences) {
           final target = ref['targetResource'];
@@ -2078,7 +2071,12 @@ class BusyProject {
             (missing[physical] ??= <String>{physical}).add(id);
           }
         }
-        if (missing.isEmpty) break;
+        if (missing.isEmpty) {
+          // Newly captured example bytes do not change native reference roles.
+          // Bind their ownership into the final capture without rediscovery.
+          snapshot = captureSnapshot();
+          break;
+        }
         if (resources.length + exampleResources.length + missing.length >
             2048) {
           throw CoreFailure('limit.resources', 'Dependency count exceeds 2048');
@@ -2102,7 +2100,7 @@ class BusyProject {
       }
       final coherenceStart = clock.elapsedMicroseconds;
       var coherent =
-          (saved || snapshot!.current(store)) &&
+          (saved || snapshot.current(store)) &&
           resourceRevision == _resourceRevision;
       await _resourceBatch(disk.entries, (e) async {
         final version = store.resourceVersion(e.key);
@@ -2117,7 +2115,7 @@ class BusyProject {
         if (!_observeDisk(e.key, actual, expectedVersion: version) || actual != e.value) coherent = false;
       });
       if (!await _externalExampleInputsCurrent(
-        snapshot!,
+        snapshot,
         saved: saved,
         rejectConflicts: false,
         cancelled: cancelled,
@@ -2130,13 +2128,11 @@ class BusyProject {
           resourceRevision == _resourceRevision;
       if (coherent) {
         ensureActive();
-        onSnapshot?.call(snapshot);
         lastTimings = {
           'collectionUs': collection,
           'ipcAndEngineUs': ipc,
           'coherenceUs': coherence,
           'totalUs': clock.elapsedMicroseconds,
-          if (measure) 'engine': result?['timings'],
         };
         final reachable = <String>{root, ...resources.keys, ...unavailable};
         dependencies[root] = {
@@ -2158,22 +2154,11 @@ class BusyProject {
             unawaited(_diskWatches.remove(directory)!.cancel());
           }
         }
-        for (final finding in result!['findings'] as List) {
-          finding['snapshot'] = snapshot.sourceIdentity;
-        }
-        for (final category in (result['categories'] as Map? ?? {}).values) {
-          if (category is Map) category['snapshot'] = snapshot.sourceIdentity;
-        }
-        result
-          ..['contextSnapshot'] = snapshot.identity
-          ..['snapshot'] = snapshot.sourceIdentity
-          ..['checkedRoots'] = [root]
-          ..['unsaved'] =
-              !saved &&
-              snapshot.allInputs.any(
-                (input) => store.buffers[input['id']]?.dirty ?? false,
-              );
-        final capture = _SourceCapture(snapshot, resourceRevision, result, saved, _captureOwner);
+        final previous = !saved && !captureEntries ? _sourceCaptures[root] : null;
+        final capture = previous != null && previous.revision == resourceRevision &&
+            previous.snapshot.identity == snapshot.identity && previous.snapshot.current(store)
+            ? previous : _SourceCapture(snapshot, resourceRevision, saved, _captureOwner);
+        onSnapshot?.call(capture.snapshot);
         if (!saved && !captureEntries) {
           _sourceCaptures.remove(root);
           _sourceCaptures[root] = capture;
@@ -2224,8 +2209,6 @@ class BusyProject {
         result['version'] == 1 &&
         result['snapshot'] == snapshot.identity &&
         result['root'] == snapshot.root &&
-        result['producer'] == 'hyperjump+busyapi-exact' &&
-        result['producerVersion'] == _schemaProducerVersion &&
         result['complete'] is bool &&
         result['configuration'] is String &&
         result['coverage'] is Map &&
@@ -2326,20 +2309,16 @@ class BusyProject {
 
     for (final entry in List<ProjectRoot>.of(roots)) {
       active();
-      AnalysisSnapshot? acquired;
-      final checked = await check(
+      final acquired = await _acquireSource(
         entry.id,
-        schemaEvaluation: false,
         requestId: '$requestId${snapshots.length}:collect',
         cancelled: cancelled,
         onResourceRefreshed: refreshed,
-        onSnapshot: (snapshot) => acquired = snapshot,
       );
       active();
-      final snapshot = acquired;
-      if (snapshot == null ||
-          snapshot.root != entry.id ||
-          snapshot.identity != checked['contextSnapshot'])
+      final snapshot = acquired.snapshot;
+      if (snapshot.root != entry.id || !snapshot.current(store) ||
+          acquired.revision != revision)
         throw CoreFailure(
           'search.stale',
           'The root context changed during semantic search',
@@ -2363,8 +2342,6 @@ class BusyProject {
       if (found['snapshot'] != snapshot.identity ||
           found['root'] != entry.id ||
           found['version'] != 1 ||
-          found['producer'] != 'busyapi-semantic-search' ||
-          found['producerVersion'] != '2' ||
           found['complete'] is! bool ||
           found['matches'] is! List)
         throw CoreFailure(
@@ -2442,6 +2419,7 @@ class BusyProject {
     String? contextKind,
   }) async {
     final sourceCapture = await _objectCapture(root, resource);
+    final structural = await _structuralCapture(sourceCapture);
     final snapshot = sourceCapture.snapshot, revision = sourceCapture.revision;
     final result = await _requestSource('inspect', {
       ...snapshot.toJson(),
@@ -2459,7 +2437,7 @@ class BusyProject {
         'The object changed while its page was loading',
       );
     }
-    return {...result, 'authoringContext': sourceCapture.structural['authoringContext']};
+    return {...result, 'authoringContext': structural['authoringContext']};
   }
 
   /// Recovery resolves the same generic object page as Design. Captured spelling
@@ -3248,8 +3226,6 @@ class BusyProject {
     }
     if (action != 'folds' &&
         (result['version'] != 1 ||
-            result['producer'] != 'busyapi-source-assistance' ||
-            result['producerVersion'] != '3' ||
             result['interpretations'] is! List ||
             (result['interpretations'] as List).length > 128 ||
             (result['interpretations'] as List).any(
@@ -3555,7 +3531,6 @@ class BusyProject {
         diagnostic['code'] != 'parameter.path.required' ||
         diagnostic['category'] != 'openapi' ||
         diagnostic['producer'] != 'busyapi' ||
-        diagnostic['producerVersion'] != '0.1.0' ||
         diagnostic['pointerRedacted'] == true ||
         fix != 'path-parameter-required') {
       throw CoreFailure(
@@ -3645,20 +3620,17 @@ class BusyProject {
     final snapshots = <AnalysisSnapshot>[];
     for (final entry in List<ProjectRoot>.of(roots)) {
       active();
-      AnalysisSnapshot? acquired;
-      await check(
+      final acquired = await _acquireSource(
         entry.id,
-        schemaEvaluation: false,
         onResourceRefreshed: onResourceRefreshed,
-        onSnapshot: (snapshot) => acquired = snapshot,
         requestId: requestId == null
             ? null
             : '$requestId:snapshot:${snapshots.length}',
         cancelled: cancelled,
       );
       active();
-      final snapshot = acquired;
-      if (snapshot == null || snapshot.root != entry.id) {
+      final snapshot = acquired.snapshot;
+      if (snapshot.root != entry.id) {
         throw CoreFailure(
           'refactor.snapshot',
           'The selected root has no current snapshot',
@@ -4080,19 +4052,24 @@ class BusyProject {
         contextRevision != null && contextRevision != _resourceRevision) {
       throw CoreFailure('proposal.stale', 'Source changed while preparing the edit');
     }
-    store.apply([
+    final edits = [
       for (final e in result['edits'] as List)
         TextEdit.fromJson(Map<String, dynamic>.from(e as Map)),
-    ], label: 'Design');
+    ];
     final range = result['nextRange'];
-    if (range is! List || range.length != 2) return null;
-    final next = List<int>.from(range);
-    if (next[0] < 0 || next[1] < next[0] || next[1] > b.text.length) {
+    final next = range == null ? null : List<int>.from(range as List);
+    final nextLength = b.text.length + edits.fold<int>(
+      0, (length, edit) => length + edit.replacement.length - (edit.end - edit.start),
+    );
+    if (next != null && (next.length != 2 || next[0] < 0 ||
+        next[1] < next[0] || next[1] > nextLength)) {
       throw CoreFailure(
         'proposal.range',
         'Accepted edit returned an invalid source target',
       );
     }
+    store.apply(edits, label: 'Design');
+    if (next == null) return null;
     return PropertySession(
       root: session.root,
       buffer: session.buffer,

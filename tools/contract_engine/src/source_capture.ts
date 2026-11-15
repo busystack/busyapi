@@ -34,9 +34,9 @@ function plainArray(value:any,maximum:number):value is any[] {
         !Object.getOwnPropertySymbols(value).length&&Object.getOwnPropertyNames(value).length===value.length+1&&
         Array.from({length:value.length},(_,index)=>dataProperty(value,String(index))).every(Boolean);
 }
-// Ordinary JSON captures can reuse their immutable contextual graph. Planner
-// seeds have a separate interpretation lifetime and never enter this cache.
-function ordinaryCapture(input:any):boolean {
+// Explicit ordinary consumers admit canonical immutable capture data. Planner
+// interpretation is the conservative default, independent of request shape.
+function canonicalCapture(input:any):boolean {
     if(!input||typeof input!=='object'||![Object.prototype,null].includes(Object.getPrototypeOf(input))||
         !dataProperty(input,'root')||!dataProperty(input,'resources')||typeof input.root!=='string'||input.root.length>16384||!plainArray(input.resources,limits.resources)||
         'occurrences' in input||planningOccurrences in input)return false;
@@ -91,8 +91,8 @@ export function parseResource(resource:Resource):SourceDocument {
     }
     return doc;
 }
-export function createGraph(input: any) {
-    const reusable=ordinaryCapture(input);
+export function createGraph(input: any,intent:'ordinary'|'planner'='planner') {
+    const reusable=intent==='ordinary'&&canonicalCapture(input);
     if(reusable)for(const [context,cost]of contextualGraphs)if(sameCapture(context,input)){
         contextualGraphs.delete(context);contextualGraphs.set(context,cost);
         return {...context,exampleResources:new CapturedExampleResources(input.exampleResources)};

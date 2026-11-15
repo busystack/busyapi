@@ -1,3 +1,4 @@
+import {protocol} from './worker_response';
 import {EventEmitter} from 'node:events';
 import {spawn,ChildProcessWithoutNullStreams} from 'node:child_process';
 import {dirname,isAbsolute,resolve} from 'node:path';
@@ -41,7 +42,7 @@ export class PolicyProcessWorker extends EventEmitter implements DispatchWorker 
         let payload:Buffer;
         try {
             if(request.method!=='govern'||typeof request.id!=='string'||typeof request.params?.snapshot!=='string')throw Error();
-            payload=Buffer.from(JSON.stringify({protocol:1,...request}));
+            payload=Buffer.from(JSON.stringify({protocol,...request}));
             if(payload.length<2||payload.length>maxFrame)throw Error();
         } catch {this.finishWithoutChild('policy.process.input');return;}
         const id=request.id,snapshot=request.params.snapshot;
@@ -83,7 +84,7 @@ export class PolicyProcessWorker extends EventEmitter implements DispatchWorker 
             try {
                 if(bytes.length<6||bytes.readUInt32BE(0)!==bytes.length-4)throw Error();
                 const payload=bytes.subarray(4),frame=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(payload));
-                if(frame?.protocol!==1||frame.id!==id||frame.snapshot!==snapshot||typeof frame.ok!=='boolean')throw Error();
+                if(frame?.protocol!==protocol||frame.id!==id||frame.snapshot!==snapshot||typeof frame.ok!=='boolean')throw Error();
                 this.delivered=true;this.emit('message',new Uint8Array(payload));
             } catch {this.deliverFailure('policy.process.protocol');}
         });

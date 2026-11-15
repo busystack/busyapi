@@ -19,6 +19,41 @@ Future<Uint8List> _encodeRequest(Map<String, Object?> value, bool large) async {
   return large ? Isolate.run(encode) : encode();
 }
 
+Future<Map<String,String>> _runtimeAdmission(String helper,bool resourcePackage) =>
+    Isolate.run(() async {
+      final directory = File(helper).parent;
+      if (resourcePackage) {
+        final descriptor = File(p.join(p.dirname(p.dirname(directory.path)), 'loader-runtime.json'));
+        if (await descriptor.length() > 1024 * 1024) throw const FormatException();
+        final value = jsonDecode(await descriptor.readAsString()) as Map;
+        if (value['version'] != 1 || value['producer'] != 'busyapi-resource-package-runtime' ||
+            value['files'] is! Map || value['identity'] != textIdentity(jsonEncode({...value}..remove('identity')))) throw const FormatException();
+        final file = File(helper);
+        if (await file.length() > 64 * 1024 * 1024) throw const FormatException();
+        final identity = contentIdentity(await file.readAsBytes());
+        if (identity != value['files']['libexec/busyapi/engine.cjs']) throw const FormatException();
+        return <String,String>{'engine.cjs': identity};
+      }
+      final receiptFile = File(p.join(directory.path, 'build.json'));
+      if (await receiptFile.length() > 8 * 1024 * 1024) throw const FormatException();
+      final receipt = jsonDecode(await receiptFile.readAsString()) as Map;
+      if (receipt['version'] != 1 || receipt['node'] != '24.15.0' ||
+          jsonEncode(receipt['runtimeEntrypoints']) != jsonEncode(EngineProcess._runtimeEntries)) throw const FormatException();
+      final expected = {
+        'engine.cjs': receipt['helperSha256'], 'conversion-worker.cjs': receipt['conversionHelperSha256'],
+        'policy-worker.cjs': receipt['policyHelperSha256'], 'mock-server.cjs': receipt['mockHelperSha256'],
+      };
+      final files = <String, String>{};
+      for (final name in EngineProcess._runtimeEntries) {
+        final file = File(name == 'engine.cjs' ? helper : p.join(directory.path, name));
+        if (await file.length() > 64 * 1024 * 1024) throw const FormatException();
+        final identity = contentIdentity(await file.readAsBytes());
+        if (identity != expected[name]) throw const FormatException();
+        files[name] = identity;
+      }
+      return files;
+    });
+
 class _EngineRequest {
   _EngineRequest(this.id, this.method, this.params, this.cost, this.epoch);
   final String id, method;
@@ -41,6 +76,39 @@ typedef EngineProcessStarter = Future<Process> Function(
 });
 
 class EngineProcess {
+  static const protocol = 2;
+  static const _runtimeEntries = ['engine.cjs', 'conversion-worker.cjs', 'policy-worker.cjs', 'mock-server.cjs'];
+  Map<String, String> _runtimeFiles = const {};
+  bool _resourcePackage = false;
+  String? get helperIdentity => _runtimeFiles['engine.cjs'];
+
+  Future<({String identity, Map<String, String> files})> _admitRuntime() async {
+    try {
+      final files = Map<String, String>.unmodifiable(await _runtimeAdmission(helper, _resourcePackage));
+      final identity = textIdentity(jsonEncode({'protocol': protocol,
+        'profile': _resourcePackage ? 'resource-package' : 'application', 'files': files}));
+      if (assetIdentity != null && assetIdentity != identity) throw const FormatException();
+      return (identity: identity, files: files);
+    } on Object {
+      throw CoreFailure('engine.assets.cohort', 'The packaged contract helper cohort is missing, changed or incompatible');
+    }
+  }
+
+  Future<void> verifyHelper(String path, String entry) async {
+    await start();
+    try {
+      final expected = _runtimeFiles[entry], file = File(path);
+      if (expected == null || await file.length() > 64 * 1024 * 1024 ||
+          contentIdentity(await file.readAsBytes()) != expected) throw const FormatException();
+    } on Object {
+      throw CoreFailure('engine.assets.cohort', 'The selected helper does not belong to the admitted runtime cohort');
+    }
+  }
+  /// The existing independently relocated read-only export has its own
+  /// verified one-engine inventory; it never gains conversion or policy assets.
+  factory EngineProcess.resourcePackage({String? applicationExecutable}) =>
+      EngineProcess.bundled(applicationExecutable: applicationExecutable).._resourcePackage = true;
+
   /// Desktop bundles and compiled CLI use the same relocatable asset layout.
   /// Neither the current directory nor a globally installed Node is consulted.
   factory EngineProcess.bundled({String? applicationExecutable}) {
@@ -68,7 +136,8 @@ class EngineProcess {
   Future<void>? _starting, _stopping, _closing;
   bool _closed = false;
   int _serial = 0;
-  String? assetIdentity;
+  String? _assetIdentity;
+  String? get assetIdentity => _assetIdentity;
   final _pending = <String, _EngineRequest>{};
   final _cancelling = <String, Future<void>>{};
   int _retainedRequestBytes = 0;
@@ -118,7 +187,7 @@ class EngineProcess {
             'the complete application. Project files have not been removed.',
       );
     }
-    assetIdentity = contentIdentity(await File(helper).readAsBytes());
+    final admission = await _admitRuntime();
     final env = Map<String, String>.from(Platform.environment)
       ..removeWhere(
         (key, _) =>
@@ -196,12 +265,13 @@ class EngineProcess {
     );
     late Map<String, dynamic> hello;
     try {
-      hello = await _send('hello', {});
+      hello = await _send('hello', {'cohort': {'identity': admission.identity, 'profile': _resourcePackage ? 'resource-package' : 'application', 'files': admission.files}});
     } on Object {
       await _kill(epoch: epoch);
       rethrow;
     }
-    if (hello['protocol'] != 1 ||
+    if (hello['protocol'] != protocol ||
+        hello['cohortIdentity'] != admission.identity ||
         hello['engineVersion'] != '0.1.0' ||
         hello['nodeVersion'] != '24.15.0' ||
         hello['range'] != 'half-open' ||
@@ -216,6 +286,8 @@ class EngineProcess {
         'Incompatible contract engine protocol',
       );
     }
+    _runtimeFiles = admission.files;
+    _assetIdentity = admission.identity;
   }
 
   Future<void> _receive(List<int> data) async {
@@ -257,7 +329,7 @@ class EngineProcess {
     try {
       final value = await _decodeFrame(frame);
       if (epoch != _processEpoch || _process == null) return;
-      if (value['protocol'] != 1 || value['id'] is! String) {
+      if (value['protocol'] != protocol || value['id'] is! String) {
         throw const FormatException();
       }
       final request = _pending[value['id']];
@@ -429,7 +501,7 @@ class EngineProcess {
     late Uint8List payload;
     try {
       payload = await _encodeRequest({
-        'protocol': 1,
+        'protocol': protocol,
         'id': request.id,
         'method': request.method,
         'params': params,

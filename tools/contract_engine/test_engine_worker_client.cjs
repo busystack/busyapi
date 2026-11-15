@@ -3,8 +3,9 @@ const assert=require('node:assert/strict');
 const {copyFileSync,mkdtempSync,writeFileSync,rmSync}=require('node:fs');
 const {join}=require('node:path');
 const {tmpdir}=require('node:os');
+const {protocol}=require('./runtime.lock.json');
 const {EngineWorkerClient,engineFailure}=require('./dist/engine_worker_client.cjs');
-const {mockStart}=require('./mock_test_capture.cjs');
+const {mockStart,prepareRuntimeFixture}=require('./mock_test_capture.cjs');
 const capture=()=>mockStart({openapi:'3.0.4',info:{title:'Worker lifecycle',version:'1'},paths:{}}).capture;
 function nativeStreamFixture(t){
  const directory=mkdtempSync(join(tmpdir(),'busyapi-stream-worker-stop-'));
@@ -16,9 +17,10 @@ parentPort.on('message',request=>{
   const entered=new Int32Array(workerData.capture.entered);Atomics.store(entered,0,1);Atomics.notify(entered,0);
   for(;;){}
  }
- const payload=new TextEncoder().encode(JSON.stringify({protocol:1,id:request.id,ok:true,result:{snapshot:workerData.capture.snapshot,complete:true}}));
+ const payload=new TextEncoder().encode(JSON.stringify({protocol:${protocol},id:request.id,ok:true,result:{snapshot:workerData.capture.snapshot,complete:true}}));
  parentPort.postMessage(workerData.streaming?{id:request.id,payload,closed:request.method==='responseStreamClose'}:payload,[payload.buffer]);
 });`);
+ prepareRuntimeFixture(directory);
  const {EngineWorkerClient:OwnedClient}=require(join(directory,'client.cjs'));
  const entered=new Int32Array(new SharedArrayBuffer(4)),input={root:'file:///owned/api.json',snapshot:'owned-stream',resources:[],entered:entered.buffer};
  const client=new OwnedClient(input);t.after(async()=>{await client.close();rmSync(directory,{recursive:true,force:true});});

@@ -322,47 +322,23 @@ void main() {
               );
               expect(seen.length, 3);
               final mutable = {'asset': MultipartFileShape.array};
-              final pending = plan.multipartEncoding(
-                'multipart/form-data',
-                [],
-                ['asset'],
-                fileShapes: mutable,
-                requestId: 'stale-file-shape',
+              final pending = const ContractRequestBuilder().prepareInputs(
+                plan,
+                OperationRequestDraft(
+                  planIdentity: plan.identity,
+                  body: RequestBodyDraft.multipartValue(
+                    json: '{"exact":9007199254740993.00}',
+                    files: [MultipartFileValue(name: 'asset', path: upload.path)],
+                    fileShapes: mutable,
+                  ),
+                ),
               );
               mutable['asset'] = MultipartFileShape.single;
-              await expectLater(
-                pending,
-                throwsA(
-                  isA<CoreFailure>().having(
-                    (failure) => failure.code,
-                    'code',
-                    'request.multipart.file-shape.stale',
-                  ),
-                ),
-              );
+              final inputs = await pending;
+              try {
+                expect(inputs.draft.body.fileShapes, {'asset': MultipartFileShape.array});
+              } finally {await inputs.close();}
               final cancelled = RunCancellation()..cancel();
-              final mediaShapes = {'asset': MultipartFileShape.array};
-              final pendingMedia = plan.formMediaTypes(
-                'multipart/form-data',
-                [],
-                {},
-                files: [
-                  {'name': 'asset', 'fallback': 'application/octet-stream'},
-                ],
-                fileShapes: mediaShapes,
-                requestId: 'stale-file-shape-media',
-              );
-              mediaShapes['asset'] = MultipartFileShape.single;
-              await expectLater(
-                pendingMedia,
-                throwsA(
-                  isA<CoreFailure>().having(
-                    (failure) => failure.code,
-                    'code',
-                    'request.multipart.file-shape.stale',
-                  ),
-                ),
-              );
               await expectLater(
                 const ContractRequestBuilder().build(
                   plan,

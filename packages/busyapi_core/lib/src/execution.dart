@@ -397,7 +397,7 @@ class OperationResponseStream {
   Future<void> _close() async {
     _owner._responseStreams.remove(this);
     final result = await _owner._owner.engine.request('responseStreamClose', {'stream': id}, requestId: 'stream-close-$id');
-    if (result['version'] != 1 || result['stream'] != id || result['closed'] != true) {
+    if (result['stream'] != id || result['closed'] != true) {
       throw CoreFailure('runtime.stream.protocol', 'The stream owner did not acknowledge closure.');
     }
   }
@@ -727,9 +727,8 @@ class OperationRequestPlan {
     bool inspect = false,
     required String requestId,
     RunCancellation? cancellation,
-    Map<String, dynamic>? prepared,
   }) async {
-    final projected = prepared ?? await _formProjection('requestMultipartPlan', {
+    final projected = await _formProjection('requestMultipartPlan', {
       ...snapshot.toJson(),
       'resource': (operation['source'] as Map)['resource'],
       'pointer': (operation['source'] as Map)['pointer'],
@@ -809,20 +808,6 @@ class OperationRequestPlan {
     return Map<String, dynamic>.from(result['values'] as Map);
   }
 
-  Future<RequestFormData> formData(
-    String text, {
-    required String requestId,
-    RunCancellation? cancellation,
-  }) async {
-    final result = await _formProjection(
-      'requestFormDataValues',
-      {'text': text},
-      requestId,
-      cancellation,
-    );
-    return RequestFormData.fromJson(result, text);
-  }
-
   List<FormPartMediaOptions> formMediaOptions(String? mediaType) {
     final body = result['requestBody'];
     final content = body is Map ? body['content'] : null;
@@ -835,207 +820,6 @@ class OperationRequestPlan {
     return FormPartMediaOptions.fromJson(form is Map ? form['parts'] : null);
   }
 
-  Future<ResolvedFormMediaTypes> formMediaTypes(
-    String mediaType,
-    Iterable<String> parts,
-    Map<String, String> choices, {
-    List<Map<String, String>> files = const [],
-    Map<String, MultipartFileShape> fileShapes = const {},
-    required String requestId,
-    RunCancellation? cancellation,
-    Map<String, dynamic>? prepared,
-  }) async {
-    if (fileShapes.length > 2048) {
-      throw CoreFailure(
-        'request.multipart.file-shape',
-        'Too many file value shapes.',
-      );
-    }
-    final capturedParts = parts.toSet().toList(),
-        selected = Map<String, String>.of(choices);
-    final capturedShapes = Map<String, MultipartFileShape>.unmodifiable(
-      fileShapes,
-    );
-    final result = prepared ?? await _formProjection(
-      'requestFormMediaTypes',
-      {
-        ...snapshot.toJson(),
-        'resource': (operation['source'] as Map)['resource'],
-        'pointer': (operation['source'] as Map)['pointer'],
-        'occurrence': operation['occurrence'],
-        'mediaType': mediaType,
-        'parts': capturedParts,
-        'choices': selected,
-        'files': files,
-        if (capturedShapes.isNotEmpty)
-          'fileShapes': {
-            for (final entry in capturedShapes.entries)
-              entry.key: entry.value.name,
-          },
-      },
-      requestId,
-      cancellation,
-    );
-    if (fileShapes.length != capturedShapes.length ||
-        capturedShapes.entries.any(
-          (entry) => fileShapes[entry.key] != entry.value,
-        )) {
-      throw CoreFailure(
-        'request.multipart.file-shape.stale',
-        'File value shapes changed while media choices were captured.',
-      );
-    }
-    final types = result['types'], fileTypes = result['files'];
-    if (result['version'] != 1 ||
-        result['snapshot'] != snapshot.identity ||
-        result['identity'] != identity ||
-        types is! Map ||
-        types.keys.any(
-          (name) =>
-              name is! String ||
-              !capturedParts.contains(name) && !selected.containsKey(name),
-        ) ||
-        types.values.any((value) => value is! String) ||
-        fileTypes is! List ||
-        fileTypes.length != files.length ||
-        fileTypes.any((value) => value is! String)) {
-      throw CoreFailure(
-        'request.form.protocol',
-        'Invalid resolved part media types.',
-      );
-    }
-    return ResolvedFormMediaTypes(
-      Map.unmodifiable(types.cast<String, String>()),
-      List.unmodifiable(fileTypes.cast<String>()),
-    );
-  }
-
-  Future<Map<String, MultipartPartEncoding>> multipartEncoding(
-    String mediaType,
-    List<Map<String, String>> parts,
-    List<String> files, {
-    List<RequestPartHeaderValue> headers = const [],
-    Map<String, MultipartFileShape> fileShapes = const {},
-    required String requestId,
-    RunCancellation? cancellation,
-    Map<String, dynamic>? prepared,
-  }) async {
-    if (headers.length > 2048)
-      throw CoreFailure(
-        'request.multipart.headers.limit',
-        'Multipart header inputs exceed 2048 fields.',
-      );
-    final capturedHeaders = List<RequestPartHeaderValue>.unmodifiable(headers);
-    if (fileShapes.length > 2048)
-      throw CoreFailure(
-        'request.multipart.file-shape',
-        'File shape selections exceed 2048 parts.',
-      );
-    final capturedShapes = Map<String, MultipartFileShape>.unmodifiable(
-      fileShapes,
-    );
-    final result = prepared ?? await _formProjection(
-      'requestMultipartEncoding',
-      {
-        ...snapshot.toJson(),
-        'resource': (operation['source'] as Map)['resource'],
-        'pointer': (operation['source'] as Map)['pointer'],
-        'occurrence': operation['occurrence'],
-        'mediaType': mediaType,
-        'parts': parts,
-        'files': files,
-        'fileShapes': {
-          for (final entry in capturedShapes.entries)
-            entry.key: entry.value.name,
-        },
-        'headers': {
-          for (final name
-              in capturedHeaders.map((header) => header.part).toSet())
-            name: [
-              for (final header in capturedHeaders.where(
-                (header) => header.part == name,
-              ))
-                header.wireInput,
-            ],
-        },
-      },
-      requestId,
-      cancellation,
-    );
-    if (fileShapes.length != capturedShapes.length ||
-        capturedShapes.entries.any(
-          (entry) => fileShapes[entry.key] != entry.value,
-        )) {
-      throw CoreFailure(
-        'request.multipart.file-shape.stale',
-        'File value shapes changed during preparation.',
-      );
-    }
-    if (headers.length != capturedHeaders.length ||
-        [
-          for (var i = 0; i < headers.length; i++)
-            headers[i].part != capturedHeaders[i].part ||
-                headers[i].name != capturedHeaders[i].name ||
-                jsonEncode(headers[i].toJson()) != jsonEncode(capturedHeaders[i].toJson()),
-        ].any((changed) => changed)) {
-      throw CoreFailure(
-        'request.multipart.header.stale',
-        'Multipart header inputs changed during preparation.',
-      );
-    }
-    final values = result['parts'];
-    final names = {...parts.map((part) => part['name']), ...files};
-    if (result['version'] != 1 ||
-        result['snapshot'] != snapshot.identity ||
-        result['identity'] != identity ||
-        values is! Map ||
-        values.length != names.length ||
-        values.keys.any((name) => name is! String || !names.contains(name))) {
-      throw CoreFailure(
-        'request.multipart.protocol',
-        'Invalid captured multipart transfer projection.',
-      );
-    }
-    final parsed = {
-      for (final entry in values.entries)
-        entry.key as String: MultipartPartEncoding.fromJson(entry.value),
-    };
-    for (final entry in capturedShapes.entries) {
-      if (parsed[entry.key]?.fileArray !=
-          (entry.value == MultipartFileShape.array)) {
-        throw CoreFailure(
-          'request.multipart.protocol',
-          'The captured file shape differs from the selected input.',
-        );
-      }
-    }
-    for (final name in parsed.keys) {
-      if (!capturedShapes.containsKey(name) &&
-          parsed[name]!.fileArray != null) {
-        throw CoreFailure(
-          'request.multipart.protocol',
-          'The captured projection contains an unselected file shape.',
-        );
-      }
-      final expected = capturedHeaders
-              .where((header) => header.part == name)
-              .toList(),
-          actual = parsed[name]!.headers;
-      if (expected.length != actual.length ||
-          [
-            for (var i = 0; i < expected.length; i++)
-              expected[i].name != actual[i].name ||
-                  expected[i].value != actual[i].value,
-          ].any((changed) => changed)) {
-        throw CoreFailure(
-          'request.multipart.protocol',
-          'The captured MIME headers differ from the supplied input.',
-        );
-      }
-    }
-    return Map.unmodifiable(parsed);
-  }
-
   Future<OperationResponseStream?> openResponseStream(int status, String mediaType, {String? runId, RunCancellation? cancellation}) async {
     final stream = '$identity-${_responseStreamSerial++}';
     try {
@@ -1045,6 +829,9 @@ class OperationRequestPlan {
       'stream': stream, 'status': status, 'mediaType': mediaType, if (runId != null) 'runId': runId,
     }, 'stream-open-$stream', cancellation);
     _verifyStreamResponse(result, stream, 0, 128);
+    if (result['producer'] is! String || result['producerVersion'] is! String || result['configuration'] is! String) {
+      throw CoreFailure('runtime.stream.protocol', 'The stream owner omitted its evaluator attribution.');
+    }
     if (result['supported'] != true) return null;
     final owner = OperationResponseStream._(this, stream, mediaType, result);
     _responseStreams.add(owner);
@@ -1073,11 +860,9 @@ class OperationRequestPlan {
   }
 
   void _verifyStreamResponse(Map<String, dynamic> result, String stream, int bytes, int maximumRecords) {
-    if (result['version'] != 1 || result['revision'] != '3' || result['stream'] != stream ||
+    if (result['stream'] != stream ||
         result['snapshot'] != snapshot.identity || result['identity'] != identity ||
-        result['producer'] != 'hyperjump+busyapi-exact' ||
-        result['producerVersion'] != _schemaProducerVersion ||
-        result['supported'] is! bool || result['configuration'] is! String) {
+        result['supported'] is! bool) {
       throw CoreFailure('runtime.stream.protocol', 'The stream worker returned an unrelated capture or producer.');
     }
     bool item(Object? raw) {
@@ -1105,95 +890,12 @@ class OperationRequestPlan {
       'values': values, 'rawValues': rawValues, 'body': body,
     }, 'request-inputs-$identity-${_requestPreparationSerial++}', cancellation);
     if (projected['version'] != 1 || projected['identity'] != identity || projected['snapshot'] != snapshot.identity ||
-        projected['structured'] is! Map || (projected['structured'] as Map).length != values.length ||
-        !(projected['structured'] as Map).keys.every(values.containsKey) || projected['parameters'] is! Map ||
+        projected['structured'] is! Map || (projected['structured'] as Map).length > 2048 ||
+        (projected['structured'] as Map).keys.any((key) => key is! String) ||
         projected['body'] != null && projected['body'] is! Map) {
       throw CoreFailure('request.preparation.protocol', 'The prepared inputs differ from their operation capture.');
     }
     return projected;
-  }
-
-  Future<Map<String, (String, bool, String)>> contentParameterValues(Map<String, String> values, {Map<String, String> rawValues = const {}, RunCancellation? cancellation, Map<String, dynamic>? prepared}) async {
-    if (values.isEmpty && rawValues.isEmpty) return const {};
-    final inputs = {...values, ...rawValues};
-    final projected = prepared ?? await _formProjection('requestContentParameters', {
-      ...snapshot.toJson(), 'resource': (operation['source'] as Map)['resource'],
-      'pointer': (operation['source'] as Map)['pointer'], 'occurrence': operation['occurrence'], 'values': values, 'rawValues': rawValues,
-    }, 'content-${identity}-${DateTime.now().microsecondsSinceEpoch}-${_requestPreparationSerial++}', cancellation);
-    if (projected['version'] != 1 || projected['producer'] != 'busyapi-request-content-parameters' ||
-        projected['producerVersion'] != '2' || projected['snapshot'] != snapshot.identity || projected['identity'] != identity || projected['values'] is! Map ||
-        (projected['values'] as Map).entries.any((entry) => !inputs.containsKey(entry.key) || entry.value is! String)) {
-      throw CoreFailure('request.parameter.protocol', 'The generated content parameters differ from their capture.');
-    }
-    final expected = <String>{};
-    for (final parameter in (result['parameters'] as List? ?? const []).whereType<Map>()) {
-      final content = parameter['content'];
-      if (content is! List || content.length != 1 || content.single is! Map) continue;
-      final key = requestParameterKey(parameter['in'] as String, parameter['name'] as String);
-      if (rawValues.containsKey(key) || values.containsKey(key) &&
-          ['xml','linkset','linkset-json','json','text'].contains((content.single as Map)['dataModel'])) {
-        expected.add(key);
-      }
-    }
-    if ((projected['values'] as Map).length != expected.length || !(projected['values'] as Map).keys.every(expected.contains) ||
-        projected['percentEncoded'] is! Map || (projected['percentEncoded'] as Map).length != expected.length ||
-        !(projected['percentEncoded'] as Map).keys.every(expected.contains) || (projected['percentEncoded'] as Map).values.any((value) => value is! bool) ||
-        projected['inputs'] is! Map || (projected['inputs'] as Map).length != expected.length ||
-        expected.any((key) => (projected['inputs'] as Map)[key] != textIdentity(inputs[key]!))) {
-      throw CoreFailure('request.parameter.protocol', 'Generated content parameters omitted or replaced their captured inputs.');
-    }
-    if (projected['bodies'] is! Map || (projected['bodies'] as Map).length != expected.length ||
-        !(projected['bodies'] as Map).keys.every(expected.contains)) throw CoreFailure('request.parameter.protocol', 'Content parameters omitted their actual media bytes.');
-    for (final body in (projected['bodies'] as Map).values) {
-      if (body is! String || body.length > 24 * 1024 * 1024 || base64Encode(base64Decode(body)) != body) throw CoreFailure('request.parameter.protocol', 'Content parameter bytes are malformed or exceed their bounded limit.');
-    }
-    return {for (final entry in (projected['values'] as Map).entries) entry.key as String: (entry.value as String, (projected['percentEncoded'] as Map)[entry.key] == true, (projected['bodies'] as Map)[entry.key] as String)};
-  }
-
-  Future<(Uint8List, String?)> formBytes(
-    String mediaType, {
-    required List<Map<String, String>> fields,
-    String? text,
-    Map<String, String> choices = const {},
-    RunCancellation? cancellation,
-    Map<String, dynamic>? prepared,
-  }) async {
-    final projected = prepared ?? await _formProjection(
-      'requestFormBytes',
-      {
-        ...snapshot.toJson(),
-        'resource': (operation['source'] as Map)['resource'],
-        'pointer': (operation['source'] as Map)['pointer'],
-        'occurrence': operation['occurrence'],
-        'mediaType': mediaType,
-        'fields': fields,
-        if (text != null) 'text': text,
-        'choices': choices,
-      },
-      'form-bytes-$identity-${_requestPreparationSerial++}',
-      cancellation,
-    );
-    if (projected['version'] != 1 ||
-        projected['snapshot'] != snapshot.identity ||
-        projected['identity'] != identity ||
-        projected['mediaType'] != mediaType ||
-        projected['base64'] is! String ||
-        projected['byteLength'] is! int ||
-        projected['instance'] != null && projected['instance'] is! String) {
-      throw CoreFailure(
-        'request.form.protocol',
-        'The prepared form differs from its captured operation.',
-      );
-    }
-    final bytes = base64Decode(projected['base64'] as String);
-    if (bytes.length != projected['byteLength'] ||
-        base64Encode(bytes) != projected['base64']) {
-      throw CoreFailure(
-        'request.form.protocol',
-        'The prepared form has inconsistent bytes.',
-      );
-    }
-    return (bytes, projected['instance'] as String?);
   }
 
   Future<Uint8List> rawMediaBytes(String text, String mediaType, {required String requestId, RunCancellation? cancellation}) async {
@@ -1201,25 +903,6 @@ class OperationRequestPlan {
     if (prepared['version'] != 1 || prepared['snapshot'] != snapshot.identity || prepared['input'] != textIdentity(text) || prepared['mediaType'] != mediaType || prepared['base64'] is! String) throw CoreFailure('request.media.protocol', 'Literal XML materialization differs from its captured input.');
     final bytes = base64Decode(prepared['base64'] as String);
     if (base64Encode(bytes) != prepared['base64'] || bytes.length != prepared['byteLength']) throw CoreFailure('request.media.protocol', 'Literal XML materialization has inconsistent bytes.');
-    return bytes;
-  }
-
-  Future<Uint8List> mediaBytes(String text, String mediaType, {
-    required String requestId, RunCancellation? cancellation, Map<String, dynamic>? prepared,
-  }) async {
-    final result = prepared ?? await _formProjection('requestMediaBytes', {
-      ...snapshot.toJson(), 'resource': (operation['source'] as Map)['resource'],
-      'pointer': (operation['source'] as Map)['pointer'],
-      'occurrence': operation['occurrence'], 'text': text, 'mediaType': mediaType,
-    }, requestId, cancellation);
-    if (result['version'] != 1 || result['snapshot'] != snapshot.identity || result['identity'] != identity || result['input'] != textIdentity(text) ||
-        result['mediaType'] != mediaType || result['base64'] is! String) {
-      throw CoreFailure('request.media.protocol', 'The typed body materialization differs from its capture.');
-    }
-    final bytes = base64Decode(result['base64'] as String);
-    if (base64Encode(bytes) != result['base64'] || bytes.length != result['byteLength']) {
-      throw CoreFailure('request.media.protocol', 'The typed body byte length is inconsistent.');
-    }
     return bytes;
   }
 
@@ -1444,9 +1127,7 @@ class OperationRequestPlan {
         result['snapshot'] != snapshot.identity ||
         result['complete'] is! bool ||
         result['runtimeEvaluations'] is! List ||
-        result['runtimeFindings'] is! List ||
-        result['producer'] != 'hyperjump+busyapi-exact' ||
-        result['producerVersion'] != _schemaProducerVersion) {
+        result['runtimeFindings'] is! List) {
       throw CoreFailure(
         'runtime.protocol',
         'The schema worker returned an unrelated or malformed runtime result',

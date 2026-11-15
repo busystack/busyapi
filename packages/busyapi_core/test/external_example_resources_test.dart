@@ -183,15 +183,20 @@ void main() {
       await file.writeAsString(source);
       const bytes = '{"n":9007199254740993.00}';
       await payload.writeAsString(bytes);
-      var cancelled = false;
+      var cancelled = false, capturedBytes = false, evaluated = false;
       final engine = _AfterEvaluation((method, params) async {
-        if (method == 'analyse' && params['exampleResources'] != null) cancelled = true;
+        if (method == 'analyse') cancelled = true;
+        if (method == 'evaluateSchemas') evaluated = true;
       });
       addTearDown(engine.close);
       final project = await BusyProject.open(file.path, engine);
       addTearDown(project.close);
-      await expectLater(project.check(file.uri.toString(), cancelled: () => cancelled),
+      await expectLater(project.check(file.uri.toString(), cancelled: () => cancelled, onSnapshot: (snapshot) {
+        expect(snapshot.exampleResources.single.bytes, utf8.encode(bytes));
+        capturedBytes = true;
+      }),
           throwsA(isA<CoreFailure>().having((v) => v.code, 'code', 'cancelled')));
+      expect(capturedBytes, true);expect(evaluated, false);
       expect(await file.readAsString(), source);
       expect(await payload.readAsString(), bytes);
     });
@@ -268,6 +273,9 @@ void main() {
     });
 
     test('$format relocated resource package retains external Latin1 bytes without originals', () async {
+      final clock = Stopwatch()..start(), phases = <String>[];
+      void phase(String value) => phases.add('$value@${clock.elapsedMilliseconds}ms');
+      addTearDown(() => print('External package profile $format: ${phases.join(', ')}'));
       final directory = await Directory.systemTemp.createTemp('bep-');
       addTearDown(() => directory.delete(recursive: true));
       final file = File('${directory.path}/api.$format');
@@ -284,7 +292,9 @@ void main() {
       final output = await project.prepareBundle(file.uri.toString(), destination,
           format: BundleFormat.resourcePackage);
       addTearDown(output.close);
+      phase('publish');
       await output.publish();
+      phase('published');
       expect(await file.readAsString(), source);
       expect(await payload.readAsBytes(), bytes);
       final moved = await Directory(destination).rename('${directory.path}/moved package 雪');
@@ -296,6 +306,42 @@ void main() {
       expect(checked['complete'], true, reason: '$checked');
       expect(await file.exists(), false);
       expect(await payload.exists(), false);
+      for (final absent in ['conversion-worker.cjs', 'policy-worker.cjs', 'mock-server.cjs']) {
+        expect(await File('${moved.path}/libexec/busyapi/$absent').exists(), false);
+      }
+      phase('cold-loader');
+      final cold = await Process.run('${moved.path}/busyapi-resource', ['--json'],
+          workingDirectory: '/tmp', environment: const {'PATH': '', 'LANG': 'C.UTF-8'},
+          includeParentEnvironment: false);
+      expect(cold.exitCode, 0, reason: '${cold.stdout}\n${cold.stderr}');
+      expect(cold.stderr, isEmpty);
+      expect(jsonDecode(cold.stdout as String)['complete'], true);
+      for (final mutation in ['changed-engine', 'missing-inventory']) {
+        phase(mutation);
+        final component = File('${moved.path}/${mutation == 'changed-engine' ? 'libexec/busyapi/engine.cjs' : 'loader-runtime.json'}');
+        final original = await component.readAsBytes();
+        try {
+          if (mutation == 'changed-engine') {
+            await component.writeAsBytes([10], mode: FileMode.append);
+          } else {
+            await component.rename('${component.path}.withheld');
+          }
+          final denied = await Process.run('${moved.path}/busyapi-resource', ['--json'],
+              workingDirectory: '/tmp', environment: const {'PATH': '', 'LANG': 'C.UTF-8'},
+              includeParentEnvironment: false);
+          expect(denied.exitCode, 3, reason: '${denied.stdout}\n${denied.stderr}');
+          final report = jsonDecode(denied.stdout as String) as Map;
+          expect(report['complete'], false);
+          expect(report['error']['code'], 'engine.assets.cohort');
+        } finally {
+          if (mutation == 'changed-engine') {
+            await component.writeAsBytes(original);
+          } else {
+            await File('${component.path}.withheld').rename(component.path);
+          }
+        }
+      }
+      phase('complete');
     });
   }
 

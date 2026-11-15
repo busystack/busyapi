@@ -15,7 +15,7 @@ function capture(version,format,mode='presence'){
  const root='file:///approved/api.'+format,text=(format==='json'?JSON.stringify(doc):'# Preserve CRLF\r\n'+YAML.stringify(doc).replaceAll('\n','\r\n')).replaceAll('"EXACT"','9007199254740993.00').replaceAll('EXACT','9007199254740993.00'),identity=createHash('sha256').update(text).digest('hex');
  return{root,snapshot:identity,resources:[{id:root,text,generation:1,identity}],destination:'file:///output/dependencies/'};
 }
-function after(result){return{root:result.outputRoot,snapshot:result.identity,resources:result.outputs.map(r=>({id:r.id,text:r.text,generation:0,aliases:Object.entries(result.manifest.resourceMappings).filter(([,p])=>p===r.path).map(([uri])=>uri)}))};}
+function after(result){return{root:result.outputRoot,snapshot:result.identity,resources:result.outputs.map(r=>({id:r.id,text:r.text,generation:0,aliases:Object.entries(JSON.parse(result.manifestText).resourceMappings).filter(([,p])=>p===r.path).map(([uri])=>uri)}))};}
 async function outcomes(input,pointer,samples,subject='response-body'){
  const result=await evaluateSchemas({...input,runtimeInstances:samples.map(text=>({subject,location:'application/json',text,schema:{resource:input.root,pointer}}))});
  assert.equal(result.complete,true,JSON.stringify(result.findings));assert(!result.findings.some(f=>f.severity==='error'),JSON.stringify(result.findings));return result.runtimeEvaluations.map(r=>r.valid);

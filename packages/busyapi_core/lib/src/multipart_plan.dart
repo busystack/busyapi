@@ -50,6 +50,8 @@ class MultipartEntityPlan {
         if (raw['bytes'] is String) {
           try {
             bytes = base64Decode(raw['bytes'] as String);
+            if (base64Encode(bytes) != raw['bytes']) _invalid();
+            bytes = bytes.asUnmodifiableView();
           } on FormatException {
             _invalid();
           }

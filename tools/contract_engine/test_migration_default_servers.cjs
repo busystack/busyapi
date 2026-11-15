@@ -63,7 +63,7 @@ test(`B05-R3 ${version} ${format} Server alternatives and inherited overrides su
  const text=format==='yaml'?'# Preserve choices and exact data\n'+YAML.stringify(value):JSON.stringify(value),input={root,snapshot:'r3-server',resources:[{id:root,text,generation:7}]};
  const review=await planMigration({...input,targetVersion:version==='2.0'?'3.2.1':'2.0',destination:'file:///delivered/r3/'});
  assert.equal(review.complete,true,JSON.stringify(review.problems));assert.equal(input.resources[0].text,text);
- const resources=review.outputs.map(output=>({id:output.id,text:output.text,generation:0,aliases:Object.entries(review.manifest.resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}));
+ const resources=review.outputs.map(output=>({id:output.id,text:output.text,generation:0,aliases:Object.entries(JSON.parse(review.manifestText).resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}));
  const cold={root:review.outputRoot,snapshot:'cold-r3',resources};assert.equal(analyse(cold).complete,true);
  const plan=path=>requestOperation({...cold,resource:cold.root,pointer:'/paths/'+path.replaceAll('/','~1')+'/get'});
  const inherited=plan('/items'),global=plan('/root');

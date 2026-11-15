@@ -27,7 +27,7 @@ function packet(version,format,mode){
  return {root,resources,snapshot:createHash('sha256').update(JSON.stringify(resources)).digest('hex'),destination:'file:///output/review/'};
 }
 function changed(input,edits){for(const [pointer,value]of edits)input.resources[0].text=new SourceDocument(input.resources[0].text,input.root).set(pointer,value);input.resources[0].generation++;input.resources[0].identity=createHash('sha256').update(input.resources[0].text).digest('hex');input.snapshot=input.resources[0].identity;return input;}
-function output(result){return {root:result.outputRoot,snapshot:'after-'+result.identity,resources:result.outputs.map(resource=>({id:resource.id,text:resource.text,generation:0,aliases:Object.entries(result.manifest.resourceMappings).filter(([,p])=>p===resource.path).map(([uri])=>uri)}))};}
+function output(result){return {root:result.outputRoot,snapshot:'after-'+result.identity,resources:result.outputs.map(resource=>({id:resource.id,text:resource.text,generation:0,aliases:Object.entries(JSON.parse(result.manifestText).resourceMappings).filter(([,p])=>p===resource.path).map(([uri])=>uri)}))};}
 async function outcomes(input,pointer,samples){
  const checked=await evaluateSchemas({...input,runtimeInstances:samples.map(text=>({subject:'response-body',location:'application/json',text,schema:{resource:input.root,pointer}}))});
  assert.equal(checked.complete,true,JSON.stringify(checked.findings));assert(!checked.findings.some(f=>f.severity==='error'),JSON.stringify(checked.findings));assert.equal(checked.runtimeEvaluations.length,samples.length);return checked.runtimeEvaluations.map(result=>result.valid);

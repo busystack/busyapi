@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const http=require('node:http');
 const {createHash}=require('node:crypto');
 const YAML=require('yaml');
-const {mockStart,capturedMockStart,startMock:start,mockRequest:request}=require('./mock_test_capture.cjs');
+const {mockStart,capturedMockStart,startMock:start,mockRequest:request,prepareRuntimeFixture}=require('./mock_test_capture.cjs');
 
 const versions=['2.0','3.0.0','3.0.1','3.0.2','3.0.3','3.0.4','3.1.0','3.1.1','3.1.2','3.2.0','3.2.1'];
 function contract(version,schemas) {
@@ -245,6 +245,7 @@ worker.on('message',payload=>{
  const input=mockStart({openapi:'3.2.1',info:{title:'Prepared value',version:'1'},paths:{'/value':{post:{responses:{200:{description:'Number',content:{[mediaType]:{
   schema:multipart?{type:'array',items:{type:'integer',minimum:0}}:{type:'object',required:['n'],properties:{n:{type:'integer',minimum:0}}},...(multipart?{itemEncoding:{contentType:'text/plain'}}:{}),examples:{one:{dataValue:multipart?[1]:{n:1}}}
  }}}}}}}});
+ input.runtimeIdentity=prepareRuntimeFixture(directory);
  const ready=await start(t,input,{helper}),response=await request(ready.port,'/value');
  assert.equal(response.status,501,response.text);
  assert.equal(JSON.parse(response.text).complete,false);

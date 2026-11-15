@@ -29,7 +29,7 @@ export function securityConfigurationNames(value:unknown):ReadonlySet<string> {
  * for other operations/roots and add exact captured aliases. Credentials are
  * neither read nor generated, and conflicting destination settings block the
  * entire reviewed edit rather than replacing a user's configuration. */
-export function securityConfigurationCopies(value:unknown,bindings:readonly SecurityBindingChange[]) {
+export function securityConfigurationCopies(value:unknown,bindings:readonly SecurityBindingChange[],capturedDocument?:SourceDocument) {
     if(value===undefined||value===null)return;
     const changed=new Map<string,Map<string,SecurityBindingChange>>();
     for(const binding of bindings){
@@ -42,7 +42,7 @@ export function securityConfigurationCopies(value:unknown,bindings:readonly Secu
     }
     if(!changed.size)return;
     const source=capturedConfiguration(value);
-    const doc=new SourceDocument(source.text,source.id,true);
+    const doc=capturedDocument??new SourceDocument(source.text,source.id,true);
     if(doc.issues.length||doc.root.value?.version!==1){
         const range=doc.issues[0]?.range??doc.root.range;
         throw new SourceError('refactor.configuration.syntax','Repair the project configuration before preserving its authentication bindings',range,undefined,{resource:source.id,pointer:'',range});

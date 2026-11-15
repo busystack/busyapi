@@ -2327,6 +2327,7 @@ void main() {
             ..createSync(recursive: true);
           File(runtimeNode).copySync('${assets.path}/node');
           File(runtimeHelper).copySync('${assets.path}/engine.cjs');
+          await tester.runAsync(() => writeEngineFixtureInventory(File('${assets.path}/engine.cjs')));
           final c = WorkspaceController(
             EngineProcess.bundled(
               applicationExecutable: '$bundle/busyapi-desktop',
@@ -2676,6 +2677,7 @@ void main() {
           File(runtime).parent.createSync(recursive: true);
           if (failure == 'helper') File(runtimeHelper).copySync(helper);
           if (failure == 'runtime') File(runtimeNode).copySync(runtime);
+          await tester.runAsync(() => writeEngineFixtureInventory(File(helper)));
           await tester.runAsync(() async {
             await tester.tap(find.text('Retry Opening'));
             await creation;

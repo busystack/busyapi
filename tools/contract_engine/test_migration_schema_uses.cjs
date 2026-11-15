@@ -221,7 +221,7 @@ test('document and schema interpretations retain separate identity and declarati
   openapi:'3.2.1',$self:'https://contracts.invalid/other',info:{title:'Other',version:'business'},paths:{},
  })});
  const {review,output}=await migrate(input);
- assert.equal(review.manifest.roots.length,2);
+ assert.equal(JSON.parse(review.manifestText).roots.length,2);
  const {graph}=createGraph(output),reference=graph.referenceAs(output.root,'/components/schemas/Document','$ref','schema');
  assert.equal(reference.resolution,'resolved');
  const doc=new SourceDocument(output.resources.find(resource=>resource.id===reference.targetResource).text,reference.targetResource);

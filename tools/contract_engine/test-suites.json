@@ -810,10 +810,6 @@
       "nodeArgs": []
     },
     {
-      "path": "tools/contract_engine/test_mock_validation_revision.cjs",
-      "nodeArgs": []
-    },
-    {
       "path": "tools/contract_engine/test_mock_parameters.cjs",
       "nodeArgs": []
     },

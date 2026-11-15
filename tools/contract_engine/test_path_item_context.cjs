@@ -146,13 +146,13 @@ test('secondary Path Item reads and disposable governance views cannot change a 
   schemas:{Shared:{$ref:'#/components/pathItems/Base',get:{summary,responses:{204:{description:'Shared'}}}}},
   pathItems:{Use:{$ref:'#/components/schemas/Shared'},Base:{get:{summary:'Base',responses:{204:{description:'Base'}}}}},
  }})}]};
- const context=createGraph(input),{graph}=context,secondary=graph.scopeAs(root,'/components/schemas/Shared','path-item');
+ const context=createGraph(input,'ordinary'),{graph}=context,secondary=graph.scopeAs(root,'/components/schemas/Shared','path-item');
  assert(secondary);assert.equal(graph.scope(root,secondary.pointer).kind,'schema');assert(graph.isEntryUse(secondary));
  const before=structuredClone(graph.issues);assert(before.some(issue=>issue.code==='path.reference.overlap'));
  const view=governanceProjection(graph,true);graph.pathItem(secondary);graph.operations();assert.deepEqual(graph.issues,before);
  const disposable=governanceProjection(graph,false);disposable.value.components.schemas.Shared.get.summary='Changed output';
  assert.equal(graph.docs.get(root).dataNode('/components/schemas/Shared/get/summary').value,summary);
- const cached=createGraph(structuredClone(input));assert.equal(cached.graph,graph);assert.deepEqual(governanceProjection(cached.graph,true).problems,view.problems);assert.deepEqual(cached.graph.issues,before);
+ const cached=createGraph(structuredClone(input),'ordinary');assert.equal(cached.graph,graph);assert.deepEqual(governanceProjection(cached.graph,true).problems,view.problems);assert.deepEqual(cached.graph.issues,before);
  const helper=require.resolve('./dist/model.cjs');delete require.cache[helper];const cold=require(helper).createGraph(input);
  assert.deepEqual(governanceProjection(cold.graph,true).problems,view.problems);assert.deepEqual(cold.graph.issues,before);
 });

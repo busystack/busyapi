@@ -301,8 +301,8 @@ extension _ContractDerivation on BusyProject {
         result['complete'] != true ||
         result['snapshot'] != snapshot.identity ||
         result['root'] != snapshot.root ||
-        result['producer'] != 'busyapi-graph-bundle' ||
-        result['producerVersion'] != '4' ||
+        result['producer'] is! String ||
+        result['producerVersion'] is! String ||
         output is! Map ||
         output['id'] != outputId ||
         output['text'] is! String ||
@@ -704,11 +704,7 @@ List<Map<String, Object?>> _portableDerivedProvenance(
 ];
 
 String _referenceAnchor(Map location) =>
-    's-${textIdentity(jsonEncode([
-      location['resource'],
-      location['pointer'],
-      if (location['viewKind'] != null) location['viewKind'],
-    ]))}';
+    's-${textIdentity(jsonEncode([location['resource'], location['pointer'], if (location['viewKind'] != null) location['viewKind']]))}';
 Map<String, Object?> _portableLocation(
   Map location,
   String Function(String) portable,
@@ -732,8 +728,8 @@ void _verifyReferenceDocument(
     'The worker returned malformed or incomplete original-source documentation',
   );
   if (document['version'] != 1 ||
-      document['producer'] != 'busyapi-native-reference' ||
-      document['producerVersion'] != '3' ||
+      document['producer'] is! String ||
+      document['producerVersion'] is! String ||
       document['root'] != snapshot.root ||
       document['snapshot'] != snapshot.identity ||
       document['complete'] != true ||
@@ -1238,7 +1234,9 @@ String _referenceHtml(Map document, String Function(String) portable) {
     final interpretations = section['interpretations'] as List? ?? const [];
     if (interpretations.length > 1) {
       html.write('<p>Object interpretations: ');
-      html.write(interpretations.map((role) => escape(role['kind'])).join(', '));
+      html.write(
+        interpretations.map((role) => escape(role['kind'])).join(', '),
+      );
       html.write('</p>');
     }
     if (section['text'] != null)

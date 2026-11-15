@@ -123,7 +123,7 @@ test(`${version} ${format} inferred XML array instructions retain their literal 
   const before=await requestMediaBytes({...input,resource:root,pointer:'/paths/~1p/post',mediaType:'application/xml',text:'["A","雪"]'});
   const result=await planMigration({...input,targetVersion,destination:'file:///delivered/xml-array/'});
   assert.equal(result.complete,true,JSON.stringify(result.problems));
-  const cold={root:result.outputRoot,snapshot:'cold-'+shape,resources:result.outputs.map(output=>({...output,generation:0,aliases:Object.entries(result.manifest.resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}))};
+  const cold={root:result.outputRoot,snapshot:'cold-'+shape,resources:result.outputs.map(output=>({...output,generation:0,aliases:Object.entries(JSON.parse(result.manifestText).resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}))};
   const after=await requestMediaBytes({...cold,resource:cold.root,pointer:'/paths/~1p/post',mediaType:'application/xml',text:'["A","雪"]'});
   assert.equal(after.base64,before.base64);
   const graph=createGraph(cold).graph,wrapped=graph.scopesFor('xml').filter(scope=>graph.docs.get(scope.resource).dataNode(scope.pointer+'/wrapped')?.value===true);
@@ -248,7 +248,7 @@ function fixture(version,format,sharedResponseBody=false){
   targetVersion:'3.2.1',destination:'file:///delivered/'};
 }
 function delivered(review,destination='file:///cold/elsewhere/'){
- const aliases=path=>Object.entries(review.manifest.resourceMappings).filter(([,mapped])=>mapped===path).map(([uri])=>uri).sort();
+ const aliases=path=>Object.entries(JSON.parse(review.manifestText).resourceMappings).filter(([,mapped])=>mapped===path).map(([uri])=>uri).sort();
  return {root:new URL(review.entry,destination).href,snapshot:'cold-native-uses',
   resources:review.outputs.map(output=>({id:new URL(output.path,destination).href,text:output.text,generation:0,aliases:aliases(output.path)})),
   exampleResources:review.exampleOutputs.map(output=>payload(new URL(output.path,destination).href,Buffer.from(output.base64,'base64'),aliases(output.path)))};
@@ -492,7 +492,7 @@ test(`B05-R3 ${format} reusable media, Path Items, Links and Callbacks retain in
  const input={root,snapshot:'r3-objects',resources:[entry,library].map((value,index)=>({id:[root,objects][index],text:encode(value),generation:index+2}))},before=input.resources.map(resource=>resource.text);
  const review=await planMigration({...input,targetVersion,destination:'file:///delivered/r3-objects/'});
  assert.equal(review.complete,true,JSON.stringify(review.problems));assert.deepEqual(input.resources.map(resource=>resource.text),before);
- const cold={root:review.outputRoot,snapshot:'cold-r3-objects',resources:review.outputs.map(output=>({id:output.id,text:output.text,generation:0,aliases:Object.entries(review.manifest.resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}))};
+ const cold={root:review.outputRoot,snapshot:'cold-r3-objects',resources:review.outputs.map(output=>({id:output.id,text:output.text,generation:0,aliases:Object.entries(JSON.parse(review.manifestText).resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}))};
  assert.equal(analyse(cold).complete,true,JSON.stringify(analyse(cold).findings));
  const graph=createGraph(cold).graph,operation=graph.operations().find(operation=>operation.path==='/items'&&operation.role==='operation');assert(operation);
  const plan=requestOperation({...cold,resource:operation.source.resource,pointer:operation.source.pointer,occurrence:operation.occurrence});

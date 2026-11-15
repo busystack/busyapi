@@ -139,7 +139,7 @@ function fixture(version, format, kind = 'json') {
 }
 
 function delivered(plan, destination = 'file:///separate/moved%20%E9%9B%AA/') {
-  const aliases = path => Object.entries(plan.manifest.resourceMappings).filter(([, mapped]) => mapped === path).map(([uri]) => uri).sort();
+  const aliases = path => Object.entries(JSON.parse(plan.manifestText).resourceMappings).filter(([, mapped]) => mapped === path).map(([uri]) => uri).sort();
   const resources = plan.outputs.map(output => ({id: new URL(output.path, destination).href, text: output.text, generation: 0, aliases: aliases(output.path)}));
   const exampleResources = plan.exampleOutputs.map(output => ({...packet(new URL(output.path, destination).href, Buffer.from(output.base64, 'base64'), aliases(output.path)), generation: 0}));
   return {root: new URL(plan.entry, destination).href, snapshot: 'cold-output', resources, exampleResources};
@@ -159,7 +159,7 @@ async function assertPortable(f, input = f.input) {
   assert.equal(copy.source.generation, 3);
   assert(copy.occurrences.length >= 1);
   assert(copy.occurrences.every(occurrence => occurrence.source.resource.startsWith('file:///approved/') && occurrence.source.pointer.endsWith('/externalValue')));
-  assert(plan.manifest.resourceMappings && Object.values(plan.manifest.resourceMappings).includes(copy.path));
+  assert(JSON.parse(plan.manifestText).resourceMappings && Object.values(JSON.parse(plan.manifestText).resourceMappings).includes(copy.path));
   assert.equal(new URL(copy.path,f.input.destination).href,copy.id);
   const reopened = delivered(plan);
   assert(reopened.resources.every(value => !value.aliases.some(alias => alias.startsWith('file:///approved/'))));
@@ -247,7 +247,7 @@ for(const format of formats) {
     f.input.targetVersion = '3.2.1';
     const plan = await assertPortable(f), reopened = delivered(plan);
     assert.equal(plan.exampleOutputs[0].occurrences.length, 4);
-    for(const entry of plan.manifest.roots) {
+    for(const entry of JSON.parse(plan.manifestText).roots) {
       const result = await evaluateSchemas({...reopened, root: new URL(entry.path, 'file:///separate/moved%20%E9%9B%AA/').href});
       assert.equal(result.complete, true, JSON.stringify(result.findings));
       assert(result.serializedEvaluations.every(value => value.complete && value.valid));
@@ -318,7 +318,7 @@ for(const format of formats)test(`${format} shared Example and Schema roles reta
  const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
  assert.equal(review.exampleOutputs.length,1);assert.equal(review.exampleOutputs[0].identity,hash(bytes));
  const cold=delivered(review);
- for(const entry of review.manifest.roots){
+ for(const entry of JSON.parse(review.manifestText).roots){
   const namespace=new URL(entry.path,'file:///separate/moved%20%E9%9B%AA/').href,graph=createGraph({...cold,root:namespace}).graph;
   const result=await evaluateSchemas({...cold,root:namespace});assert.equal(result.complete,true,JSON.stringify(result.findings));
   assert(result.serializedEvaluations.every(value=>value.complete&&value.valid&&value.external.identity===hash(bytes)));

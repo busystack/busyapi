@@ -141,7 +141,7 @@ class _LiveResponseStream {
     final live=_LiveResponseStream(request,status,type,control,observer,cancellation,maximum,[],deadline);
     try {final owner=await request.plan.openResponseStream(status,type,runId:request.runId,cancellation:live.evaluation);
       if(owner==null){live.retire();return null;}
-      live.stream=owner;live.accept(owner.initial);live.layers.addAll([for(final _ in encodings) _StreamGzipLayer()]);await live.publish();return live;
+      live.stream=owner;live.schemaProducerName=owner.initial['producer'] as String;live.schemaProducerVersion=owner.initial['producerVersion'] as String;live.schemaConfiguration=owner.initial['configuration'] as String;live.accept(owner.initial);live.layers.addAll([for(final _ in encodings) _StreamGzipLayer()]);await live.publish();return live;
     } on CoreFailure catch(error) {
       if(error.code=='cancelled'&&control?.stopped==true){live.terminalReason='stopped';return live;}
       if(error.code=='cancelled'){live.retire();if(deadline.reason!=null)deadline.failure();rethrow;}
@@ -149,7 +149,6 @@ class _LiveResponseStream {
     }
   }
   void accept(Map<String,dynamic> value) {
-    schemaProducerName=value['producer'] as String;schemaProducerVersion=value['producerVersion'] as String;schemaConfiguration=value['configuration'] as String;
     framingComplete=value['framingComplete']==true;
     wholeAvailable=value['wholeAvailable']==true;binaryComplete=value['binaryComplete']==true;binaryValid=value['binaryValid']==true;
     for(final raw in value['records'] as List){

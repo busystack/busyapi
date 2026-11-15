@@ -6,8 +6,10 @@ import 'dart:typed_data';
 import 'package:busyapi_core/busyapi_core.dart';
 import 'package:test/test.dart';
 
+import 'test_support.dart';
+
 const _hello = {
-  'protocol': 1,
+  'protocol': EngineProcess.protocol,
   'engineVersion': '0.1.0',
   'nodeVersion': '24.15.0',
   'range': 'half-open',
@@ -64,7 +66,7 @@ class _ControlledProcess implements Process {
       if (method == 'hello') {
         reply(
           request['id'] as String,
-          badHello ? {..._hello, 'protocol': 99} : _hello,
+          {..._hello, 'cohortIdentity': (request['params'] as Map)['cohort']?['identity'], if (badHello) 'protocol': 99},
         );
       } else if (method == 'shutdown') {
         reply(request['id'] as String, {});
@@ -81,7 +83,7 @@ class _ControlledProcess implements Process {
   void reply(String id, Map<String, Object?> result) {
     if (exited.isCompleted) return;
     final payload = utf8.encode(
-      jsonEncode({'protocol': 1, 'id': id, 'ok': true, 'result': result}),
+      jsonEncode({'protocol': EngineProcess.protocol, 'id': id, 'ok': true, 'result': result}),
     );
     final header = ByteData(4)..setUint32(0, payload.length);
     _output.add([...header.buffer.asUint8List(), ...payload]);
@@ -110,8 +112,9 @@ void main() {
     );
     File('${directory.path}/node')
         .writeAsStringSync('controlled process input');
-    File('${directory.path}/engine.cjs')
-        .writeAsStringSync('controlled helper input');
+    final helper = File('${directory.path}/engine.cjs')
+        ..writeAsStringSync('controlled helper input');
+    await writeEngineFixtureInventory(helper);
   });
   tearDown(() async {
     await directory.delete(recursive: true);

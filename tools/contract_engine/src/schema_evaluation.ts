@@ -142,7 +142,7 @@ export async function evaluateSchemas(input:any,observeFailure?:(error:unknown)=
  };
  try {
   standards();exact.install();
-  const {docs,graph,exampleResources}=context??createGraph(input);
+  const {docs,graph,exampleResources}=context??createGraph(input,'ordinary');
   const bundled=new Set<string>();
   for(const resource of input.resources)if(resource.bundled===true) {
    const expected=await standardResource({uri:resource.id});

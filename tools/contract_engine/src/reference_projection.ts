@@ -60,7 +60,7 @@ function operationEffective(graph:ReferenceGraph,resource:string,pointer:string,
 // It never bundles, evaluates a schema, reads a file, or follows payload keys.
 // Every child is requested lazily; reference targets remain explicit links.
 export function referencePage(input: any, context?:ReturnType<typeof createGraph>) {
-    const {docs, graph} = context??createGraph(input);
+    const {docs, graph} = context??createGraph(input,'ordinary');
     const read=(resource:string,pointer:string)=>{
         const physical=docs.get(resource)?.dataNode(pointer);
         // Read-only occurrence coordinates, not newly editable virtual nodes.
@@ -247,7 +247,7 @@ export function referencePage(input: any, context?:ReturnType<typeof createGraph
  * occurrences remain separate linked sections. Data values are exact CST JSON
  * text, never JSON.stringify(parsed numbers). No resource is acquired here. */
 export function referenceDocument(input:any) {
-    const context=createGraph(input),{docs,graph,family}=context;
+    const context=createGraph(input,'ordinary'),{docs,graph,family}=context;
     if(graph.issues.length||[...docs.values()].some(doc=>doc.issues.length))
         throw new SourceError('documentation.incomplete','Documentation requires a coherent, unambiguous approved source graph');
     const generations=new Map((input.resources as Resource[]).map(resource=>[resource.id,resource.generation]));

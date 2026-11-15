@@ -1,11 +1,27 @@
+const fs=require('node:fs');
 const {createHash}=require('node:crypto');
 const {spawn}=require('node:child_process');
 const {once}=require('node:events');
 const path=require('node:path');
 const http=require('node:http');
 const assert=require('node:assert/strict');
+const {protocol}=require('./runtime.lock.json');
 const {deriveBundle}=require('./dist/derived_bundle.cjs');
 const {schemaProducer}=require('./dist/schema_evaluation.cjs');
+
+function runtimeIdentity(directory){
+ const receipt=JSON.parse(fs.readFileSync(path.join(directory,'build.json'),'utf8'));
+ const files={'engine.cjs':receipt.helperSha256,'conversion-worker.cjs':receipt.conversionHelperSha256,'policy-worker.cjs':receipt.policyHelperSha256,'mock-server.cjs':receipt.mockHelperSha256};
+ return createHash('sha256').update(JSON.stringify({protocol,profile:'application',files})).digest('hex');
+}
+function prepareRuntimeFixture(directory){
+ const files={};for(const name of ['engine.cjs','conversion-worker.cjs','policy-worker.cjs','mock-server.cjs']){
+  const file=path.join(directory,name);if(!fs.existsSync(file))fs.writeFileSync(file,'// Unused controlled worker fixture.\n');
+  files[name]=createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+ }
+ fs.writeFileSync(path.join(directory,'build.json'),JSON.stringify({version:1,node:'24.15.0',runtimeEntrypoints:Object.keys(files),helperSha256:files['engine.cjs'],conversionHelperSha256:files['conversion-worker.cjs'],policyHelperSha256:files['policy-worker.cjs'],mockHelperSha256:files['mock-server.cjs']}));
+ return runtimeIdentity(directory);
+}
 
 function mockStart(document,options={},root='file:///mock-fixture/api.json') {
  const text=typeof document==='string'?document:JSON.stringify(document);
@@ -15,7 +31,7 @@ function mockStart(document,options={},root='file:///mock-fixture/api.json') {
 function capturedMockStart(capture,options={}) {
  const derived=deriveBundle({...capture,outputId:'file:///mock-fixture/busyapi-mock.json'});
  if(derived.complete!==true)throw Error('The synthetic mock fixture did not form one complete bundle');
- return {version:1,snapshot:capture.snapshot,capture,derived,...options};
+ return {protocol,runtimeIdentity:runtimeIdentity(path.join(__dirname,'dist')),snapshot:capture.snapshot,capture,derived,...options};
 }
 async function startMock(t,input,{failure=false,helper=path.join(__dirname,'dist/mock-server.cjs'),onEvent=()=>{},onProcess=()=>{}}={}) {
  const child=spawn(process.execPath,[helper],{stdio:['pipe','pipe','pipe']});
@@ -49,6 +65,7 @@ async function startMock(t,input,{failure=false,helper=path.join(__dirname,'dist
  child.stdin.end(JSON.stringify(input));
  const event=await ready;
  if(!failure){
+  assert.equal(event.protocol,protocol);assert.equal(event.cohortIdentity,input.runtimeIdentity);
   assert.equal(event.nativeValidation.name,'hyperjump+busyapi-exact');
   assert.equal(event.nativeValidation.version,schemaProducer.version);
   assert.equal(event.nativeValidation.configuration,schemaProducer.configuration);
@@ -83,4 +100,4 @@ function mockRequest(port,route,text,{mediaType='application/json'}={}) {
  });
 }
 
-module.exports={mockStart,capturedMockStart,startMock,mockRequest};
+module.exports={mockStart,capturedMockStart,startMock,mockRequest,prepareRuntimeFixture,runtimeIdentity};

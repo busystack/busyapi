@@ -608,8 +608,6 @@ extension BusyProjectGovernance on BusyProject {
       if (policy['version'] != 1 ||
           policy['snapshot'] != snapshot.identity ||
           policy['complete'] is! bool ||
-          policy['producer'] != 'spectral+busyapi-graph' ||
-          policy['producerVersion'] != _policyProducerVersion ||
           policy['configuration'] is! String ||
           !RegExp(r'^[a-f0-9]{64}$')
               .hasMatch(policy['configuration'] as String) ||

@@ -317,7 +317,7 @@ void main() {
             expect(review.changes.where((change) => change.resource == buffer.id), hasLength(1));
           }
           expect(review.changes.map((change) => change.destination).toSet(), hasLength(review.changes.length));
-          expect((review.result['manifest'] as Map)['roots'], hasLength(3));
+          expect((jsonDecode(review.result['manifestText'] as String) as Map)['roots'], hasLength(3));
           await expectLater(
             review.publish(cancelled: () => true),
             throwsA(

@@ -14,7 +14,7 @@ for(const version of ['3.2.0','3.2.1'])for(const targetVersion of ['3.2.0','3.2.
 test(`${version} -> ${targetVersion} ${format} explicit identity preserves relative Markdown ${self}`,async()=>{
  const input={...fixture(version,format,self),targetVersion},before=input.resources[0].text;
  const result=await planMigration(input);assert.equal(result.complete,true,JSON.stringify(result.problems));assert.equal(result.status,'faithfully-convertible');
- assert.equal(new Set(Object.values(result.manifest.resourceMappings)).size,Object.values(result.manifest.resourceMappings).length,'Each published file needs one configured retrieval base');
+ assert.equal(new Set(Object.values(JSON.parse(result.manifestText).resourceMappings)).size,Object.values(JSON.parse(result.manifestText).resourceMappings).length,'Each published file needs one configured retrieval base');
  const output=result.outputs.find(value=>value.id===result.outputRoot);assert(output);
  const sourceGraph=createGraph(input).graph,targetGraph=createGraph({root:result.outputRoot,snapshot:'cold',resources:result.outputs.map(value=>({id:value.id,text:value.text,generation:0}))}).graph;
  const source=sourceGraph.scopes.get(input.root+'#/info'),target=targetGraph.scopes.get(result.outputRoot+'#/info');assert(source&&target);

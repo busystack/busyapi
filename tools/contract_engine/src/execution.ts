@@ -43,11 +43,11 @@ export function requestRawMediaBytes(input:any){
  return {version:1,snapshot:input.snapshot,mediaType:input.mediaType,input:createHash('sha256').update(input.text).digest('hex'),base64:bytes.toString('base64'),byteLength:bytes.length};
 }
 
-export async function requestContentParameters(input:any,capture=createGraph(input),plan=requestOperation(input,capture)){
+export async function requestContentParameters(input:any,capture=createGraph(input,'ordinary'),plan=requestOperation(input,capture)){
  if(!input.values||typeof input.values!=='object'||Array.isArray(input.values)||Object.keys(input.values).length>2048)throw new SourceError('request.parameter.input','Expected bounded typed parameter values');
  const rawValues=input.rawValues??{};
  if(!rawValues||typeof rawValues!=='object'||Array.isArray(rawValues)||Object.keys(rawValues).length>2048||Object.values(rawValues).some(value=>typeof value!=='string')||Object.keys(rawValues).some(key=>Object.hasOwn(input.values,key)))throw new SourceError('request.parameter.input','Expected disjoint bounded literal media values');
- const values:Record<string,string>={},percentEncoded:Record<string,boolean>={},inputs:Record<string,string>={},bodies:Record<string,string>={};
+ const values:Record<string,string>={},percentEncoded:Record<string,boolean>={},bodies:Record<string,string>={};
  const {prepareModeledMedia}=await import('./modeled_media');
  for(const parameter of plan.parameters){
   const key=parameter.in+'\u0000'+parameter.name,literal=Object.hasOwn(rawValues,key),text=literal?rawValues[key]:input.values[key];
@@ -60,20 +60,18 @@ export async function requestContentParameters(input:any,capture=createGraph(inp
   // literal media input and the established scalar/JSON models use this same
   // byte materialization and occurrence framing owner.
   if(!literal&&!['xml','linkset','linkset-json','json','text'].includes(kind))continue;
-  inputs[key]=createHash('sha256').update(text).digest('hex');
   if(header&&parameter.name.toLowerCase()==='link'&&kind==='linkset-json')throw new SourceError('runtime.linkset.header','HTTP Link content must declare application/linkset');
+  const document=literal?undefined:new SourceDocument(text,'file:///busyapi-request-parameter.json');
   let bytes:Buffer;
   if(['xml','linkset','linkset-json'].includes(kind)&&!literal)
-   bytes=(await prepareModeledMedia(input,text,media.mediaType,media.schema,header,'request',capture)).bytes;
-  else if(header&&kind==='json'&&!literal)bytes=encodeRuntimeMedia(new SourceDocument(text,'urn:busyapi:parameter-input',true,'json'),media.mediaType,true);
+   bytes=(await prepareModeledMedia(input,{document:document!,pointer:''},media.mediaType,media.schema,header,'request',capture)).bytes;
+  else if(header&&kind==='json'&&!literal)bytes=encodeRuntimeMedia(document!,media.mediaType,true);
   else if(kind==='xml')bytes=rawXmlBytes(text,mediaTypes(media.mediaType,false)[0].parameters.get('charset'));
   else if(kind==='text'){
    let scalar=text;
    if(!literal){
-    const data=new SourceDocument(text,'urn:busyapi:parameter-input',true,'json');
-    if(data.issues.length)throw data.issues[0];
-    if(data.root.kind==='object'||data.root.kind==='array')throw new SourceError('request.parameter.media','Plain-text parameter data requires a scalar value');
-    scalar=data.root.kind==='string'?data.root.value:data.dataJson('');
+    if(document!.root.kind==='object'||document!.root.kind==='array')throw new SourceError('request.parameter.media','Plain-text parameter data requires a scalar value');
+    scalar=document!.root.kind==='string'?document!.root.value:document!.dataJson('');
    }
    bytes=declaredPlainTextBytes(scalar,mediaTypes(media.mediaType,false)[0].parameters.get('charset'));
   }else bytes=media.mediaType.split(';')[0].trim().toLowerCase().startsWith('multipart/')?
@@ -83,7 +81,7 @@ export async function requestContentParameters(input:any,capture=createGraph(inp
   values[key]=parameter.in==='query'?serialized.slice(serialized.indexOf('=')+1):parameter.in==='cookie'?serialized.slice(parameter.name.length+1):serialized;
   percentEncoded[key]=!header&&parameter.in!=='cookie';
  }
- return {version:1,producer:'busyapi-request-content-parameters',producerVersion:'2',snapshot:input.snapshot,identity:plan.identity,values,percentEncoded,inputs,bodies};
+ return {values,percentEncoded,bodies};
 }
 
 /** A URL-form field retains its own captured schema and declared media. */
@@ -109,7 +107,7 @@ async function formContentValue(input:any,captured:ReturnType<typeof createGraph
  return {value,...(prepared?{modeledData:prepared.text}:{})};
 }
 
-export async function requestMediaBytes(input:any,captured=createGraph(input),plan=requestOperation(input,captured)){
+export async function requestMediaBytes(input:any,captured=createGraph(input,'ordinary'),plan=requestOperation(input,captured)){
  if(typeof input.text!=='string'||typeof input.mediaType!=='string')throw new SourceError('request.media.input','Expected typed JSON and a concrete media selection');
  const content=selectRequestMedia<Record<string,any>&{mediaType:string}>(plan.requestBody?.content??[],input.mediaType);
  if(!content)throw new SourceError('request.media.owner','Select a captured request media declaration');
@@ -117,10 +115,10 @@ export async function requestMediaBytes(input:any,captured=createGraph(input),pl
  if(document.issues.length)throw document.issues[0];
  const proof=await evaluateSchemas({...input,mediaPreparations:[{text:document.dataJson(''),schema:content.schema,mediaType:input.mediaType,direction:'request'}]},undefined,captured);
  const prepared=proof.mediaPreparations[0];
- return {version:1,snapshot:input.snapshot,identity:plan.identity,input:createHash('sha256').update(input.text).digest('hex'),...prepared};
+ return prepared;
 }
 
-export async function requestMultipartPlan(input:any,captured=createGraph(input),plan=requestOperation(input,captured)){
+export async function requestMultipartPlan(input:any,captured=createGraph(input,'ordinary'),plan=requestOperation(input,captured)){
    let content=selectRequestMedia<Record<string,any>&{mediaType:string}>(plan.requestBody?.content??[],input.mediaType);
   if(!content?.multipart?.typedTree)throw new SourceError('request.multipart.owner','Select a captured structured multipart declaration');
   if(content.mediaType!==input.mediaType){
@@ -139,7 +137,7 @@ export async function requestMultipartPlan(input:any,captured=createGraph(input)
 
 /** Prepare one immutable form input with one captured operation. Literal rows
  * keep their authored order and text; typed JSON keeps exact numeric lexemes. */
-export async function requestFormBytes(input:any,captured=createGraph(input),plan=requestOperation(input,captured)){
+export async function requestFormBytes(input:any,captured=createGraph(input,'ordinary'),plan=requestOperation(input,captured)){
  if(!Array.isArray(input.fields)||input.fields.length>2048||input.fields.some((value:any)=>!value||typeof value.name!=='string'||typeof value.value!=='string')||input.text!==undefined&&typeof input.text!=='string')throw new SourceError('request.form.input','Expected bounded literal rows or typed form JSON');
  const content=selectRequestMedia<Record<string,any>&{mediaType:string}>(plan.requestBody?.content??[],input.mediaType);
  if(!content?.form||content.swaggerForm||content.formBinding!=='urlencoded')throw new SourceError('request.form.owner','Select a captured native URL-form declaration');
@@ -181,11 +179,11 @@ export async function requestFormBytes(input:any,captured=createGraph(input),pla
  }
  const raw='{'+members.join(',')+'}',bytes=urlEncodedWire({raw,declaration:content,mediaTypes:resolved.types,mediaValues,...(typed?{}:{order})});
  const charset=mediaTypes(input.mediaType,false)[0].parameters.get('charset');if(charset&&!['utf-8','us-ascii'].includes(charset))throw new SourceError('request.charset.unsupported','Choose UTF-8; this request charset is unsupported');if(charset==='us-ascii'&&[...groups.keys(),...groups.values()].flat().some(value=>/[^\x00-\x7f]/.test(value)))throw new SourceError('request.charset','The selected ASCII charset cannot encode this value');
- return {version:1,snapshot:input.snapshot,identity:plan.identity,mediaType:input.mediaType,base64:bytes.toString('base64'),byteLength:bytes.length,instance:complete?raw:null};
+ return {mediaType:input.mediaType,base64:bytes.toString('base64'),byteLength:bytes.length,instance:complete?raw:null};
 }
 
 /** URL-form mock generation retains original typed/root and emitted schemas. */
-export async function mockFormBytes(input:any,captured:ReturnType<typeof createGraph>=createGraph(input)){
+export async function mockFormBytes(input:any,captured:ReturnType<typeof createGraph>=createGraph(input,'ordinary')){
  const plan=requestOperation(input,captured),response=plan.responses.find(value=>value.status===String(input.status))??plan.responses.find(value=>value.status===String(input.status)[0]+'XX')??plan.responses.find(value=>value.status==='default');
  const content=selectRequestMedia<Record<string,any>&{mediaType:string}>(response?.content??[],input.mediaType);
  if(!content?.schema||content.formBinding!=='urlencoded')throw new SourceError('mock.form.owner','Select a captured URL-form response');
@@ -213,7 +211,7 @@ export async function mockFormBytes(input:any,captured:ReturnType<typeof createG
 
 /** Native mock multipart responses consume the same captured part preparation
  * recipe as the native request writer. Actual response validation owns proof. */
-export async function mockMultipartBytes(input:any,captured:ReturnType<typeof createGraph>=createGraph(input)){
+export async function mockMultipartBytes(input:any,captured:ReturnType<typeof createGraph>=createGraph(input,'ordinary')){
  const plan=requestOperation(input,captured);
  const response=plan.responses.find(value=>value.status===String(input.status))??plan.responses.find(value=>value.status===String(input.status)[0]+'XX')??plan.responses.find(value=>value.status==='default');
  const content=selectRequestMedia<Record<string,any>&{mediaType:string}>(response?.content??[],input.mediaType);
@@ -305,7 +303,7 @@ export function requestFormDataValues(input:any) {
     if(count>maximumItems)throw new SourceError('limit.request.fields','Form data exceeds 2048 fields',node.range);
     return {name,...value(node)};
   });
-  return {version:1,input:createHash('sha256').update(input.text).digest('hex'),raw:doc.dataJson(''),fields};
+  return {raw:doc.dataJson(''),fields};
 }
 
 /** Saved execution inputs use the same canonical CST as manual exact values. */
@@ -456,7 +454,7 @@ type Located = {resource:string;pointer:string;generation:number;range:Range};
 
 /** Resolve explicit part choices against the captured graph. No file extension,
  * payload sniffing, environment or credential participates in this decision. */
-export function requestFormMediaTypes(input:any,captured=createGraph(input),plan=requestOperation(input,captured)){
+export function requestFormMediaTypes(input:any,captured=createGraph(input,'ordinary'),plan=requestOperation(input,captured)){
   if(!Array.isArray(input.parts)||input.parts.length>maximumItems||input.parts.some((name:unknown)=>typeof name!=='string')||
       !Array.isArray(input.files)||input.files.length>maximumItems||input.files.some((file:any)=>!file||typeof file.name!=='string'||typeof file.fallback!=='string'||file.selected!==undefined&&typeof file.selected!=='string')||
       !input.choices||typeof input.choices!=='object'||Array.isArray(input.choices)||Object.keys(input.choices).length>maximumItems||
@@ -504,12 +502,12 @@ export function requestFormMediaTypes(input:any,captured=createGraph(input),plan
     }
   }
   const files=input.files.map((file:any)=>resolve(file.name,file.selected??(Object.hasOwn(input.choices,file.name)?input.choices[file.name]:undefined),file.fallback)??'text/plain');
-  return {version:1,snapshot:input.snapshot,identity:plan.identity,representationRevisions:plan.representationRevisions,types,files};
+  return {types,files};
 }
 
 /** Resolve MIME transfer headers under their own captured Schema Objects. The
  * family evaluator checks candidate tokens; transport only implements codecs. */
-export async function requestMultipartEncoding(input:any,captured=createGraph(input),plan=requestOperation(input,captured)){
+export async function requestMultipartEncoding(input:any,captured=createGraph(input,'ordinary'),plan=requestOperation(input,captured)){
   if(!Array.isArray(input.parts)||input.parts.length>maximumItems||input.parts.some((part:any)=>!part||typeof part.name!=='string'||!['literal','string','other','item-string','item-other'].includes(part.kind))||
      !Array.isArray(input.files)||input.files.length>maximumItems||input.files.some((name:unknown)=>typeof name!=='string'))
     throw new SourceError('request.multipart.encoding','Expected bounded captured multipart field kinds');
@@ -583,7 +581,7 @@ export async function requestMultipartEncoding(input:any,captured=createGraph(in
       transfer.source={resource:header.source.resource,pointer:header.source.pointer,range:captured.docs.get(header.source.resource)!.dataNode(header.source.pointer)!.range};
     }
   }
-  return {version:1,snapshot:input.snapshot,identity:plan.identity,representationRevisions:plan.representationRevisions,parts:result};
+  return {parts:result};
 }
 
 /**
@@ -594,7 +592,7 @@ export async function requestMultipartEncoding(input:any,captured=createGraph(in
  * than as JavaScript values.
  */
 export function requestOperation(input:any,captured?:ReturnType<typeof createGraph>) {
-  const {docs,graph,exampleResources}=captured??createGraph(input);
+  const {docs,graph,exampleResources}=captured??createGraph(input,'ordinary');
   const generation=new Map((input.resources as Resource[]).map(resource=>[resource.id,resource.generation]));
   const operation=graph.scopeAs(input.resource,input.pointer,'operation');
   if(operation?.kind!=='operation')throw new SourceError('request.operation','Select an authored Operation Object');

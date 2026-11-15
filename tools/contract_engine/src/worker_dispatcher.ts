@@ -1,3 +1,4 @@
+import {protocol} from './worker_response';
 export type DispatchRequest = {id:string;method:string;params:any};
 export interface DispatchWorker {
  readonly disposable?:boolean;
@@ -48,7 +49,7 @@ export class WorkerDispatcher {
    if(this.streamOwners.has(stream)||this.streamOwners.size>=8){this.failure(request.id,'limit.stream.owners','The bounded stream owner capacity is full or already owned');return;}
    this.streamOwners.add(stream);
   }else if(!this.streamOwners.has(stream)){
-   if(closing)this.write(new TextEncoder().encode(JSON.stringify({protocol:1,id:request.id,ok:true,result:{version:1,stream,closed:true}})));
+   if(closing)this.write(new TextEncoder().encode(JSON.stringify({protocol,id:request.id,ok:true,result:{stream,closed:true}})));
    else this.failure(request.id,'runtime.stream.closed','The stream has completed or its worker was retired');
    return;
   }else if(!closing&&[...this.streamJobs.values()].some(job=>job.request.params.stream===stream)){
@@ -135,7 +136,7 @@ export class WorkerDispatcher {
   this.streamRetiring=termination;return termination;
  }
  private priority(method:string) {
-  return ['analyse','propose','assistSource'].includes(method)?0:['evaluateSchemas','govern','inspectPolicyCode','resolvePolicyCode','reviewPolicyCode','referenceDocument','referenceDisplay','deriveBundle','describeResourcePackage','planExtract','planExtractToFile','planInline','planYamlOwnership','planMoveDefinition','planOperationMove','planFileMove','planFileDeletion','planRootRemoval','sourceFolds'].includes(method)?3:
+  return ['analyse','acquireSources','propose','assistSource'].includes(method)?0:['evaluateSchemas','govern','inspectPolicyCode','resolvePolicyCode','reviewPolicyCode','referenceDocument','referenceDisplay','deriveBundle','describeResourcePackage','planExtract','planExtractToFile','planInline','planYamlOwnership','planMoveDefinition','planOperationMove','planFileMove','planFileDeletion','planRootRemoval','sourceFolds'].includes(method)?3:
    ['inspect','readDataValue','schemaTree','referenceChoices','referencePage','semanticSearch'].includes(method)?2:1;
  }
  submit(request:DispatchRequest) {

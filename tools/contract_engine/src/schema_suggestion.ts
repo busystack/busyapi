@@ -9,7 +9,7 @@ import {exampleRepresentation,mediaExampleRepresentations,type ExampleValueField
  * never modifies the sample, infers credentials, or claims sample universality.
  * No reference resolver walks example data, including its literal $ref keys. */
 export function suggestSchema(input: any) {
-    const { docs, graph } = createGraph(input), doc = docs.get(input.resource);
+    const { docs, graph } = createGraph(input,'ordinary'), doc = docs.get(input.resource);
     if (!doc) throw new SourceError('suggest.resource', 'Choose an approved example resource');
     const parts = segments(input.pointer), name = parts.pop(), parentPointer = parts.length ? '/' + parts.map(escape).join('/') : '';
     const parent = graph.scopes.get(doc.id + '#' + parentPointer);
@@ -39,7 +39,7 @@ export function suggestSchema(input: any) {
 }
 
 export function planSchemaSuggestion(input: any) {
-    const suggestion = suggestSchema(input), {docs,graph}=createGraph(input);
+    const suggestion = suggestSchema(input), {docs,graph}=createGraph(input,'ordinary');
     const target=input.target, doc=docs.get(target?.resource);
     const destination=doc?.nodes.get(target?.pointer), scope=doc && graph.scopes.get(doc.id+'#'+target.pointer);
     const resource=(input.resources as Resource[]).find(r=>r.id===target?.resource);

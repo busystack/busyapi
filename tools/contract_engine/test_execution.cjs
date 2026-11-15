@@ -36,7 +36,7 @@ test('structured form data preserves scalar kinds, exact JSON and literal refere
  assert.equal(fields.false.value,false);assert.equal(fields.null.value,null);assert.equal(fields.empty.value,'');
  assert.deepEqual(fields.array.items,[]);assert.equal(fields.nested.items[0].raw,'{"$ref":"literal","n":1e-999}');
  assert.equal(fields.nested.value[0].$ref,'literal');assert.equal(fields.nested.value[0].n,'1e-999');assert.equal(fields.__proto__.value,'ordinary');
- assert.equal(result.raw,text.trim());assert.equal(result.input,require('node:crypto').createHash('sha256').update(text).digest('hex'));
+ assert.equal(result.raw,text.trim());
 });
 for(const text of ['null','false','[]','{"duplicate":1,"duplicate":2}','{"n":NaN}'])test(`invalid structured form input cannot produce successful fields: ${text}`,()=>{
  assert.throws(()=>requestFormDataValues({text}),error=>['request.form.shape','json.duplicate','json.syntax','syntax.json'].includes(error.code)||error.code.includes('duplicate'));
@@ -159,7 +159,6 @@ for(const version of ['3.0.4','3.1.2','3.2.1'])test(`explicit part media choices
  assert.equal(parts.ignored.styled,!version.startsWith('3.0.'));
  const selected=requestFormMediaTypes({...packet,parts:['metadata','image','default'],choices:{metadata:'application/json; profile="a,b"',image:'image/png'}});
  assert.deepEqual({...selected.types},{metadata:'application/json; profile="a,b"',image:'image/png'});
- assert.equal(selected.identity,plan.identity);assert.equal(selected.snapshot,version);
  assert.throws(()=>requestFormMediaTypes({...packet,parts:['metadata'],choices:{}}),error=>error.code==='request.form.content-type');
  for(const choice of ['application/json','text/xml','text/plain, application/json','image/*','text/plain\r\nX: evil'])
    assert.throws(()=>requestFormMediaTypes({...packet,parts:['metadata'],choices:{metadata:choice}}));

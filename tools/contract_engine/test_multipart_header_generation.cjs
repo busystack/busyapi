@@ -64,7 +64,6 @@ async function rejectChangedHeader(input){
 }
 for(const version of versions.filter(version=>!version.startsWith('3.2.')))for(const format of ['yaml','json'])test(`${version} ${format} generated generic MIME headers retain explicit exact wire values`,async()=>{
  const input=fixture(version,format),before=JSON.stringify(input.resources),result=await requestMultipartEncoding(input);
- assert.equal(result.identity.length,64);assert.equal(result.snapshot,input.snapshot);
  assert.deepEqual(result.parts.value.headers.map(({name,value})=>({name,value})),[{name:'X-Meta',value:meta}]);
  assert.deepEqual(result.parts.value.string,{schemaEncoded:false});assert.equal(JSON.stringify(input.resources),before);
 });

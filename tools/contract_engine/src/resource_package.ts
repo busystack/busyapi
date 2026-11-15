@@ -4,7 +4,7 @@ import {SourceError} from './document';
 /** No transformation/resolution: expose the existing graph's preserved URI
  * bindings for an exact-byte resource package. The Dart core owns all IO. */
 export function describeResourcePackage(input:any) {
- const {docs,graph}=createGraph(input);
+ const {docs,graph}=createGraph(input,'ordinary');
  if([...docs.values()].some(doc=>doc.issues.length)||graph.issues.length)
   throw new SourceError('bundle.graph','A resource package requires unambiguous syntax and a complete approved graph');
  const bindings=[...[...graph.identities].map(([uri,targets])=>({uri,targets,kind:'resource'})),

@@ -39,7 +39,6 @@ for(const version of ['3.0.4','3.1.2','3.2.0','3.2.1'])test(`${version} native c
   ...(version.startsWith('3.2')?{'/whole':{get:{parameters:[{name:'all',in:'querystring',content:{[latin]:{schema:{type:'string',enum:['café']}}}}],responses:{204:{description:'Empty'}}}}}:{})}};
  const text=JSON.stringify(value),input={root,resource:root,pointer:'/paths/~1p~1{p}/get',snapshot:'media-input',resources:[{id:root,text,generation:1}]};
  const prepared=await requestContentParameters({...input,rawValues:{'query\0q':'café'},values:{'path\0p':'"café"','header\0X-Json':'"雪"','query\0n':'9007199254740993.00'}});
- assert.equal(prepared.producer,'busyapi-request-content-parameters');assert.equal(prepared.producerVersion,'2');
  assert.equal(prepared.values['query\0q'],'caf%E9');assert.equal(prepared.values['path\0p'],'caf%E9');
  assert.equal(prepared.values['query\0n'],'9007199254740993.00');
  const headerBytes=Buffer.from(prepared.bodies['header\0X-Json'],'base64');

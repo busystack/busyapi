@@ -32,7 +32,7 @@ test(`R3c-3 ${version} ${format} optional empty text retains selected/omitted ca
  const settings=JSON.parse(input.configuration.text);settings.tests.push({name:'omitted',operation:{method:'get',path:'/p'},parameters:{}});input.configuration.text=JSON.stringify(settings);
  const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
  const change=review.configurationProjections.find(change=>change.pointer==='/tests/0/parameters');assert.deepEqual(change.emptyQueries,['descriptionOnly']);
- assert.deepEqual(JSON.parse(change.after).query.descriptionOnly,[]);assert.deepEqual(review.manifest.tests[1].parameters,{});
+ assert.deepEqual(JSON.parse(change.after).query.descriptionOnly,[]);assert.deepEqual(JSON.parse(review.manifestText).tests[1].parameters,{});
  input.whole.required=true;input.refresh();const refused=await planMigration(input);assert.equal(refused.complete,false);assert.deepEqual(refused.outputs,[]);
  assert(refused.problems.some(problem=>problem.code==='migration.parameter.querystring-target'&&problem.reason==='target-representation'));
 });
@@ -76,7 +76,7 @@ test(`R3c-3 ${version} ${format} raw ${single?'single':'multiple'} fields → ${
  assert.deepEqual([...after.dataNode('/query').children.keys()],single?['q']:['count','q','flag']);
  assert.equal(JSON.stringify(input),before);assert.equal((await planMigration(input)).identity,plan.identity);
  const cold={root:plan.outputRoot,resources:plan.outputs.map(output=>({...output,generation:0})),snapshot:'r3c3-cold'};
- assert.equal(analyse(cold).complete,true);assert.deepEqual(plan.manifest.environments.manual.variables,{held:'a+b%20'});
+ assert.equal(analyse(cold).complete,true);assert.deepEqual(JSON.parse(plan.manifestText).environments.manual.variables,{held:'a+b%20'});
 });
 
 for(const raw of ['q=%','q=%GG','q=%FF','q=+','q=%20','q=%2b','q=a%2Bb&&flag=false','q=a%2Bb&flag=false&q=%2520','q=a%2Bb','q=a%2Bb&flag=FALSE',''])
@@ -228,7 +228,7 @@ for(const family of Object.keys(versions))for(const format of ['yaml','json'])fo
  const text=fs.readFileSync(`${__dirname}/fixtures/native-families/${family}-valid.${format}`,'utf8'),input={...capture(text,format),targetVersion},result=await planMigration(input);
  assert.equal(result.complete,true,JSON.stringify(result.problems));assert.equal(result.status,'faithfully-convertible');assert(result.identity);assert.equal(result.target.declaredVersion,targetVersion);
  assert.equal(input.resources[0].text,text);assert(result.outputs[0].text.includes('9007199254740993.00'));assert(result.invariants.requests);
- const resources=result.outputs.map(output=>({id:output.id,text:output.text,generation:0,aliases:Object.entries(result.manifest.resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}));
+ const resources=result.outputs.map(output=>({id:output.id,text:output.text,generation:0,aliases:Object.entries(JSON.parse(result.manifestText).resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}));
  const after={root:result.outputRoot,snapshot:'after',resources};assert.equal(analyse(after).status,'complete');assert.equal((await evaluateSchemas(after)).complete,true);
 });
 test('3.0 nullable/composition and exact boolean bounds migrate with behavior-sensitive runtime comparisons and comments',async()=>{

@@ -243,7 +243,7 @@ test('finite tuple source evaluation retains captured external example bytes',as
  const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));assert.equal(review.exampleOutputs.length,1);
  assert.deepEqual(Buffer.from(review.exampleOutputs[0].base64,'base64'),bytes);
  const output={root:review.outputRoot,snapshot:'cold-finite-examples',resources:review.outputs.map(value=>({...value,generation:0})),
-  exampleResources:review.exampleOutputs.map(value=>packet(value.id,Buffer.from(value.base64,'base64'),Object.entries(review.manifest.resourceMappings).filter(([,path])=>path===value.path).map(([id])=>id)))};
+  exampleResources:review.exampleOutputs.map(value=>packet(value.id,Buffer.from(value.base64,'base64'),Object.entries(JSON.parse(review.manifestText).resourceMappings).filter(([,path])=>path===value.path).map(([id])=>id)))};
  const checked=await evaluateSchemas(output);assert.equal(checked.complete,true,JSON.stringify(checked.findings));
  assert.equal(checked.serializedEvaluations.length,2);assert(checked.serializedEvaluations.every(value=>value.valid&&value.complete));
  assert.equal(input.resources[0].text,text);assert.deepEqual(Buffer.from(input.exampleResources[0].base64,'base64'),bytes);

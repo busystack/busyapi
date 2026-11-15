@@ -381,26 +381,20 @@ paths:
           );
           try {
             final mutableHeaders = [..._headers];
-            final preparation = freshPlan.multipartEncoding(
-              'multipart/mixed',
-              [
-                {'name': 'metadata', 'kind': 'other'},
-              ],
-              [],
-              headers: mutableHeaders,
-              requestId: 'changed-header-input',
-            );
-            mutableHeaders.clear();
-            await expectLater(
-              preparation,
-              throwsA(
-                isA<CoreFailure>().having(
-                  (value) => value.code,
-                  'code',
-                  'request.multipart.header.stale',
+            final preparation = const ContractRequestBuilder().prepareInputs(
+              freshPlan,
+              OperationRequestDraft(
+                planIdentity: freshPlan.identity,
+                body: RequestBodyDraft.multipartValue(
+                  json: _data, mediaType: 'multipart/mixed', partHeaders: mutableHeaders,
                 ),
               ),
             );
+            mutableHeaders.clear();
+            final inputs = await preparation;
+            try {
+              expect(inputs.draft.body.partHeaders, _headers);
+            } finally {await inputs.close();}
             expect(seen.length, 7);
           } finally {
             freshPlan.close();

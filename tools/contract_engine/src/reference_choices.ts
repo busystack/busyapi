@@ -192,7 +192,7 @@ export function referenceFieldAvailable(graph:ReferenceGraph,scope:GraphScope,ke
  * remain visibly distinct physical occurrences. */
 export function referenceChoices(input:any) {
  if(typeof input.query!=='string'||input.query.length>4096)throw new SourceError('limit.reference.query','Choose a bounded reference query');
- const {docs,graph}=createGraph(input),doc=docs.get(input.resource),scope=graph.selectedScope(input.resource,input.pointer,input.contextKind);
+ const {docs,graph}=createGraph(input,'ordinary'),doc=docs.get(input.resource),scope=graph.selectedScope(input.resource,input.pointer,input.contextKind);
  const keyword=input.keyword??'$ref';
  const security=keyword==='security'&&scope?securitySelectionScope(graph,scope):undefined;
  const discriminator=keyword==='defaultMapping'&&scope?discriminatorSelectionParent(graph,scope):undefined;

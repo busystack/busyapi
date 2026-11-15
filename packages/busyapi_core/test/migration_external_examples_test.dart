@@ -56,11 +56,11 @@ class _ChangedEntryDiscovery extends EngineProcess {
   @override
   Future<Map<String, dynamic>> request(String method, Map<String, Object?> params, {String? requestId}) async {
     final result = await super.request(method, params, requestId: requestId);
-    if (method != 'analyse' || params['captureEntries'] is! List) return result;
+    if (method != 'acquireSources' || params['captureEntries'] is! List) return result;
     final changed = jsonDecode(jsonEncode(result)) as Map<String, dynamic>;
-    if (defect == 'missing') changed.remove('entryDiscovery');
-    if (defect == 'revision') (changed['versions'] as Map)['entryDiscoveryRules'] = 'obsolete';
-    if (defect == 'references') (changed['entryDiscovery'] as Map)['references'] = 'invalid';
+    if (defect == 'missing') changed.remove('roots');
+    if (defect == 'revision') changed['version'] = 0;
+    if (defect == 'references') changed['references'] = 'invalid';
     return changed;
   }
 }
@@ -77,7 +77,7 @@ void main() {
       final engine = _ChangedEntryDiscovery(defect);addTearDown(engine.close);
       final project = await BusyProject.open(file.path, engine);addTearDown(project.close);
       await expectLater(project.prepareMigration(file.uri.toString(), '${directory.path}/output', targetVersion: '3.2.1'),
-          throwsA(isA<CoreFailure>().having((error) => error.code, 'code', 'engine.entry-discovery')));
+          throwsA(isA<CoreFailure>().having((error) => error.code, 'code', 'engine.source-acquisition')));
       expect(await file.readAsString(), original);expect(await Directory('${directory.path}/output').exists(), false);
     });
   }
@@ -303,7 +303,7 @@ void main() {
       } else expect(await File('${review.destination}/${review.exampleCopies.single.path}').readAsBytes(), utf8.encode(working));
       project.store.undo();expect(review.outdated, true);project.store.redo();expect(buffer.text, working);
     });
-    for (final defect in ['base64', 'identity', 'path', 'owner', 'producer']) {
+    for (final defect in ['base64', 'identity', 'path', 'owner']) {
       test('$format engine $defect cannot authorize an unrelated byte copy', () async {
         final directory = await Directory.systemTemp.createTemp('busyapi-example-protocol-');addTearDown(() => directory.delete(recursive: true));
         final file = File('${directory.path}/api.$format'), payload = File('${directory.path}/payload.bin');
@@ -315,7 +315,6 @@ void main() {
             case 'identity': copy['identity'] = '0' * 64;break;
             case 'path': copy['path'] = '../escape.bin';break;
             case 'owner': (copy['source'] as Map)['resource'] = 'file:///not-captured';break;
-            case 'producer': result['producerVersion'] = '69';break;
           }
         });addTearDown(engine.close);
         final project = await BusyProject.open(file.path, engine);addTearDown(project.close);

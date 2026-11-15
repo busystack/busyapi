@@ -9,7 +9,7 @@ const bounded=(value:string)=>Array.from(value).slice(0,240).join('');
  * values. Only canonical graph positions may become schema rows: examples,
  * annotations and custom keywords are not traversed by resemblance. */
 export function schemaTree(input:any) {
- const {docs,graph}=createGraph(input),doc=docs.get(input.resource);
+ const {docs,graph}=createGraph(input,'ordinary'),doc=docs.get(input.resource);
  const physical=graph.scopes.get(input.resource+'#'+input.pointer);
  const scope=input.contextKind===undefined?(physical&&kinds.has(physical.kind)?physical:graph.scopesAt(input.resource,input.pointer).find(scope=>kinds.has(scope.kind))):graph.selectedScope(input.resource,input.pointer,input.contextKind);
  if(!doc||!scope||!kinds.has(scope.kind))throw new SourceError('schema.tree.context','This occurrence is not an authored schema tree position');

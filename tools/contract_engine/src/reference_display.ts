@@ -11,14 +11,14 @@ const escape=value=>value.replaceAll('~','~0').replaceAll('/','~1');
 // A JSON string is immutable across Dart isolates. Keep the large located
 // object in the bounded receiving worker instead of decoding it on one
 // isolate, deep-copying it to another, and freezing it repeatedly on the UI.
-// This is a wire envelope, never source/API object serialization.
+// The bounded transfer payload has no nested compatibility protocol.
 export function referenceDisplayPacket(input:any) {
- return {version:1,producer:'busyapi-reference-display-packet',producerVersion:'3',encoding:'json',content:JSON.stringify(referenceDisplay(input))};
+ return {content:JSON.stringify(referenceDisplay(input))};
 }
 
 export function referenceDisplay(input:any) {
  const outputId=input.outputId;
- const {docs,graph}=createGraph(input),original=referenceDocument(input),root=docs.get(input.root);
+ const {docs,graph}=createGraph(input,'ordinary'),original=referenceDocument(input),root=docs.get(input.root);
  if(root.root.kind!=='object'||!graph.specifications.has(input.root)||typeof outputId!=='string'||!outputId.endsWith('.json'))throw new SourceError('documentation.display-input','Choose a supported OpenAPI root and independent JSON display identity');
  let uri:URL;try{uri=new URL(outputId);}catch{throw new SourceError('documentation.display-input','Choose an absolute HTTPS display identity');}
  if(uri.protocol!=='https:'||uri.href!==outputId||uri.hash||uri.search||uri.username||uri.password||graph.identities.has(outputId))

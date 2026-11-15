@@ -57,7 +57,6 @@ export class MockNativeValidation {
     private readonly context:ReturnType<typeof createGraph>;
     private readonly operations=new Map<string,OperationOccurrence>();
     private readonly plans=new Map<string,{operation:OperationOccurrence;description:ReturnType<typeof requestOperation>;body:BodyDeclaration|undefined}>();
-    private producer?:{name:string;version:string;configuration:string};
     private operationProjection?:MockOperationProjection;
     private readonly samples:MockSchemaSamples;
     private readonly examples:CapturedExampleResources;
@@ -77,7 +76,6 @@ export class MockNativeValidation {
     async prepare(derived:Record<string,unknown>):Promise<string> {
         const output=derived.output;
         if(derived.version!==1||derived.snapshot!==this.capture.snapshot||derived.complete!==true||
-            derived.producer!=='busyapi-graph-bundle'||derived.producerVersion!=='4'||
             !record(output)||typeof output.id!=='string'||typeof output.text!=='string'||
             typeof output.identity!=='string'||!Array.isArray(derived.provenance)||
             createHash('sha256').update(output.text).digest('hex')!==output.identity)
@@ -91,19 +89,17 @@ export class MockNativeValidation {
             throw new SourceError(checked.complete?'mock.validation.invalid':'mock.validation.unsupported',
                 'Native validation could not qualify the captured mock graph'+(record(finding)?': '+finding.code:''),range,!checked.complete?'unsupported':undefined,target&&node?{...target,range:node.range}:undefined);
         }
-        if(checked.producer!==schemaProducer.name||checked.producerVersion!==schemaProducer.version||checked.configuration!==schemaProducer.configuration)
-            throw new SourceError('mock.validation.revision','The native evaluator revision differs from the captured mock implementation');
-        this.producer={name:checked.producer,version:checked.producerVersion,configuration:checked.configuration};
         this.operationProjection=new MockOperationProjection(this.context.graph,output.id,derived.provenance);
         return output.text;
     }
 
-    get identity(){return this.producer;}
-    get responseIdentity(){return this.producer&&{...mockResponseProducer,configuration:'response-wire-v5:'+this.producer.configuration};}
-    get parameterIdentity(){return this.producer&&{...mockParameterProducer,configuration:'parameter-wire-v8:'+this.producer.configuration};}
-    get securityIdentity(){return this.producer&&{...mockSecurityProducer,configuration:'security-wire-v1:'+this.producer.configuration};}
-    get generationIdentity(){return this.producer&&{...mockSampleProducer,configuration:'captured-schema-candidates-v5:'+this.producer.configuration};}
-    get methodIdentity(){return this.producer&&{...mockMethodProducer,configuration:'method-wire-v1:'+this.producer.configuration};}
+    get runtimeIdentity(){return this.client.runtimeIdentity;}
+    get identity(){return this.operationProjection&&schemaProducer;}
+    get responseIdentity(){return this.operationProjection&&{...mockResponseProducer,configuration:'response-wire-v5:'+schemaProducer.configuration};}
+    get parameterIdentity(){return this.operationProjection&&{...mockParameterProducer,configuration:'parameter-wire-v8:'+schemaProducer.configuration};}
+    get securityIdentity(){return this.operationProjection&&{...mockSecurityProducer,configuration:'security-wire-v1:'+schemaProducer.configuration};}
+    get generationIdentity(){return this.operationProjection&&{...mockSampleProducer,configuration:'captured-schema-candidates-v5:'+schemaProducer.configuration};}
+    get methodIdentity(){return this.operationProjection&&{...mockMethodProducer,configuration:'method-wire-v1:'+schemaProducer.configuration};}
 
     projectedOperations(document:Record<string,unknown>) {
         if(!this.operationProjection)throw new SourceError('mock.validation.protocol','The captured operation projection was not prepared');
@@ -239,7 +235,7 @@ export class MockNativeValidation {
         return validateMockResponse(this.context.graph,description,description.operation.method,status,headers,Buffer.alloc(0),instances=>this.evaluateInstances(instances,signal),true);
     }
     private streamProof(path:string,method:string,stream:string,result:any){
-        if(result.version!==1||result.revision!=='3'||result.stream!==stream||result.snapshot!==this.capture.snapshot||result.identity!==this.plan(path,method).description.identity||result.producer!==this.producer?.name||result.producerVersion!==this.producer?.version||result.configuration!==this.producer?.configuration)throw new SourceError('mock.validation.protocol','Incremental response proof belongs to another capture or producer');
+        if(result.stream!==stream||result.snapshot!==this.capture.snapshot||result.identity!==this.plan(path,method).description.identity)throw new SourceError('mock.validation.protocol','Incremental response proof belongs to another capture or producer');
         return result;
     }
     async responseStreamOpen(path:string,method:string,status:number,mediaType:string,stream:string,signal:AbortSignal):Promise<any>{
@@ -309,7 +305,7 @@ export class MockNativeValidation {
                 output[header.name]=raw;continue;
             }
             const result=await this.client.request('evaluateSchemas',{mediaPreparations:[{text:raw,mediaType:media.mediaType,schema:media.schema,header:true,direction:'response'}]},signal);
-            if(result.snapshot!==this.capture.snapshot||result.producer!==this.producer?.name||result.producerVersion!==this.producer?.version||result.configuration!==this.producer?.configuration||!Array.isArray(result.mediaPreparations))throw new SourceError('mock.validation.protocol','Header materialization returned unrelated data');
+            if(result.snapshot!==this.capture.snapshot||!Array.isArray(result.mediaPreparations))throw new SourceError('mock.validation.protocol','Header materialization returned unrelated data');
             const prepared:unknown=result.mediaPreparations[0];
             if(!record(prepared)||typeof prepared.base64!=='string')throw new SourceError('mock.validation.protocol','Header materialization returned unrelated data');
             const bytes=Buffer.from(prepared.base64,'base64');
@@ -326,7 +322,7 @@ export class MockNativeValidation {
     responseMediaType(bytes:Buffer):string|undefined {return this.wirePreparations.get(bytes)?.mediaType;}
 
     private preparedResponseBytes(path:string,method:string,status:number,result:Record<string,unknown>):Buffer {
-        if(result.version!==1||result.snapshot!==this.capture.snapshot||result.identity!==this.plan(path,method).description.identity||result.producer!==this.producer?.name||result.producerVersion!==this.producer?.version||result.configuration!==this.producer?.configuration)throw new SourceError('mock.validation.protocol','Response preparation returned unrelated producer data');
+        if(result.version!==1||result.snapshot!==this.capture.snapshot||result.identity!==this.plan(path,method).description.identity)throw new SourceError('mock.validation.protocol','Response preparation returned unrelated producer data');
         const preparation=result.preparation;
         if(typeof result.base64!=='string'||typeof result.mediaType!=='string'||!record(preparation)||
             typeof preparation.originalData!=='string'||preparation.expectedData!==true&&typeof preparation.expectedData!=='string'||
@@ -343,7 +339,7 @@ export class MockNativeValidation {
         const operation=this.plan(path,method).description.operation,source=operation.source;
         const input={resource:source.resource,pointer:source.pointer,occurrence:operation.occurrence,status:response.declaration,mediaType:actual,text:raw};
         const check=(result:any)=>{
-            if(result.version!==1||result.snapshot!==this.capture.snapshot||result.identity!==this.plan(path,method).description.identity||result.producer!==this.producer?.name||result.producerVersion!==this.producer?.version||result.configuration!==this.producer?.configuration)throw new SourceError('mock.validation.protocol','Multipart response preparation returned unrelated producer data');
+            if(result.version!==1||result.snapshot!==this.capture.snapshot||result.identity!==this.plan(path,method).description.identity)throw new SourceError('mock.validation.protocol','Multipart response preparation returned unrelated producer data');
         };
         const projected=await this.client.request('mockMultipartBytes',{...input,inspect:true},signal);check(projected);
         const headers:Record<string,any[]>={},transfers=new MultipartEncoding(this.context.graph),capture=capturedMimeHeaderContent(this.context.graph,transfers);
@@ -429,7 +425,7 @@ export class MockNativeValidation {
         if(actual.split(';')[0].trim().toLowerCase().startsWith('multipart/'))return this.multipartResponse(path,method,response,actual,raw,signal);
         const media=capturedMockResponseMedia(this.plan(path,method).description,response.declaration,actual),schema=media&&schemaLocation(media.schema);
         const result=await this.client.request('evaluateSchemas',{mediaPreparations:[{text:raw,mediaType:actual,schema,direction:'response'}]},signal);
-        if(result.producer!==this.producer?.name||result.producerVersion!==this.producer?.version||result.configuration!==this.producer?.configuration||result.snapshot!==this.capture.snapshot||!Array.isArray(result.mediaPreparations))throw new SourceError('mock.validation.protocol','Media preparation returned unrelated data');
+        if(result.snapshot!==this.capture.snapshot||!Array.isArray(result.mediaPreparations))throw new SourceError('mock.validation.protocol','Media preparation returned unrelated data');
         const prepared:unknown=result.mediaPreparations[0];
         if(!record(prepared)||typeof prepared.base64!=='string')throw new SourceError('mock.validation.protocol','Media preparation returned unrelated data');
         const bytes=Buffer.from(prepared.base64,'base64');
@@ -487,7 +483,7 @@ export class MockNativeValidation {
 
     private async evaluateInstances(runtimeInstances:NativeRuntimeInstance[],signal:AbortSignal):Promise<NativeRuntimeCheck> {
         const result=await this.client.request('evaluateSchemas',{runtimeInstances},signal);
-        if(result.snapshot!==this.capture.snapshot||result.producer!==this.producer?.name||result.producerVersion!==this.producer?.version||result.configuration!==this.producer?.configuration||typeof result.complete!=='boolean'||!Array.isArray(result.runtimeEvaluations)||!Array.isArray(result.runtimeFindings))
+        if(result.snapshot!==this.capture.snapshot||typeof result.complete!=='boolean'||!Array.isArray(result.runtimeEvaluations)||!Array.isArray(result.runtimeFindings))
             throw new SourceError('mock.validation.protocol','Native validation returned an unrelated runtime result');
         const runtimeEvaluations=result.runtimeEvaluations;
         const evaluations:NativeRuntimeEvaluation[]=[],findings:Record<string,unknown>[]=[];

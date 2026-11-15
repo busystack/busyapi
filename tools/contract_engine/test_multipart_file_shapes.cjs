@@ -23,7 +23,6 @@ for(const version of ['3.0.0','3.0.1','3.0.2','3.0.3','3.0.4','3.1.0','3.1.1','3
  test(`${version} ${format} explicit ${shape} file values retain native schema ownership`,async()=>{
   const input=packet(version,format,shape),before=input.resources.map(value=>value.text);
   const result=await requestMultipartEncoding(input);
-  assert.equal(result.snapshot,input.snapshot);
   assert.equal(result.parts.asset.fileArray,shape==='array');
   assert.equal(result.parts.asset.string.schemaEncoded,false);
   if(version.startsWith('3.0.')){

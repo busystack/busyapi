@@ -61,9 +61,9 @@ void mixedMediaMultipartMigrationRegressions(String group) {
           expect(review.unsaved, true);
           if (group == 'swagger') {expect(review.publishable, false);expect(review.result['outputs'], isEmpty);return;}
           expect(review.publishable, true, reason: '${review.result}');expect(review.changes.any((change) => change.before.contains('itemEncoding')), true);
-          if (binary) expect(review.result['manifest']['tests'][0]['body']['value'], {'tag': ['AP8=']});
-          expect(review.result['manifest']['tests'][0]['body']['value']['tag'], isA<List>());
-          expect(review.result['manifest']['tests'][1]['body']['value'], isA<List>());
+          if (binary) expect((jsonDecode(review.result['manifestText'] as String) as Map)['tests'][0]['body']['value'], {'tag': ['AP8=']});
+          expect((jsonDecode(review.result['manifestText'] as String) as Map)['tests'][0]['body']['value']['tag'], isA<List>());
+          expect((jsonDecode(review.result['manifestText'] as String) as Map)['tests'][1]['body']['value'], isA<List>());
           expect(review.configurationProjections.where((projection) => projection.pointer == '/tests/1/body'), isEmpty);
           expect(review.result['manifestText'], binary ? contains('AP8=') : contains('9007199254740993.00'));
           await expectLater(review.publish(cancelled: () => true), throwsA(isA<CoreFailure>().having((failure) => failure.code, 'code', 'cancelled')));

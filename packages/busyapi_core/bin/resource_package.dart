@@ -18,7 +18,7 @@ Future<void> main(List<String> arguments) async {
     );
     return;
   }
-  final engine = EngineProcess.bundled();
+  final engine = EngineProcess.resourcePackage();
   try {
     final package = await ResourcePackage.open(
       File(Platform.resolvedExecutable).parent.path,
@@ -50,6 +50,7 @@ Future<void> main(List<String> arguments) async {
     exitCode =
         [
           'engine.assets',
+          'engine.assets.cohort',
           'bundle.package.assets',
           'bundle.package.invalid',
           'bundle.package.changed',

@@ -9,7 +9,7 @@ import { ReferenceGraph, supportedSchemaDialect, referenceMarkdownContext, schem
 import { fieldsForScope, removableField, allowsExtensions, componentFamily, componentLocation, authoringFieldRevision, authoringRestrictions } from './authoring';
 import {sameSchemaValueForms, allowsSchemaValue, schemaOccurrenceForms, schemaEntryForms} from './schema_value_forms';
 import type {SchemaValueForms} from './schema_value_forms';
-import { SourceDocument, SourceError, escape, segments, limits, type Node } from './document';
+import { SourceDocument, SourceError, escape, segments, limits, type Node, type Range } from './document';
 import {structuralEvaluator as ajv, structuralRevisions, structuralSchema} from './structural_schema';
 import {specificationDeclaration, isNativeFamily, modernFamily, capabilitiesFor, dialectUriRevision} from './specification';
 import {securityDesign, safeFinding} from './security_design';
@@ -29,7 +29,7 @@ import {xmlContextRevision,xmlRelationships} from './xml_semantics';
 import {collectionMemberNamePolicy,componentNamePolicy,reusableDefinitionPointer,responseStatusIssues,responseStatusNamePolicy,schemaDefinitionNamePolicy} from './member_names';
 import {engineVersion} from './worker_response';
 export {engineVersion,protocol} from './worker_response';
-const versions = { engine: engineVersion, yaml: '2.9.0', ajv: '8.20.0', node: process.versions.node, openapiSchemas: structuralRevisions, entryDiscoveryRules:'1',externalExampleRules:externalExampleRevision, authoringFieldRules:authoringFieldRevision, swaggerSchemaRules:swaggerSchemaRulesRevision, markdownContextRules: '2', refactoringOwnershipRules: '1', xmlContextRules:xmlContextRevision, documentUriRules:documentUriRevision, dialectUriRules:dialectUriRevision, restrictedSchemaRules:restrictedSchemaRevision, serverRules:serverContextRevision, swaggerServerRules:swaggerServerContextRevision, multipartRules:multipartProjectionRevision, discriminatorRules:discriminatorContextRevision, schemaRoleRules:schemaRoleContextRevision };
+const versions = { engine: engineVersion, yaml: '2.9.0', ajv: '8.20.0', node: process.versions.node, openapiSchemas: structuralRevisions, externalExampleRules:externalExampleRevision, authoringFieldRules:authoringFieldRevision, swaggerSchemaRules:swaggerSchemaRulesRevision, markdownContextRules: '2', refactoringOwnershipRules: '1', xmlContextRules:xmlContextRevision, documentUriRules:documentUriRevision, dialectUriRules:dialectUriRevision, restrictedSchemaRules:restrictedSchemaRevision, serverRules:serverContextRevision, swaggerServerRules:swaggerServerContextRevision, multipartRules:multipartProjectionRevision, discriminatorRules:discriminatorContextRevision, schemaRoleRules:schemaRoleContextRevision };
 export {createGraph,parseResource,type Resource} from './source_capture';
 import {createGraph,parseResource,type Resource} from './source_capture';
 
@@ -53,13 +53,34 @@ function authoringFields(graph:ReferenceGraph,scope:ReturnType<ReferenceGraph['s
     });
 }
 
+type SourceProblem={resource:Resource;category:string;code:string;message:string;range?:Range;partial:boolean;severity:string};
+/** Parsing and reference interpretation are shared by acquisition and feedback.
+ * They do not run native structural, authoring, security or instance checks. */
+function sourceDocuments(input:any,context?:ReturnType<typeof createGraph>) {
+    if(input.resources.length>limits.resources)throw new SourceError('limit.resources','Dependency count exceeds the 2048-resource limit');
+    const docs=new Map<string,SourceDocument>(),problems:SourceProblem[]=[];
+    for(const resource of input.resources as Resource[])try{
+        const doc=context?.docs.get(resource.id)??parseResource(resource);docs.set(resource.id,doc);
+        for(const issue of doc.issues)problems.push({resource,category:'syntax',code:issue.code,message:issue.message,range:issue.range,partial:true,severity:'error'});
+    }catch(error){
+        const failure=error as SourceError,limited=failure.code?.startsWith('limit.')??false;
+        problems.push({resource,category:limited?'openapi':'syntax',code:failure.code??'syntax',message:failure.message,range:failure.range,partial:limited,severity:limited?'warning':'error'});
+    }
+    return {docs,problems};
+}
+function sourceGraph(input:any,docs:ReadonlyMap<string,SourceDocument>,family:string) {
+    return isNativeFamily(family)&&docs.size===input.resources.length
+        ?createGraph({root:input.root,resources:input.resources},'ordinary').graph
+        :ReferenceGraph.capture(docs,input.root,family,new Map(input.resources.map((resource:Resource)=>[resource.id,resource.aliases??[]])));
+}
+const acquisitionReference=(reference:GraphReference)=>({resource:reference.resource,pointer:reference.pointer,keyword:reference.keyword,kind:reference.kind,connection:reference.connection,
+    resolution:reference.resolution,targetResource:reference.targetResource,candidateResources:reference.candidateResources});
+
 /** Migration captures connected complete descriptions in their own entry
  * contexts. Discovery is separate from the selected root's native projection
  * and validity; Core retains its existing acquisition/approval boundary. */
 function discoverEntries(input:{resources:Resource[];captureEntries:string[]},primary:ReferenceGraph) {
-    type Reference=Pick<GraphReference,'resource'|'pointer'|'keyword'|'kind'|'connection'|'resolution'|'targetResource'|'candidateResources'>;
-    const roots=[primary.root],queued=new Set(roots),references=new Map<string,Reference>(),examples=new Map<string,ReturnType<typeof externalExampleRequests>[number]>();
-    const aliases=new Map<string,string[]>(input.resources.map(resource=>[resource.id,resource.aliases??[]]));
+    const roots=[primary.root],queued=new Set(roots),references=new Map<string,ReturnType<typeof acquisitionReference>>(),examples=new Map<string,ReturnType<typeof externalExampleRequests>[number]>();
     let work=0,uses=0;
     const consider=(resource:string|undefined)=>{
         if(resource!==undefined&&primary.specifications.has(resource)&&!queued.has(resource)){
@@ -75,15 +96,14 @@ function discoverEntries(input:{resources:Resource[];captureEntries:string[]},pr
     }
     for(let index=0;index<roots.length;index++){
         const root=roots[index],specification=primary.specifications.get(root);
-        const graph=root===primary.root?primary:ReferenceGraph.capture(primary.docs,root,specification!.family,aliases);
+        const graph=root===primary.root?primary:sourceGraph({...input,root},primary.docs,specification!.family);
         for(const scope of graph.entryScopes())if(++uses>200000){
             const range=primary.docs.get(scope.resource)!.dataNode(scope.pointer)!.range;
             throw new SourceError('limit.discovery.entries','Connected entry discovery exceeds 200000 semantic uses',range,'unsupported',{...scope,range});
         }
         for(const reference of graph.entryReferences()){
             if(++work>2000000)throw new SourceError('limit.discovery.entries','Connected entry discovery exceeds 2000000 references');
-            const value={resource:reference.resource,pointer:reference.pointer,keyword:reference.keyword,kind:reference.kind,connection:reference.connection,
-                resolution:reference.resolution,targetResource:reference.targetResource,candidateResources:reference.candidateResources};
+            const value=acquisitionReference(reference);
             references.set(JSON.stringify(value),value);consider(reference.resource);consider(reference.targetResource);
         }
         for(const request of externalExampleRequests(graph)){
@@ -91,12 +111,26 @@ function discoverEntries(input:{resources:Resource[];captureEntries:string[]},pr
             examples.set(JSON.stringify(request),request);
         }
     }
-    return {version:1,roots,references:[...references.values()],externalExamples:[...examples.values()]};
+    return {roots,references:[...references.values()],externalExamples:[...examples.values()]};
+}
+/** Dependency acquisition follows captured native reference roles. Literal
+ * reference-looking data never becomes an IO request. The consumer chooses
+ * which feedback/evaluation to run after Core has closed this acquisition. */
+export function acquireSources(input:any) {
+    if(input.captureEntries!==undefined&&(!Array.isArray(input.captureEntries)||input.captureEntries.length>128||input.captureEntries.some((root:unknown)=>typeof root!=='string')))throw new SourceError('analysis.discovery','Entry discovery requires at most 128 captured entry identities');
+    const {docs,problems}=sourceDocuments(input),root=docs.get(input.root);
+    const findings:any[]=problems.map(({resource,category,code,message,range})=>({resource:resource.id,category,code,...safeFinding(message,''),range:range??[0,0]}));
+    if(!root)return {version:1,snapshot:input.snapshot,rootParsed:false,roots:[input.root],references:[],externalExamples:[],findings};
+    const declaration=specificationDeclaration(root.root.value),family=declaration.status==='supported'?declaration.specification.family:'';
+    if(declaration.status!=='supported')findings.push({resource:root.id,category:'openapi',code:declaration.code,...safeFinding(declaration.message,declaration.pointer),range:root.dataNode(declaration.pointer)?.range??[0,0]});
+    const graph=sourceGraph(input,docs,family);
+    for(const issue of graph.issues)findings.push({resource:issue.resource,category:'openapi',code:issue.code,...safeFinding(issue.message,issue.pointer),range:docs.get(issue.resource)?.dataNode(issue.pointer)?.range??[0,0]});
+    const requirements=input.captureEntries?discoverEntries(input,graph):{roots:[input.root],references:graph.entryReferences().map(acquisitionReference),externalExamples:externalExampleRequests(graph)};
+    return {...requirements,version:1,snapshot:input.snapshot,rootParsed:true,findings};
 }
 export function analyse(input: any, context?: ReturnType<typeof createGraph>) {
-    if(input.captureEntries!==undefined&&(!Array.isArray(input.captureEntries)||input.captureEntries.length>128||input.captureEntries.some((root:unknown)=>typeof root!=='string')))throw new SourceError('analysis.discovery','Entry discovery requires at most 128 captured entry identities');
     const started = performance.now();
-    const docs = new Map<string, SourceDocument>(), findings: any[] = [], references: any[] = [], operations: any[] = [], components: any[] = [];
+    const {docs,problems}=sourceDocuments(input,context),findings: any[] = [], references: any[] = [], operations: any[] = [], components: any[] = [];
     let complete = true, supported = true;
     const diagnostic = (r: Resource, category: string, code: string, message: string, pointer = '', range?: any, severity = 'error', incomplete = false) => {
         const doc=docs.get(r.id),authored=doc?.nodes.get(pointer),source=authored??doc?.dataNode(pointer);
@@ -106,24 +140,10 @@ export function analyse(input: any, context?: ReturnType<typeof createGraph>) {
             ...(physical!==pointer?{occurrencePointer:safeFinding('',pointer).pointer}:{}),
             ...(code==='parameter.path.required' && authored && !authored.shared && doc?.syntaxSafe(pointer)?{fixes:['path-parameter-required']}:{}) });
     };
-    if (input.resources.length > limits.resources)
-        throw new SourceError('limit.resources', 'Dependency count exceeds the 2048-resource limit');
-    for (const r of input.resources as Resource[])
-        try {
-            const doc = context?.docs.get(r.id)??parseResource(r);
-            docs.set(r.id, doc);
-            for (const issue of doc.issues) {
-                complete = false;
-                diagnostic(r, 'syntax', issue.code, issue.message, '', issue.range);
-            }
-        }
-        catch (e) {
-            const er = e as SourceError;
-            const limited = er.code?.startsWith('limit.');
-            if (limited)
-                complete = false;
-            diagnostic(r, limited ? 'openapi' : 'syntax', er.code ?? 'syntax', er.message, '', er.range, limited ? 'warning' : 'error');
-        }
+    for(const problem of problems){
+        if(problem.partial)complete=false;
+        diagnostic(problem.resource,problem.category,problem.code,problem.message,'',problem.range,problem.severity);
+    }
     const parsedAt = performance.now();
     const syntaxComplete=!findings.some(f=>f.code.startsWith('limit.'));
     const categoryStates=()=>({syntax:{complete:syntaxComplete,producer:'busyapi',producerVersion:engineVersion,snapshot:input.snapshot,coverage:'strict-json-and-yaml12-core'},
@@ -146,9 +166,7 @@ export function analyse(input: any, context?: ReturnType<typeof createGraph>) {
         complete = false;
         diagnostic(rootResource, 'openapi', 'dialect.unsupported', 'The root JSON Schema dialect is not supported', '/jsonSchemaDialect', undefined, 'warning');
     }
-    const graph = context?.graph??(supported&&docs.size===input.resources.length
-        ? createGraph({root:input.root,resources:input.resources}).graph
-        : ReferenceGraph.capture(docs, input.root, family, new Map(input.resources.map((r: Resource) => [r.id, r.aliases ?? []]))));
+    const graph = context?.graph??sourceGraph(input,docs,family);
     if (supported) {
         const validate = ajv.getSchema(structuralSchema(family).$id);
         if (!validate(family==='2.0'?swaggerNativeMetaView(root,graph):data))
@@ -322,7 +340,6 @@ export function analyse(input: any, context?: ReturnType<typeof createGraph>) {
     const security=securityDesign(input,docs,graph,operations);
     findings.push(...security.findings);
     if(!security.complete)complete=false;
-    const entryDiscovery=input.captureEntries?discoverEntries(input,graph):undefined;
     // Emit this capture's completed graph findings once. Read-only view queries
     // do not extend its diagnostic state.
     for (const issue of graph.issues) {
@@ -330,10 +347,10 @@ export function analyse(input: any, context?: ReturnType<typeof createGraph>) {
         diagnostic(input.resources.find((r: Resource) => r.id === issue.resource), 'openapi', issue.code, issue.message, issue.pointer, undefined, issue.severity??(issue.code === 'dialect.unsupported' ? 'warning' : 'error'));
     }
     const categories={...categoryStates(),security:Object.fromEntries(Object.entries(security).filter(([name])=>name!=='findings'))};
-    return { ...(entryDiscovery ? {entryDiscovery} : {}), ...(input.measure ? { timings: { parseMs: parsedAt - started, structuralMs: validatedAt - parsedAt, projectionMs: performance.now() - validatedAt } } : {}), version: 1, snapshot: input.snapshot, authoring:authoringRestrictions(findings), status: findings.some(d => d.category === 'syntax') ? 'invalid' : !supported ? 'unsupported' : !complete ? 'incomplete' : findings.some(d => d.severity === 'error') ? 'invalid' : 'complete', complete: complete && supported, findings, categories, info: index(root, '/info', data?.info ?? {}, {kind:'info',...yamlOwnershipProjection(root,'/info','info'),fields: authoringFields(graph,graph.scopeAs(root.id,'/info','info')??{...graph.scope(root.id,''),pointer:'/info',kind:'info'},root.dataNode('/info'))}), specification, openapi: specification?.declaredVersion, pathItems: ['paths','webhooks'].flatMap(role => data?.[role] && typeof data[role]==='object' && !Array.isArray(data[role]) ? Object.keys(data[role]).filter(name=>role==='webhooks'||name.startsWith('/')).map(name=>index(root,'/'+role+'/'+escape(name),undefined,{name,role})) : []), operations, components, componentLocations, references, externalExamples:externalExampleRequests(graph), coverage: { syntax: 'strict-json-and-yaml12-core', openapi: 'official-structural-shapes-and-initial-authoring-semantics', schemas: '2020-12-keyword-shapes', references: 'uri-resource-identities-pointers-anchors-and-contextual-dynamic-navigation', formats: 'not-validated', security:security.coverage }, versions, resources: input.resources.map((r: Resource) => ({ id: r.id, generation: r.generation, identity: r.identity })), otherRootFields: Object.keys(data ?? {}).filter(k => !['openapi', 'info', 'paths', 'components'].includes(k)), otherRootObjects: Object.keys(data ?? {}).filter(k => !['openapi', 'info', 'paths', 'components'].includes(k)).map(name => index(root, '/' + escape(name), data[name], { name })) };
+    return { ...(input.measure ? { timings: { parseMs: parsedAt - started, structuralMs: validatedAt - parsedAt, projectionMs: performance.now() - validatedAt } } : {}), version: 1, snapshot: input.snapshot, authoring:authoringRestrictions(findings), status: findings.some(d => d.category === 'syntax') ? 'invalid' : !supported ? 'unsupported' : !complete ? 'incomplete' : findings.some(d => d.severity === 'error') ? 'invalid' : 'complete', complete: complete && supported, findings, categories, info: index(root, '/info', data?.info ?? {}, {kind:'info',...yamlOwnershipProjection(root,'/info','info'),fields: authoringFields(graph,graph.scopeAs(root.id,'/info','info')??{...graph.scope(root.id,''),pointer:'/info',kind:'info'},root.dataNode('/info'))}), specification, openapi: specification?.declaredVersion, pathItems: ['paths','webhooks'].flatMap(role => data?.[role] && typeof data[role]==='object' && !Array.isArray(data[role]) ? Object.keys(data[role]).filter(name=>role==='webhooks'||name.startsWith('/')).map(name=>index(root,'/'+role+'/'+escape(name),undefined,{name,role})) : []), operations, components, componentLocations, references, externalExamples:externalExampleRequests(graph), coverage: { syntax: 'strict-json-and-yaml12-core', openapi: 'official-structural-shapes-and-initial-authoring-semantics', schemas: '2020-12-keyword-shapes', references: 'uri-resource-identities-pointers-anchors-and-contextual-dynamic-navigation', formats: 'not-validated', security:security.coverage }, versions, resources: input.resources.map((r: Resource) => ({ id: r.id, generation: r.generation, identity: r.identity })), otherRootFields: Object.keys(data ?? {}).filter(k => !['openapi', 'info', 'paths', 'components'].includes(k)), otherRootObjects: Object.keys(data ?? {}).filter(k => !['openapi', 'info', 'paths', 'components'].includes(k)).map(name => index(root, '/' + escape(name), data[name], { name })) };
 }
 export function inspect(input: any) {
-    const {docs, graph} = createGraph(input);
+    const {docs, graph} = createGraph(input,'ordinary');
     const doc = docs.get(input.resource), node = doc?.dataNode(input.pointer);
     const pointer: string = input.pointer;
     const scope = graph.selectedScope(input.resource,input.pointer,input.contextKind);

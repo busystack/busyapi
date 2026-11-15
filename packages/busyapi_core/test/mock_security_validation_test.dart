@@ -268,7 +268,7 @@ void main() {
     }
   }
   for (final corruption in ['name', 'version']) {
-    test('an unrelated native security $corruption cannot report a ready mock', () async {
+    test('a changed native backend $corruption cannot pass actual cohort admission', () async {
       final directory = await Directory.systemTemp.createTemp(
         'busyapi-security-protocol-',
       );
@@ -310,21 +310,11 @@ void main() {
           isA<CoreFailure>().having(
             (failure) => failure.code,
             'code',
-            'mock.readiness',
+            'engine.assets.cohort',
           ),
         ),
       );
-      final pid = int.parse(await pidFile.readAsString());
-      final clock = Stopwatch()..start();
-      while (await File('/proc/$pid/cmdline').exists() &&
-          clock.elapsed < const Duration(seconds: 5)) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-      expect(
-        await File('/proc/$pid/cmdline').exists(),
-        false,
-        reason: 'The rejected backend must leave no owned listener process',
-      );
+      expect(await pidFile.exists(), false, reason: 'A changed helper must be rejected before launching a listener');
       expect(file.readAsBytesSync(), original);
     });
   }

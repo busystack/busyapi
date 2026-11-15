@@ -516,20 +516,202 @@ class PreparedRequestInputs {
     this.draft,
     this._structured,
     this._contentParameters,
-    this._bodyProjection,
     this._cancellation,
-    this._unlinkCancellation,
-  );
+    this._unlinkCancellation, {
+    this._inputBytes,
+    this._instance,
+    this._formData,
+    required this._media,
+    required this._transfers,
+    this._multipartTree,
+    this._originalData,
+    required this._originalFiles,
+    required this._schemas,
+    required this._fileShapes,
+    required this._fileTypes,
+  });
   final OperationRequestPlan plan;
   final OperationRequestDraft draft;
   final Map<String, dynamic> _structured;
   final Map<String, (String, bool, String)> _contentParameters;
   final RunCancellation _cancellation;
   final void Function()? _unlinkCancellation;
-  final Map<String, dynamic>? _bodyProjection;
+  final Uint8List? _inputBytes;
+  final String? _instance, _originalData;
+  final RequestFormData? _formData;
+  final ResolvedFormMediaTypes _media;
+  final Map<String, MultipartPartEncoding> _transfers;
+  final MultipartEntityPlan? _multipartTree;
+  final List<String> _originalFiles, _fileTypes;
+  final Map<String, String> _schemas;
+  final Map<String, MultipartFileShape> _fileShapes;
   PreparedRequestBody? _body;
   bool _bodyPrepared = false, _closed = false;
   Future<PreparedRequestBody?>? _bodyWork;
+
+  factory PreparedRequestInputs._decode(
+    OperationRequestPlan plan,
+    OperationRequestDraft draft,
+    Map<String, dynamic>? projection,
+    RunCancellation cancellation,
+    void Function()? unlink,
+  ) {
+    final parameters = <String, (String, bool, String)>{};
+    final rawParameters = projection == null
+        ? const <String, dynamic>{}
+        : projection['parameters'];
+    if (rawParameters is! Map || rawParameters.length > 2048) _invalid();
+    for (final entry in rawParameters.entries) {
+      final value = entry.value;
+      if (entry.key is! String ||
+          value is! Map ||
+          value['value'] is! String ||
+          value['percentEncoded'] is! bool)
+        _invalid();
+      _base64(value['base64'], maximumLength: 24 * 1024 * 1024);
+      parameters[entry.key as String] = (
+        value['value'] as String,
+        value['percentEncoded'] as bool,
+        value['base64'] as String,
+      );
+    }
+    Uint8List? bytes;
+    String? instance, original;
+    RequestFormData? data;
+    MultipartEntityPlan? tree;
+    var media = const ResolvedFormMediaTypes({}, []);
+    var transfers = const <String, MultipartPartEncoding>{};
+    var schemas = const <String, String>{};
+    var shapes = const <String, MultipartFileShape>{};
+    var originalFiles = const <String>[];
+    var fileTypes = const <String>[];
+    final body = draft.body;
+    if (body.kind == RequestBodyKind.form ||
+        body.kind == RequestBodyKind.multipart ||
+        body.modeled) {
+      final wire = projection?['body'];
+      if (wire is! Map) _invalid();
+      if (wire.containsKey('base64')) {
+        bytes = _base64(wire['base64']);
+        if (wire['byteLength'] != bytes.length ||
+            wire['instance'] != null && wire['instance'] is! String)
+          _invalid();
+        instance = wire['instance'] as String?;
+      } else if (wire.containsKey('tree')) {
+        tree = MultipartEntityPlan.fromJson(wire['tree']);
+        if (wire['original'] is! String ||
+            wire['files'] is! List ||
+            (wire['files'] as List).length > 2048 ||
+            (wire['files'] as List).any((file) => file is! String))
+          _invalid();
+        original = wire['original'] as String;
+        originalFiles = List<String>.unmodifiable(wire['files'] as List);
+        schemas = _strings(wire['partSchemas']);
+        final selectedShapes = _strings(wire['fileShapes']);
+        shapes = Map.unmodifiable({
+          for (final entry in selectedShapes.entries)
+            entry.key: MultipartFileShape.fromJson(entry.value),
+        });
+        final types = [
+          for (final file in body.files)
+            file.selectedMediaType ?? file.mediaType,
+        ];
+        void bindFiles(MultipartEntityPlan entity) {
+          for (final part in entity.parts) {
+            if (part.children != null) bindFiles(part.children!);
+            if (part.file case final int index) {
+              if (index >= types.length) _invalid();
+              types[index] = part.contentType;
+            }
+          }
+        }
+
+        bindFiles(tree);
+        fileTypes = List.unmodifiable(types);
+      } else {
+        if (body.text != null) {
+          if (wire['data'] is! Map) _invalid();
+          data = RequestFormData.fromJson(
+            Map<String, dynamic>.from(wire['data'] as Map),
+          );
+        }
+        final types = _strings(wire['types']), files = wire['files'];
+        if (files is! List ||
+            files.length != body.files.length ||
+            files.any((file) => file is! String))
+          _invalid();
+        media = ResolvedFormMediaTypes(types, List<String>.unmodifiable(files));
+        if (body.kind == RequestBodyKind.multipart) {
+          final parts = wire['transfers'];
+          if (parts is! Map ||
+              parts.length > 2048 ||
+              parts.keys.any((name) => name is! String))
+            _invalid();
+          transfers = Map.unmodifiable({
+            for (final entry in parts.entries)
+              entry.key as String: MultipartPartEncoding.fromJson(entry.value),
+          });
+        }
+      }
+    }
+    return PreparedRequestInputs._(
+      plan,
+      draft,
+      _freeze(projection?['structured'] ?? const {}) as Map<String, dynamic>,
+      Map.unmodifiable(parameters),
+      cancellation,
+      unlink,
+      inputBytes: bytes,
+      instance: instance,
+      formData: data,
+      media: media,
+      transfers: transfers,
+      multipartTree: tree,
+      originalData: original,
+      originalFiles: originalFiles,
+      schemas: schemas,
+      fileShapes: shapes,
+      fileTypes: fileTypes,
+    );
+  }
+
+  static Uint8List _base64(
+    Object? value, {
+    int maximumLength = 32 * 1024 * 1024,
+  }) {
+    if (value is! String || value.length > maximumLength) _invalid();
+    try {
+      final bytes = base64Decode(value);
+      if (base64Encode(bytes) != value) _invalid();
+      return bytes.asUnmodifiableView();
+    } on FormatException {
+      _invalid();
+    }
+  }
+
+  static Map<String, String> _strings(Object? value) {
+    if (value is! Map ||
+        value.length > 2048 ||
+        value.entries.any(
+          (entry) => entry.key is! String || entry.value is! String,
+        ))
+      _invalid();
+    return Map.unmodifiable(value.cast<String, String>());
+  }
+
+  static Object? _freeze(Object? value) => switch (value) {
+    Map() => Map<String, dynamic>.unmodifiable({
+      for (final entry in value.entries)
+        entry.key as String: _freeze(entry.value),
+    }),
+    List() => List<dynamic>.unmodifiable(value.map(_freeze)),
+    _ => value,
+  };
+
+  static Never _invalid() => throw CoreFailure(
+    'request.preparation.protocol',
+    'Malformed bounded request input preparation.',
+  );
 
   Future<PreparedRequestBody?> _leaseBody(
     ContractRequestBuilder builder, {
@@ -563,7 +745,7 @@ class PreparedRequestInputs {
           media,
           _cancellation,
           plan.ensureCurrentPreparation,
-          prepared: _bodyProjection,
+          prepared: this,
         );
         if (_closed) {
           await body?.close();
@@ -870,30 +1052,7 @@ class ContractRequestBuilder {
               },
             }, cancellation: token)
           : null;
-      final structured = projection == null
-          ? <String, dynamic>{}
-          : Map<String, dynamic>.from(projection['structured'] as Map);
-      final content = projection == null
-          ? <String, (String, bool, String)>{}
-          : await plan.contentParameterValues(
-              values,
-              rawValues: raw,
-              cancellation: token,
-              prepared: Map<String, dynamic>.from(
-                projection['parameters'] as Map,
-              ),
-            );
-      prepared = PreparedRequestInputs._(
-        plan,
-        draft,
-        structured,
-        content,
-        projection?['body'] == null
-            ? null
-            : Map<String, dynamic>.from(projection!['body'] as Map),
-        token,
-        unlink,
-      );
+      prepared = PreparedRequestInputs._decode(plan, draft, projection, token, unlink);
       if (draft.body.materializePreview || materializeBody) {
         final lease = await prepared._leaseBody(this, reconcile: false);
         await lease?.close();
@@ -1771,11 +1930,8 @@ class ContractRequestBuilder {
     Map? declaration,
     RunCancellation? cancellation,
     void Function() checkOwner, {
-    Map<String, dynamic>? prepared,
+    PreparedRequestInputs? prepared,
   }) async {
-    Map<String, dynamic>? packet(String key) => prepared?[key] is Map
-        ? Map<String, dynamic>.from(prepared![key] as Map)
-        : null;
     checkOwner();
     if (body.fields.length > 2048) {
       throw CoreFailure(
@@ -1797,7 +1953,7 @@ class ContractRequestBuilder {
         body,
         cancellation,
         checkOwner,
-        prepared: packet('multipart'),
+        prepared: prepared!,
       );
     }
     if (body.kind == RequestBodyKind.multipart &&
@@ -1810,118 +1966,24 @@ class ContractRequestBuilder {
     if (body.kind == RequestBodyKind.form &&
         declaration?['swaggerForm'] is! List &&
         declaration?['form'] is Map) {
-      final prepared = await plan.formBytes(
-        body.mediaType!,
-        fields: [
-          for (final field in body.fields)
-            {'name': field.name, 'value': field.value},
-        ],
-        text: body.text,
-        choices: Map<String, String>.unmodifiable(body.partMediaTypes),
-        cancellation: cancellation,
-        prepared: packet('form'),
-      );
-      checkOwner();
-      cancellation?.throwIfCancelled();
-      _uploadLimit(prepared.$1.length);
+      final bytes = prepared!._inputBytes!;
+      _uploadLimit(bytes.length);
       return PreparedRequestBody(
-        prepared.$1.length,
-        () => Stream.value(prepared.$1),
-        mediaType: body.mediaType,
-        formInstance: prepared.$2,
+        bytes.length, () => Stream.value(bytes), mediaType: body.mediaType,
+        formInstance: prepared._instance,
       );
     }
-    final files = List<MultipartFileValue>.unmodifiable(body.files);
-    final suppliedFields = List<RequestFormField>.unmodifiable(body.fields);
-    final choices = Map<String, String>.unmodifiable(body.partMediaTypes);
-    final headers = List<RequestPartHeaderValue>.unmodifiable(body.partHeaders);
-    final shapes = Map<String, MultipartFileShape>.unmodifiable(
-      body.fileShapes,
-    );
+    final files = body.files;
+    final suppliedFields = body.fields;
     final nativeForm =
         body.kind == RequestBodyKind.form ||
             body.kind == RequestBodyKind.multipart
         ? (declaration?['swaggerForm'] as List?)?.whereType<Map>().toList()
         : null;
-    final data =
-        body.text != null &&
-            (body.kind == RequestBodyKind.form ||
-                body.kind == RequestBodyKind.multipart)
-        ? packet('data') != null
-              ? RequestFormData.fromJson(packet('data')!, body.text!)
-              : await plan.formData(
-                  body.text!,
-                  requestId: 'form-${_runIdentity()}',
-                  cancellation: cancellation,
-                )
-        : null;
-    checkOwner();
-    cancellation?.throwIfCancelled();
-    final resolvedMediaTypes =
-        (body.kind == RequestBodyKind.form ||
-            body.kind == RequestBodyKind.multipart)
-        ? await plan.formMediaTypes(
-            body.mediaType!,
-            {
-              ...suppliedFields.map((field) => field.name),
-              if (data != null)
-                ...data.fields.entries
-                    .where(
-                      (entry) =>
-                          entry.value.kind != RequestDataKind.array ||
-                          entry.value.items.isNotEmpty,
-                    )
-                    .map((entry) => entry.key),
-            },
-            choices,
-            fileShapes: shapes,
-            files: [
-              for (final file in files)
-                {
-                  'name': file.name,
-                  'fallback': file.mediaType,
-                  if (file.selectedMediaType != null)
-                    'selected': file.selectedMediaType!,
-                },
-            ],
-            prepared: packet('media'),
-            requestId: 'form-media-${_runIdentity()}',
-            cancellation: cancellation,
-          )
-        : const ResolvedFormMediaTypes({}, []);
+    final data = prepared?._formData;
+    final resolvedMediaTypes = prepared?._media ?? const ResolvedFormMediaTypes({}, []);
     final partMediaTypes = resolvedMediaTypes.fields;
-    checkOwner();
-    cancellation?.throwIfCancelled();
-    final transfers = body.kind == RequestBodyKind.multipart
-        ? await plan.multipartEncoding(
-            body.mediaType!,
-            data == null
-                ? [
-                    for (final field in suppliedFields)
-                      {'name': field.name, 'kind': 'literal'},
-                  ]
-                : [
-                    for (final entry in data.fields.entries)
-                      for (final value
-                          in entry.value.kind == RequestDataKind.array
-                              ? entry.value.items
-                              : [entry.value])
-                        {
-                          'name': entry.key,
-                          'kind':
-                              '${entry.value.kind == RequestDataKind.array ? 'item-' : ''}${value.kind == RequestDataKind.string ? 'string' : 'other'}',
-                        },
-                  ],
-            [for (final file in files) file.name],
-            headers: headers,
-            fileShapes: shapes,
-            prepared: packet('transfers'),
-            requestId: 'multipart-${_runIdentity()}',
-            cancellation: cancellation,
-          )
-        : const <String, MultipartPartEncoding>{};
-    checkOwner();
-    cancellation?.throwIfCancelled();
+    final transfers = prepared?._transfers ?? const <String, MultipartPartEncoding>{};
     var fields = nativeForm == null
         ? suppliedFields
         : data != null
@@ -1973,15 +2035,7 @@ class ContractRequestBuilder {
           );
         }
         if (body.modeled) {
-          final bytes = await plan.mediaBytes(
-            body.text ?? '',
-            body.mediaType!,
-            prepared: packet('media'),
-            requestId: 'modeled-media-${_runIdentity()}',
-            cancellation: cancellation,
-          );
-          checkOwner();
-          cancellation?.throwIfCancelled();
+          final bytes = prepared!._inputBytes!;
           _uploadLimit(bytes.length);
           return PreparedRequestBody(
             bytes.length,
@@ -2185,79 +2239,27 @@ class ContractRequestBuilder {
     RequestBodyDraft body,
     RunCancellation? cancellation,
     void Function() checkOwner, {
-    Map<String, dynamic>? prepared,
+    required PreparedRequestInputs prepared,
   }) async {
-    final text = body.text ?? '{}';
-    final literalFields = [
-      for (final field in body.fields)
-        {'name': field.name, 'value': field.value},
-    ];
-    final choices = Map<String, String>.unmodifiable(body.partMediaTypes);
-    final schemas = Map<String, String>.unmodifiable(body.partSchemas);
-    final headers = List<RequestPartHeaderValue>.unmodifiable(body.partHeaders);
-    final files = List<MultipartFileValue>.unmodifiable(body.files);
-    final shapes = Map<String, MultipartFileShape>.unmodifiable(
-      body.fileShapes,
-    );
-    final metadata = <Map<String, Object?>>[
-      for (final file in files)
-        {
-          'name': file.name,
-          'filename': file.filename ?? p.basename(file.path),
-          if (file.selectedMediaType != null)
-            'selected': file.selectedMediaType,
-        },
-    ];
-    final projected = await plan.multipartPlan(
-      body.mediaType!,
-      text,
-      files: metadata,
-      choices: choices,
-      partSchemas: schemas,
-      headers: headers,
-      literalFields: literalFields,
-      fileShapes: shapes,
-      prepared: prepared,
-      requestId: 'multipart-tree-${_runIdentity()}',
-      cancellation: cancellation,
-    );
+    final files = body.files;
     checkOwner();
     cancellation?.throwIfCancelled();
     final captures = <PreparedRequestBody>[];
     final fileBodies = <PreparedRequestBody>[];
     try {
-      final tree = MultipartEntityPlan.fromJson(projected['tree']);
-      final types = List<String>.generate(
-        files.length,
-        (index) => files[index].selectedMediaType ?? files[index].mediaType,
-      );
-      void fileTypes(MultipartEntityPlan entity) {
-        for (final part in entity.parts) {
-          if (part.children != null) fileTypes(part.children!);
-          if (part.file case final int index) {
-            if (index >= types.length)
-              throw CoreFailure(
-                'request.multipart.protocol',
-                'Uncaptured file index',
-              );
-            types[index] = part.contentType;
-          }
-        }
-      }
-
-      fileTypes(tree);
+      final tree = prepared._multipartTree!;
       fileBodies.addAll(
         await _captureMultipartFiles(
           plan,
           body.mediaType!,
           files,
           captures,
-          types,
+          prepared._fileTypes,
           cancellation,
           checkOwner,
         ),
       );
-      final prepared = await _emitMultipart(
+      final emitted = await _emitMultipart(
         tree,
         files,
         fileBodies,
@@ -2268,21 +2270,15 @@ class ContractRequestBuilder {
       checkOwner();
       cancellation?.throwIfCancelled();
       return PreparedRequestBody(
-        prepared.length,
-        prepared.open,
-        mediaType: prepared.mediaType,
+        emitted.length,
+        emitted.open,
+        mediaType: emitted.mediaType,
         inputsCurrent: (token) => _multipartInputsCurrent(fileBodies, token),
-        formOriginalData: body.text == null ? null : projected['original'] as String,
-        formOriginalFiles: body.text == null ? const [] : [
-          for (final file in projected['files'] as List)
-            (file as Map)['name'] as String,
-        ],
-        partSchemas: (projected['partSchemas'] as Map).cast<String, String>(),
-        partMediaTypes: choices,
-        fileShapes: {
-          for (final entry in (projected['fileShapes'] as Map).entries)
-            entry.key as String: MultipartFileShape.fromJson(entry.value),
-        },
+        formOriginalData: body.text == null ? null : prepared._originalData,
+        formOriginalFiles: body.text == null ? const [] : prepared._originalFiles,
+        partSchemas: prepared._schemas,
+        partMediaTypes: body.partMediaTypes,
+        fileShapes: prepared._fileShapes,
         release: () => _releaseMultipart(captures),
       );
     } on Object {

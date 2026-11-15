@@ -37,10 +37,10 @@ for(const version of ['3.1.2','3.2.0','3.2.1'])test(`documentation retains both 
  assert.throws(()=>graphAddressedDisplay(result.output.text,{...result.projection,producerVersion:'2'},'https://display.invalid/index.html',{addresses:'document-pointer'}));
  assert.equal(input.resources[0].text,text);assert(result.output.text.includes('"example":"unchanged"'));
 });
-test('the versioned display wire packet round-trips exact text rather than authored numbers',()=>{
+test('the immutable display transfer round-trips exact text rather than authored numbers',()=>{
  const {referenceDisplayPacket}=require('./dist/reference_display.cjs'),input=mixed('3.2.1');
  const packet=referenceDisplayPacket({...input,outputId:output});
- assert.equal(packet.version,1);assert.equal(packet.producerVersion,'3');assert.equal(packet.producer,'busyapi-reference-display-packet');assert.equal(packet.encoding,'json');
+ assert.equal(typeof packet.content,'string');
  const decoded=JSON.parse(packet.content);assert.deepEqual(decoded,referenceDisplay(input,output));
  assert(decoded.output.text.includes('9007199254740993.00'));
 });

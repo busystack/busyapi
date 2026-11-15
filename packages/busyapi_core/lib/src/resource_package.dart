@@ -209,7 +209,7 @@ class ResourcePackage {
       }
       if (!ids.contains(value['root'])) throw const FormatException();
       await engine.start();
-      if (engine.assetIdentity != value['engine'])
+      if (engine.helperIdentity != value['engine'])
         throw CoreFailure(
           'bundle.package.engine',
           'Use the matching included loader and contract engine',
@@ -340,7 +340,7 @@ extension _ResourcePackageCapture on BusyProject {
         p.dirname(p.dirname(p.dirname(engine.executable))),
       );
       if (runtime.identities['libexec/busyapi/engine.cjs'] !=
-          engine.assetIdentity)
+          engine.helperIdentity)
         throw CoreFailure(
           'bundle.package.assets',
           'The package loader runtime does not match the active contract engine',
@@ -393,7 +393,7 @@ extension _ResourcePackageCapture on BusyProject {
         'input': captured.checked['unsaved'] == true
             ? 'working-copy'
             : 'saved-source',
-        'engine': engine.assetIdentity,
+        'engine': engine.helperIdentity,
         'locations': _packageLocations,
         'resources': resources,
         if (externalExamples.isNotEmpty) 'externalExamples': externalExamples,
@@ -430,7 +430,7 @@ extension _ResourcePackageCapture on BusyProject {
         'unsaved': captured.checked['unsaved'] == true,
         'entry': _packageManifest,
         'outputIdentity': identity,
-        'engine': engine.assetIdentity,
+        'engine': engine.helperIdentity,
         'sources': resources,
         'loader': runtime.identity,
       };

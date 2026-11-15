@@ -20,7 +20,7 @@ function refLocation(doc: SourceDocument, ref: GraphReference) {
  * mutable editor buffer. Deliberately do not infer contexts inside data. */
 export function assistSource(input: any) {
     if (input.action === 'folds') return sourceFolds(input);
-    const { docs, graph } = createGraph(input), doc = docs.get(input.resource);
+    const { docs, graph } = createGraph(input,'ordinary'), doc = docs.get(input.resource);
     if (!doc || !Number.isInteger(input.caret) || input.caret < 0 || input.caret > doc.text.length)
         throw new SourceError('assist.location', 'The source position is outside this snapshot');
     const family = graph.scope(doc.id, '').family;
@@ -305,7 +305,7 @@ export function semanticSearch(input: any) {
     const category = input.category ?? 'all';
     if (!['all','operations','components','definitions','usages'].includes(category))
         throw new SourceError('search.category', 'Choose an established semantic search category');
-    const captured = createGraph(input), { docs, graph } = captured, query = input.query.toLocaleLowerCase('en-US'), matches: any[] = [];
+    const captured = createGraph(input,'ordinary'), { docs, graph } = captured, query = input.query.toLocaleLowerCase('en-US'), matches: any[] = [];
     const projection = analyse(input,captured);
     const bounded = (value: string) => value.length <= 240 ? value : value.slice(0, /[\uD800-\uDBFF]/.test(value[239]) ? 239 : 240) + '…';
     const add = (location: any, label: string, search: string[], kind: string, occurrence?: string, extra: any = {}) => {

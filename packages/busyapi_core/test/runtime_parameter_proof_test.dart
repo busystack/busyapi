@@ -22,7 +22,6 @@ class _RuntimeProofEngine extends EngineProcess {
     final result = await super.request(method, params, requestId: requestId);
     if (method == 'requestInputPreparation') {
       final content = result['parameters'] as Map;
-      if (contentFault == 'old-producer') content['producerVersion'] = '1';
       if (contentFault == 'missing-bytes') content['bodies'] = <String, Object?>{};
     }
     if (method != 'evaluateSchemas' || params['runtimeInstances'] == null || fault == null) {
@@ -31,8 +30,6 @@ class _RuntimeProofEngine extends EngineProcess {
     final proofs = result['runtimeEvaluations'] as List;
     final proof = Map<String, dynamic>.from(proofs.single as Map);
     switch (fault) {
-      case 'old-producer':
-        result['producerVersion'] = '1.18.0+47';
       case 'missing':
         result['runtimeEvaluations'] = [];
       case 'duplicate':
@@ -97,7 +94,7 @@ void main() {
         OperationRequestDraft.parameterKey('header','X-Json'): const RequestValue.json('"雪"'),
         OperationRequestDraft.parameterKey('query','n'): const RequestValue.json('9007199254740993.00'),
       });
-      for (final fault in ['old-producer','missing-bytes']) {
+      for (final fault in ['missing-bytes']) {
         engine.contentFault = fault;
         await expectLater(const ContractRequestBuilder().build(plan,draft,resolveSecret: (_) async => null),
             throwsA(isA<CoreFailure>().having((error) => error.code, 'code', 'request.parameter.protocol')));
@@ -126,7 +123,7 @@ void main() {
       expect(await source.readAsString(),original);
     });
   }
-  test('runtime parameter admission binds current producer and each captured occurrence', () async {
+  test('runtime parameter admission binds each captured occurrence', () async {
     final directory = await Directory.systemTemp.createTemp('busyapi-runtime-proof-');
     addTearDown(() => directory.delete(recursive: true));
     final file = File('${directory.path}/api.json');
@@ -150,7 +147,7 @@ void main() {
     expect(checked['complete'], true);
     expect((checked['runtimeEvaluations'] as List).single['valid'], true);
     for (final fault in [
-      'old-producer', 'missing', 'duplicate', 'other-owner', 'other-location',
+      'missing', 'duplicate', 'other-owner', 'other-location',
       'malformed-status', 'null-owner', 'forged-rules',
     ]) {
       engine.fault = fault;

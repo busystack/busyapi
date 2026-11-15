@@ -115,8 +115,8 @@ for(const format of ['yaml','json'])test(`R3c ${format} saved whole-query values
  const projection=result.configurationProjections.find(change=>change.pointer==='/tests/0/parameters');assert(projection);
  assert.deepEqual(JSON.parse(projection.before),configuration.tests[0].parameters);
  assert.deepEqual(JSON.parse(projection.after),{query:{descriptionOnly:{q:'%20',flag:false}},cookie:configuration.tests[0].parameters.cookie});
- assert.deepEqual(result.manifest.tests[0].parameters,JSON.parse(projection.after));
- assert.deepEqual(result.manifest.environments.local.variables,{held:'unchanged'});
+ assert.deepEqual(JSON.parse(result.manifestText).tests[0].parameters,JSON.parse(projection.after));
+ assert.deepEqual(JSON.parse(result.manifestText).environments.local.variables,{held:'unchanged'});
  for(const mutation of ['occupied','outside-domain','raw']){
   const changed=JSON.parse(input.configuration.text);
   if(mutation==='occupied')changed.tests[0].parameters.query={descriptionOnly:{q:'keep'}};
@@ -163,13 +163,13 @@ function fixture(primary,secondary,format,targetVersion){
 for(const primary of versions)for(const secondary of versions)for(const targetVersion of versions)for(const format of ['yaml','json'])test(`${primary} + ${secondary} ${format} captured entries follow their own route to ${targetVersion}`,async()=>{
  const input=fixture(primary,secondary,format,targetVersion),before=input.resources.map(r=>r.text);
  assert.equal(analyse(input).status,'complete');const result=await planMigration(input);
- assert.equal(result.status,'faithfully-convertible',JSON.stringify(result.problems));assert.equal(result.complete,true);assert.equal(result.manifest.roots.length,2);assert.equal(result.entryRoutes.length,2);
+ assert.equal(result.status,'faithfully-convertible',JSON.stringify(result.problems));assert.equal(result.complete,true);assert.equal(JSON.parse(result.manifestText).roots.length,2);assert.equal(result.entryRoutes.length,2);
  for(const [index,entry]of result.entryRoutes.entries()){const source=input.resources.find(r=>r.id===entry.resource);assert(source);const declaration=new SourceDocument(source.text,source.id).root.value;assert.equal(entry.from.declaredVersion,declaration.swagger??declaration.openapi);assert.equal(entry.target.declaredVersion,targetVersion);assert(Array.isArray(entry.stages));}
  assert.equal(new Set(result.outputs.map(output=>output.path)).size,result.outputs.length);
  assert.deepEqual(new Set(result.changes.filter(change=>!change.createdFrom).map(change=>change.resource)),new Set(input.resources.map(resource=>resource.id)));
  assert(result.outputs.every(output=>result.changes.some(change=>change.destination===output.id)));
  assert.deepEqual(input.resources.map(r=>r.text),before);
- const resources=result.outputs.map(o=>({id:o.id,text:o.text,generation:0,aliases:Object.entries(result.manifest.resourceMappings).filter(([,path])=>path===o.path).map(([uri])=>uri)}));
+ const resources=result.outputs.map(o=>({id:o.id,text:o.text,generation:0,aliases:Object.entries(JSON.parse(result.manifestText).resourceMappings).filter(([,path])=>path===o.path).map(([uri])=>uri)}));
  for(const name of ['primary','secondary']){
   const output=result.outputs.find(o=>new SourceDocument(o.text,o.id).node('/info/title').value===name+' 雪');assert(output);
   const target=new SourceDocument(output.text,output.id);assert.equal(target.node(targetVersion==='2.0'?'/swagger':'/openapi').value,targetVersion);assert.equal(target.node('/info/version').value,'api-version');
@@ -223,7 +223,7 @@ for(const format of ['yaml','json'])test(`R3a ${format} retrieval aliases and mi
   text:format==='yaml'?'# Keep aliases and external ownership\n'+YAML.stringify(value):JSON.stringify(value)}));
  const before=resources.map(resource=>resource.text),result=await planMigration({root,resources,snapshot:'r3a-mixed',targetVersion:'2.0',destination:'file:///mixed-r3a/'});
  assert.equal(result.complete,true,JSON.stringify(result.problems));assert.deepEqual(resources.map(resource=>resource.text),before);
- const delivered=result.outputs.map(output=>({id:output.id,text:output.text,generation:0,aliases:Object.entries(result.manifest.resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}));
+ const delivered=result.outputs.map(output=>({id:output.id,text:output.text,generation:0,aliases:Object.entries(JSON.parse(result.manifestText).resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}));
  const {createGraph}=require('./dist/model.cjs');
  for(const [title,suffix]of [['A','/a'],['B','/b']]){
   const output=result.outputs.find(output=>new SourceDocument(output.text,output.id).dataNode('/info/title')?.value===title);

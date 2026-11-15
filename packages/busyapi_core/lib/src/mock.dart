@@ -96,8 +96,6 @@ class MockPlan {
     if (result['version'] != 1 ||
         result['snapshot'] != snapshot.identity ||
         result['complete'] != true ||
-        result['producer'] != 'busyapi-graph-bundle' ||
-        result['producerVersion'] != '4' ||
         result['provenance'] is! List ||
         output is! Map ||
         output['id'] != outputId ||
@@ -120,6 +118,7 @@ class MockPlan {
         'The packaged Prism mock runtime is unavailable',
       );
     }
+    await _owner.engine.verifyHelper(script, 'mock-server.cjs');
     _ensureStartCurrent(cancellation);
     final run = await MockRun._start(
       plan: this,
@@ -200,16 +199,15 @@ class MockValidationIdentity {
   const MockValidationIdentity._(this.name, this.version, this.configuration);
   final String name, version, configuration;
   static MockValidationIdentity? _read(
-    Object? value, {
-    required String expectedName,
-  }) {
+    Object? value,
+  ) {
     if (value
         case {
           'name': String name,
           'version': String version,
           'configuration': String configuration,
         }
-        when name == expectedName &&
+        when name.isNotEmpty && name.length <= 256 &&
             version.isNotEmpty &&
             version.length <= 128 &&
             configuration.isNotEmpty &&
@@ -281,7 +279,7 @@ class _MockTunnelLog {
   final events=StreamController<Map<String,Object?>>.broadcast();
   final recent=<Map<String,Object?>>[];
   void add(Map value){
-    if(value['snapshot']!=snapshot||value['producer']!='busyapi-native-tunnels'||value['producerVersion']!='1'||value['method']!='CONNECT'||
+    if(value['snapshot']!=snapshot||value['method']!='CONNECT'||
         !const ['tunnel-established','tunnel-refused','tunnel-terminated'].contains(value['event'])||value['responseBody']!='not-applicable')return;
     Object? clean(Object? raw){if(raw is String)return raw.replaceAll(boundary,'[project]');if(raw is Map)return {for(final entry in raw.entries) if(entry.key is String) entry.key as String:clean(entry.value)};return raw;}
     Object? source(Object? raw){if(raw is! Map||raw['resource'] is! String||raw['pointer'] is! String||!resources.containsKey(raw['resource']))return null;final range=raw['range'];if(range is! List||range.length!=2||range[0] is! int||range[1] is! int||(range[0] as int)<0||(range[1] as int)<(range[0] as int)||(range[1] as int)>resources[raw['resource']]!)return null;return {'resource':raw['resource'],'pointer':raw['pointer'],'range':List<int>.from(range)};}
@@ -381,7 +379,7 @@ class MockRun {
           }
           try {
             final value = jsonDecode(line);
-            if (value is Map && value['version'] == 1) {
+            if (value is Map) {
               if(ready.isCompleted){tunnelLog.add(value);}
               else {ready.complete(Map<String, dynamic>.from(value));}
             }
@@ -398,7 +396,8 @@ class MockRun {
     process.stdin.add(
       utf8.encode(
         jsonEncode({
-          'version': 1,
+          'protocol': EngineProcess.protocol,
+          'runtimeIdentity': plan._owner.engine.assetIdentity,
           'snapshot': plan.snapshot.identity,
           'capture': plan.snapshot.toJson(),
           'derived': derived,
@@ -437,30 +436,26 @@ class MockRun {
     }
     final nativeValidation = MockValidationIdentity._read(
       message['nativeValidation'],
-      expectedName: 'hyperjump+busyapi-exact',
     );
     final nativeResponseValidation = MockValidationIdentity._read(
       message['nativeResponseValidation'],
-      expectedName: 'busyapi-native-response',
     );
     final nativeParameterValidation = MockValidationIdentity._read(
       message['nativeParameterValidation'],
-      expectedName: 'busyapi-native-parameters',
     );
     final nativeSecurityValidation = MockValidationIdentity._read(
       message['nativeSecurityValidation'],
-      expectedName: 'busyapi-native-security',
     );
     final nativeGeneration = MockValidationIdentity._read(
       message['nativeGeneration'],
-      expectedName: 'busyapi-native-schema-samples',
     );
     final nativeOperationRouting = MockValidationIdentity._read(
       message['nativeOperationRouting'],
-      expectedName: 'busyapi-native-methods',
     );
-    final nativeTunnels=MockValidationIdentity._read(message['nativeTunnels'],expectedName:'busyapi-native-tunnels');
-    if (message['event'] != 'ready' ||
+    final nativeTunnels=MockValidationIdentity._read(message['nativeTunnels']);
+    if (message['protocol'] != EngineProcess.protocol ||
+        message['cohortIdentity'] != plan._owner.engine.assetIdentity ||
+        message['event'] != 'ready' ||
         message['snapshot'] != plan.snapshot.identity ||
         message['tool'] != 'Prism' ||
         message['toolVersion'] != '5.15.11' ||
@@ -473,23 +468,7 @@ class MockRun {
         nativeSecurityValidation == null ||
         nativeGeneration == null ||
         nativeOperationRouting == null ||
-        nativeTunnels == null || nativeTunnels.version != '1' || nativeTunnels.configuration != 'approved-pinned-peers-v1' ||
-        nativeValidation.version != _schemaProducerVersion ||
-        nativeResponseValidation.version != '5' ||
-        nativeResponseValidation.configuration !=
-            'response-wire-v5:${nativeValidation.configuration}' ||
-        nativeParameterValidation.version != '8' ||
-        nativeParameterValidation.configuration !=
-            'parameter-wire-v8:${nativeValidation.configuration}' ||
-        nativeSecurityValidation.version != '1' ||
-        nativeGeneration.version != '5' ||
-        nativeGeneration.configuration !=
-            'captured-schema-candidates-v5:${nativeValidation.configuration}' ||
-        nativeOperationRouting.version != '1' ||
-        nativeOperationRouting.configuration !=
-            'method-wire-v1:${nativeValidation.configuration}' ||
-        nativeSecurityValidation.configuration !=
-            'security-wire-v1:${nativeValidation.configuration}' ||
+        nativeTunnels == null ||
         message['upstreamForwarding'] != (proxyTarget != null)) {
       _terminateMock(process, grouped);
       await lines.cancel();

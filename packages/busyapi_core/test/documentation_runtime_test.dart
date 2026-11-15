@@ -539,6 +539,7 @@ void main() {
             root = File('${temp.path}/root.json');
         await copyExecutableFixture(runtimeNode, '${helper.path}/node');
         await File(runtimeHelper).copy('${helper.path}/engine.cjs');
+        await writeEngineFixtureInventory(File('${helper.path}/engine.cjs'));
         await copyExecutableFixture(
           '$testBundle/busyapi',
           '${bundle.path}/busyapi',

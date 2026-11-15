@@ -102,10 +102,8 @@ class RequestFormData {
   final String raw;
   final Map<String, RequestFormValue> fields;
 
-  factory RequestFormData.fromJson(Map<String, dynamic> result, String input) {
-    if (result['version'] != 1 ||
-        result['input'] != textIdentity(input) ||
-        result['raw'] is! String ||
+  factory RequestFormData.fromJson(Map<String, dynamic> result) {
+    if (result['raw'] is! String ||
         result['fields'] is! List ||
         (result['fields'] as List).length > 2048) {
       throw RequestFormValue._protocol();

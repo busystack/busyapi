@@ -15,7 +15,7 @@ function capture(version,method,format,referenced=false) {
  const encode=value=>(format==='yaml'?'# Preserve comments 雪\r\n'+YAML.stringify(value).replaceAll('\n','\r\n'):JSON.stringify(value)).replace(/"?EXACT"?/g,'9007199254740993.00');
  return {root,snapshot:'ignored-body-'+version+method+format+referenced,targetVersion:'2.0',destination:'file:///reviewed/converted/',resources:[{id:root,generation:3,text:encode(value)},...(referenced?[{id:bodyId,generation:7,text:encode(body)}]:[])]};
 }
-function outputs(result){return result.outputs.map(output=>({id:output.id,text:output.text,generation:0,aliases:Object.entries(result.manifest.resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}));}
+function outputs(result){return result.outputs.map(output=>({id:output.id,text:output.text,generation:0,aliases:Object.entries(JSON.parse(result.manifestText).resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}));}
 function operation(input){const found=analyse(input).operations[0];return requestOperation({...input,resource:found.resource,pointer:found.pointer,occurrence:found.occurrence});}
 
 for(const format of ['yaml','json'])test(`B05-R1 ${format} referenced literal operations retain their declared method slots and body decisions`,async()=>{
