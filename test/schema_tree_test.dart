@@ -111,7 +111,7 @@ void main() {
               ready(),
               true,
               reason:
-                  '${c.error} ${c.checking}/${c.checkingSemantics} ${c.selectedPointer} tree=${c.layoutState['schemaTrees']} rows=${tester.widgetList<BusyApiTreeRow>(find.byType(BusyApiTreeRow)).map((r) => r.title).toList()} scroll=${tester.stateList<ScrollableState>(find.byType(Scrollable)).map((s) => '${s.position.pixels}/${s.position.maxScrollExtent}').toList()} views=$views; ${trace.describe(c)}',
+                  '${c.error} ${c.checking}/${c.checkingSemantics} ${c.selectedPointer} tree=${c.schemaTrees} rows=${tester.widgetList<BusyApiTreeRow>(find.byType(BusyApiTreeRow)).map((r) => r.title).toList()} scroll=${tester.stateList<ScrollableState>(find.byType(Scrollable)).map((s) => '${s.position.pixels}/${s.position.maxScrollExtent}').toList()} views=$views; ${trace.describe(c)}',
             );
             await tester.pumpAndSettle();
           }

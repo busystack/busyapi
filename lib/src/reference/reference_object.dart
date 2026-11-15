@@ -2,7 +2,11 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:busyapi_core/busyapi_core.dart'
-    show CoreFailure, httpOperationMethod, referenceMarkdownBase;
+    show
+        CoreFailure,
+        SourceLocation,
+        httpOperationMethod,
+        referenceMarkdownBase;
 
 import '../app/busyapi_design.dart';
 import '../app/contract_labels.dart';
@@ -24,8 +28,9 @@ class ReferenceObjectView extends StatefulWidget {
     this.direction,
   });
   final WorkspaceController controller;
-  final Map<String, dynamic> target;
-  final void Function(Map<String, dynamic>) reveal, open;
+  final ReferenceTarget target;
+  final void Function(Map<String, dynamic>) reveal;
+  final void Function(ReferenceTarget) open;
   final bool scrollable;
   final String? direction;
   @override
@@ -35,28 +40,27 @@ class ReferenceObjectView extends StatefulWidget {
 class _ReferenceObjectViewState extends State<ReferenceObjectView> {
   late final project = widget.controller.project!;
   late final root = widget.controller.root!;
-  late final resource = widget.target['resource'] as String;
-  late final pointer = widget.target['pointer'] as String;
+  late final resource = widget.target.location.resource;
+  late final pointer = widget.target.location.pointer;
   late final ScrollController scroll;
   Future<Map<String, dynamic>>? request;
   Object? identity;
   int offset = 0, textOffset = 0, parameterOffset = 0;
   int contextOffset = 0;
-  String? occurrence;
   String? contextKind;
-  bool definitionOnly = true;
+  bool get definitionOnly =>
+      !widget.target.operation ||
+      widget.target.location.occurrence?.resource != root ||
+      widget.target.location.occurrence?.pointer.startsWith('/') != true;
+  String? get occurrence =>
+      definitionOnly ? null : widget.target.location.occurrenceId;
   double lastScroll = 0;
   bool restoring = false;
   double? restoreOffset;
   int epoch = 0;
   late int semanticRevision = widget.controller.semanticViewRevision;
-  String get stateKey => jsonEncode([
-    root,
-    resource,
-    pointer,
-    widget.target['data'] == true,
-    widget.target['occurrence'],
-  ]);
+  ReferenceObjectKey get stateKey =>
+      (location: widget.target.location, data: widget.target.data);
   bool get current =>
       mounted &&
       !widget.controller.disposed &&
@@ -65,22 +69,19 @@ class _ReferenceObjectViewState extends State<ReferenceObjectView> {
   @override
   void initState() {
     super.initState();
-    final targetKind = widget.target['kind'];
+    final targetKind = widget.target.kind;
     if (targetKind is String &&
         !const ['data', 'reference'].contains(targetKind)) {
       contextKind = targetKind;
     }
-    final states = widget.controller.layoutState['referenceObjects'];
-    final candidate = states is Map
-        ? states[stateKey] ??
-              states[jsonEncode([
-                root,
-                resource,
-                pointer,
-                widget.target['data'] == true,
-              ])]
-        : null;
-    final saved = candidate is Map ? candidate : const {};
+    final states = widget.controller.referenceObjects;
+    final saved =
+        states[stateKey] ??
+        states[(
+          location: SourceLocation(root, resource, pointer),
+          data: widget.target.data,
+        )] ??
+        const {};
     if (saved['offset'] is int) {
       offset = (saved['offset'] as int).clamp(0, 400000);
     }
@@ -93,17 +94,8 @@ class _ReferenceObjectViewState extends State<ReferenceObjectView> {
     if (saved['contextOffset'] is int) {
       contextOffset = (saved['contextOffset'] as int).clamp(0, 40000);
     }
-    final targetOccurrence = widget.target['occurrence'];
-    if (targetOccurrence is String &&
-        targetOccurrence.startsWith('$root#/') &&
-        (widget.target['method'] is String ||
-            widget.target['kind'] == 'operation')) {
-      occurrence = targetOccurrence;
-      definitionOnly = false;
-    }
-    // The captured navigation target owns context selection. Older physical-
-    // definition state may restore its reading offset, never retarget a new
-    // explicit occurrence (or an explicit authored-definition navigation).
+    // The navigation occurrence owns semantic context. Saved offsets never
+    // retarget an explicit definition or another selected operation occurrence.
     final savedScroll = saved['scroll'];
     if (savedScroll is num && savedScroll.isFinite) {
       lastScroll = savedScroll.toDouble().clamp(0, 10000000);
@@ -121,26 +113,17 @@ class _ReferenceObjectViewState extends State<ReferenceObjectView> {
       return;
     }
     if (scroll.hasClients) lastScroll = scroll.offset;
-    final stored = c.layoutState['referenceObjects'];
-    final states = <String, dynamic>{
-      if (stored is Map)
-        for (final entry in stored.entries)
-          if (entry.key is String && entry.value is Map)
-            entry.key as String: entry.value,
-    }..remove(stateKey);
+    final states = c.referenceObjects..remove(stateKey);
     states[stateKey] = {
       'offset': offset,
       'textOffset': textOffset,
       'parameterOffset': parameterOffset,
       'contextOffset': contextOffset,
-      'occurrence': occurrence,
-      'definitionOnly': definitionOnly,
       'scroll': lastScroll,
     };
     while (states.length > 64) {
       states.remove(states.keys.first);
     }
-    c.layoutState = {...c.layoutState, 'referenceObjects': states};
   }
 
   void restoreScroll() {
@@ -174,9 +157,9 @@ class _ReferenceObjectViewState extends State<ReferenceObjectView> {
           contextOffset: contextOffset,
           occurrence: occurrence,
           definitionOnly: definitionOnly,
-          data: widget.target['data'] == true,
+          data: widget.target.data,
           contextKind: contextKind,
-          parentKind: widget.target['parentKind'] as String?,
+          parentKind: widget.target.parentKind,
           onResourceRefreshed: (resource) =>
               c.resourceRefreshed(project, resource),
         )
@@ -192,7 +175,7 @@ class _ReferenceObjectViewState extends State<ReferenceObjectView> {
             root,
             resource,
             pointer,
-            data: widget.target['data'] == true,
+            data: widget.target.data,
             onResourceRefreshed: (resource) =>
                 c.resourceRefreshed(project, resource),
           );
@@ -212,11 +195,13 @@ class _ReferenceObjectViewState extends State<ReferenceObjectView> {
   void didUpdateWidget(ReferenceObjectView oldWidget) {
     super.didUpdateWidget(oldWidget);
     final c = widget.controller;
-    final interpretationChanged = oldWidget.target['kind'] != widget.target['kind'] ||
-        oldWidget.target['parentKind'] != widget.target['parentKind'];
+    final interpretationChanged =
+        oldWidget.target.kind != widget.target.kind ||
+        oldWidget.target.parentKind != widget.target.parentKind;
     if (interpretationChanged) {
-      final kind = widget.target['kind'];
-      contextKind = kind is String && !const ['data', 'reference'].contains(kind)
+      final kind = widget.target.kind;
+      contextKind =
+          kind is String && !const ['data', 'reference'].contains(kind)
           ? kind
           : null;
     }
@@ -240,10 +225,12 @@ class _ReferenceObjectViewState extends State<ReferenceObjectView> {
 
   void open(Map target, {String? direction}) {
     if (current) {
-      widget.open({
-        ...Map<String, dynamic>.from(target),
-        'direction': direction ?? widget.direction,
-      });
+      widget.open(
+        ReferenceTarget.fromJson({
+          ...Map<String, dynamic>.from(target),
+          'direction': direction ?? widget.direction,
+        }, root: root),
+      );
     }
   }
 
@@ -302,21 +289,23 @@ class _ReferenceObjectViewState extends State<ReferenceObjectView> {
           onSelected: (value) {
             if (value == selected) return;
             final item = values[value];
-            widget.open({
-              'root': root,
-              'resource': resource,
-              'pointer': pointer,
-              'generation': page['generation'],
-              'range': page['range'],
-              'kind': 'operation',
-              'data': false,
-              if (item != null) ...{
-                'occurrence': value,
-                'path': item['path'],
-                'method': item['method'],
-                'role': item['role'],
-              },
-            });
+            widget.open(
+              ReferenceTarget.fromJson({
+                'root': root,
+                'resource': resource,
+                'pointer': pointer,
+                'generation': page['generation'],
+                'range': page['range'],
+                'kind': 'operation',
+                'data': false,
+                if (item != null) ...{
+                  'occurrence': value,
+                  'path': item['path'],
+                  'method': item['method'],
+                  'role': item['role'],
+                },
+              }, root: root),
+            );
           },
         ),
         if (page['selectedContext'] is Map)
@@ -442,7 +431,7 @@ class _ReferenceObjectViewState extends State<ReferenceObjectView> {
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<Map<String, dynamic>>(
-      key: ValueKey((contextKind, widget.target['parentKind'])),
+      key: ValueKey((contextKind, widget.target.parentKind)),
       future: request,
       builder: (context, result) {
         final l = context.l10n;
@@ -458,7 +447,7 @@ class _ReferenceObjectViewState extends State<ReferenceObjectView> {
                 BusyApiActionRow(
                   title: l.sourceLink,
                   onTap: () {
-                    if (current) widget.reveal(widget.target);
+                    if (current) widget.reveal(widget.target.toJson());
                   },
                 ),
               ],
@@ -535,7 +524,9 @@ class _ReferenceObjectViewState extends State<ReferenceObjectView> {
               schemaContext['resource'] as Map,
               subtitle: schemaContext['base'] as String,
             ),
-            plain('${contractFieldLabel(context, r'$schema')}: ${schemaContext['dialect'] ?? ''}'),
+            plain(
+              '${contractFieldLabel(context, r'$schema')}: ${schemaContext['dialect'] ?? ''}',
+            ),
             if (schemaContext['supported'] != true)
               Text(l.schemaDialectIncomplete),
           ],

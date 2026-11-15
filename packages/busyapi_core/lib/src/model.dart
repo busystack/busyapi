@@ -27,11 +27,22 @@ String httpOperationMethod(Map operation) => operation['customMethod'] == true
 /// Resolve fixed method fields case-insensitively only after an exact wire-token
 /// match, so additionalOperations tokens retain their case-sensitive identity.
 Map? selectHttpOperation(Iterable<Map> operations, String path, String method) {
-  final candidates = operations.where((operation) =>
-      operation['role'] == 'operation' && operation['path'] == path).toList();
-  return candidates.where((operation) => httpOperationMethod(operation) == method).singleOrNull ??
-      candidates.where((operation) => operation['customMethod'] != true &&
-          httpOperationMethod(operation) == method.toUpperCase()).singleOrNull;
+  final candidates = operations
+      .where(
+        (operation) =>
+            operation['role'] == 'operation' && operation['path'] == path,
+      )
+      .toList();
+  return candidates
+          .where((operation) => httpOperationMethod(operation) == method)
+          .singleOrNull ??
+      candidates
+          .where(
+            (operation) =>
+                operation['customMethod'] != true &&
+                httpOperationMethod(operation) == method.toUpperCase(),
+          )
+          .singleOrNull;
 }
 
 enum CoreFailureKind {
@@ -511,6 +522,99 @@ class DocumentBuffer {
       'identity': identity,
     };
   }
+}
+
+/// A live source address. Occurrences are addresses too, independent of the
+/// physical resource that supplies a shared Operation or definition.
+class SourceLocation {
+  const SourceLocation(
+    this.root,
+    this.resource,
+    this.pointer, {
+    this.occurrence,
+  });
+  factory SourceLocation.fromJson(Map value, {String? root}) {
+    final resource = value['resource'], pointer = value['pointer'];
+    if (resource is! String || pointer is! String) {
+      throw const FormatException(
+        'A source location needs a resource and pointer',
+      );
+    }
+    return SourceLocation.fromOccurrence(
+      value['root'] as String? ?? root,
+      resource,
+      pointer,
+      value['occurrence'] as String?,
+    );
+  }
+  factory SourceLocation.fromOccurrence(
+    String? root,
+    String resource,
+    String pointer,
+    String? raw,
+  ) {
+    ({String resource, String pointer, bool definition})? occurrence;
+    if (raw is String) {
+      final definition = raw.startsWith('definition:');
+      final text = definition ? raw.substring(11) : raw;
+      final split = text.indexOf('#');
+      if (split >= 0) {
+        occurrence = (
+          resource: text.substring(0, split),
+          pointer: text.substring(split + 1),
+          definition: definition,
+        );
+      }
+    }
+    return SourceLocation(root, resource, pointer, occurrence: occurrence);
+  }
+  final String? root;
+  final String resource, pointer;
+  final ({String resource, String pointer, bool definition})? occurrence;
+  String? get occurrenceId => occurrence == null
+      ? null
+      : '${occurrence!.definition ? 'definition:' : ''}${occurrence!.resource}#${occurrence!.pointer}';
+  SourceLocation at(String pointer) => SourceLocation(root, resource, pointer);
+  bool affectedBy(SemanticTransition transition) =>
+      resource == transition.resource && transition.affects(pointer) ||
+      occurrence?.resource == transition.resource &&
+          transition.affects(occurrence!.pointer);
+  SourceLocation follow(SemanticTransition transition) {
+    final file = transition.from.isEmpty && transition.to.isEmpty;
+    final source = resource == transition.resource;
+    final logical = occurrence;
+    return SourceLocation(
+      file && root == transition.resource ? transition.toResource : root,
+      source ? transition.mapResource(resource, pointer) : resource,
+      source ? transition.map(pointer) : pointer,
+      occurrence: logical?.resource == transition.resource
+          ? (
+              resource: transition.mapResource(
+                logical!.resource,
+                logical.pointer,
+              ),
+              pointer: transition.map(logical.pointer),
+              definition: logical.definition,
+            )
+          : logical,
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+    'root': root,
+    'resource': resource,
+    'pointer': pointer,
+    'occurrence': occurrenceId,
+  };
+  @override
+  bool operator ==(Object other) =>
+      other is SourceLocation &&
+      root == other.root &&
+      resource == other.resource &&
+      pointer == other.pointer &&
+      occurrence == other.occurrence;
+  @override
+  int get hashCode => Object.hash(root, resource, pointer, occurrence);
 }
 
 class SemanticTransition {
@@ -1674,13 +1778,15 @@ class PropertySession {
   set composing(bool value) => _input.composing = value;
   int get inputRevision => _input.values.revision;
   bool get pending {
-    if (_pendingInput != inputRevision || _pendingCommitted != committed.revision) {
+    if (_pendingInput != inputRevision ||
+        _pendingCommitted != committed.revision) {
       _pending = !_sameDraftValue(values, committed);
       _pendingInput = inputRevision;
       _pendingCommitted = committed.revision;
     }
     return _pending;
   }
+
   void bind(String field, Object? value) {
     if (!values.containsKey(field)) {
       values[field] = value;
@@ -1752,6 +1858,7 @@ class FormSession {
     }
     return _pending;
   }
+
   void edit(String field, Object? value, {bool isComposing = false}) {
     values[field] = value;
     if (isComposing) {
@@ -1806,14 +1913,7 @@ class FormSession {
       contentIdentity: record['contentIdentity'] as String,
       arguments: Map<String, Object?>.from(record['arguments'] as Map),
       initial: Map<String, Object?>.from(record['initial'] as Map),
-      target: PropertySession(
-        root: t['root'] as String,
-        buffer: t['buffer'] as String,
-        generation: t['generation'] as int,
-        pointer: t['pointer'] as String,
-        range: List<int>.from(t['range'] as List),
-        expected: t['expected'] as String,
-      ),
+      target: PropertySession.restore(Map<String, dynamic>.from(t)),
     );
     session.values
       ..clear()

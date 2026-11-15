@@ -14,7 +14,64 @@ import 'package:flutter_test/flutter_test.dart';
 import '../packages/busyapi_core/test/test_support.dart';
 import 'widget_io.dart';
 
+class _UnavailableReferenceEngine extends EngineProcess {
+  _UnavailableReferenceEngine() : super(executable: runtimeNode, helper: runtimeHelper);
+  bool failedPage = false;
+  @override
+  Future<Map<String, dynamic>> request(String method, Map<String, Object?> params,
+      {String? requestId}) {
+    if (method == 'referencePage') {
+      failedPage = true;
+      return Future.error(CoreFailure('reference.unavailable', 'Reference is unavailable'));
+    }
+    return super.request(method, params, requestId: requestId);
+  }
+}
+
 void main() {
+  testWidgets('an unavailable Reference page retains its captured Source reading hint', (tester) async {
+    final temp = Directory.systemTemp.createTempSync('busyapi-reference-hint-');
+    final source = File('${temp.path}/root.json')..writeAsStringSync(
+      '{"openapi":"3.2.1","info":{"title":"Hint 雪😀","version":"1"},"paths":{}}');
+    final engine = _UnavailableReferenceEngine();
+    final c = WorkspaceController(engine, StateLocations(config: '${temp.path}/config',
+      state: '${temp.path}/state', cache: '${temp.path}/cache'));
+    late Map<String, dynamic> item;
+    Map<String, dynamic>? revealed;
+    try {
+      await runWidgetIo(tester, () async {
+        await c.initialize(); await c.open(source.path); await c.analyse();
+        item = await c.project!.inspectObject(c.root!, c.root!, '/info');
+        c.setMode('Reference');
+      });
+      await tester.pumpWidget(MaterialApp(
+        theme: buildBusyApiTheme(brightness: Brightness.light, accentColor: Colors.blue),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(body: ReferenceObjectView(controller: c,
+          target: ReferenceTarget.fromJson(item), reveal: (target) => revealed = target,
+          open: (_) {})),
+      ));
+      final clock = Stopwatch()..start();
+      while (!engine.failedPage && clock.elapsed < const Duration(seconds: 8)) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pump();
+      }
+      expect(engine.failedPage, true);
+      await tester.pump();
+      await tester.tap(find.widgetWithText(BusyApiActionRow, 'Reveal in Source'));
+      expect(revealed?['resource'], item['resource']);
+      expect(revealed?['pointer'], '/info');
+      expect(revealed?['range'], item['range']);
+      expect(revealed?['generation'], item['generation']);
+      expect(revealed?['snapshot'], item['snapshot']);
+      expect(source.readAsStringSync(), c.buffer!.text);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await runWidgetIo(tester, c.shutdown); c.dispose();
+      temp.deleteSync(recursive: true);
+    }
+  });
   for (final version in ['3.1.2', '3.2.1']) {
     testWidgets(
       'Reference $version follows explicit navigation and reviewed rename without reparse retargeting',
@@ -82,7 +139,7 @@ void main() {
               .firstOrNull;
           return element == null
               ? null
-              : (element.widget as ReferenceObjectView).target['pointer']
+              : (element.widget as ReferenceObjectView).target.location.pointer
                     as String?;
         }
 
@@ -164,12 +221,14 @@ void main() {
           final offset = scroll().offset;
           expect(offset, greaterThan(200));
           final root = c.root!,
-              oldKey = jsonEncode([
-                root,
-                root,
-                '/components/schemas/Model',
-                false,
-              ]);
+              oldKey = (
+                location: SourceLocation(
+                  root,
+                  root,
+                  '/components/schemas/Model',
+                ),
+                data: false,
+              );
           await tester.runAsync(() async {
             c.store!.replace(
               root,
@@ -209,7 +268,7 @@ void main() {
           );
           expect(scroll().offset, closeTo(offset, 1));
           expect(
-            (c.layoutState['referenceObjects'] as Map).containsKey(oldKey),
+            c.referenceObjects.containsKey(oldKey),
             false,
             reason: 'Disposed old pages must not resurrect their pre-rename state key',
           );

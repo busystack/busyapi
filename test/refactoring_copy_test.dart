@@ -17,102 +17,227 @@ import 'widget_io.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  testWidgets('native literal specialization review explains retained data and preserves cancel and history', (tester) async {
-    tester.view.physicalSize = const Size(1400, 1100);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    for (final channel in ['yaru_window', 'yaru_window/events']) {
-      messenger.setMockMethodCallHandler(MethodChannel(channel), (_) async => null);
-      addTearDown(() => messenger.setMockMethodCallHandler(MethodChannel(channel), null));
-    }
-    final directory = Directory.systemTemp.createTempSync('busyapi-native-literal-review-');
-    final file = File('${directory.path}/api.json');
-    final original = jsonEncode({
-      'openapi': '3.2.1', 'info': {'title': 'Owners', 'version': '1'},
-      'paths': {'/value': {'get': {'responses': {'200': {r'$ref': '#/components/schemas/Owner/properties/Reply'}}}}},
-      'components': {'schemas': {
-        'Owner': {r'$id': 'https://schema.invalid/unrelated/base', 'properties': {'Reply': {'description': '[Reply](reply.md)'}}},
-        'Holder': {'default': {'type': 'integer', 'minimum': 'EXACT', 'description': '[Guide](guide.md)', 'x-bytes': 'AAECA/7/AA=='}},
-        'Use': {r'$ref': '#/components/schemas/Holder/default'},
-      }},
-    }).replaceFirst('"EXACT"', '9007199254740993.00');
-    file.writeAsStringSync(original);
-    final c = WorkspaceController(EngineProcess(executable: runtimeNode, helper: runtimeHelper),
-      StateLocations(config: '${directory.path}/config', state: '${directory.path}/state', cache: '${directory.path}/cache'));
-    Future<void>? action;
-    RefactoringPlan? plan;
-    Future<void> ready(bool Function() condition) async {
-      final clock = Stopwatch()..start();
-      while (!condition() && clock.elapsed < const Duration(seconds: 12)) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-        await tester.pump(const Duration(milliseconds: 20));
+  testWidgets(
+    'native literal specialization review explains retained data and preserves cancel and history',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 1100);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      for (final channel in ['yaru_window', 'yaru_window/events']) {
+        messenger.setMockMethodCallHandler(
+          MethodChannel(channel),
+          (_) async => null,
+        );
+        addTearDown(
+          () =>
+              messenger.setMockMethodCallHandler(MethodChannel(channel), null),
+        );
       }
-      expect(condition(), true, reason: c.error);
-      await tester.pumpAndSettle();
-    }
-    try {
-      await tester.runAsync(() async {
-        await c.initialize();await c.open(file.path);
-        final buffer = c.buffer!;
-        plan = await c.project!.planComponentExtraction({'root': c.root, 'resource': buffer.id, 'generation': buffer.generation, 'pointer': '/components/schemas/Holder/default'}, 'Independent');
-      });
-      await tester.pumpWidget(MaterialApp(
-        theme: buildBusyApiTheme(brightness: Brightness.light, accentColor: Colors.blue),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Builder(builder: (context) => Scaffold(body: TextButton(
-          onPressed: () => action = showRefactoringReview(context, c, c.project!, plan!),
-          child: const Text('Open review'),
-        ))),
-      ));
-      for (final accept in [false, true]) {
+      final directory = Directory.systemTemp.createTempSync(
+        'busyapi-native-literal-review-',
+      );
+      final file = File('${directory.path}/api.json');
+      final original = jsonEncode({
+        'openapi': '3.2.1',
+        'info': {'title': 'Owners', 'version': '1'},
+        'paths': {
+          '/value': {
+            'get': {
+              'responses': {
+                '200': {r'$ref': '#/components/schemas/Owner/properties/Reply'},
+              },
+            },
+          },
+        },
+        'components': {
+          'schemas': {
+            'Owner': {
+              r'$id': 'https://schema.invalid/unrelated/base',
+              'properties': {
+                'Reply': {'description': '[Reply](reply.md)'},
+              },
+            },
+            'Holder': {
+              'default': {
+                'type': 'integer',
+                'minimum': 'EXACT',
+                'description': '[Guide](guide.md)',
+                'x-bytes': 'AAECA/7/AA==',
+              },
+            },
+            'Use': {r'$ref': '#/components/schemas/Holder/default'},
+          },
+        },
+      }).replaceFirst('"EXACT"', '9007199254740993.00');
+      file.writeAsStringSync(original);
+      final c = WorkspaceController(
+        EngineProcess(executable: runtimeNode, helper: runtimeHelper),
+        StateLocations(
+          config: '${directory.path}/config',
+          state: '${directory.path}/state',
+          cache: '${directory.path}/cache',
+        ),
+      );
+      Future<void>? action;
+      RefactoringPlan? plan;
+      Future<void> ready(bool Function() condition) async {
+        final clock = Stopwatch()..start();
+        while (!condition() && clock.elapsed < const Duration(seconds: 12)) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(condition(), true, reason: c.error);
+        await tester.pumpAndSettle();
+      }
+
+      try {
+        await tester.runAsync(() async {
+          await c.initialize();
+          await c.open(file.path);
+          final buffer = c.buffer!;
+          plan = await c.project!.planComponentExtraction({
+            'root': c.root,
+            'resource': buffer.id,
+            'generation': buffer.generation,
+            'pointer': '/components/schemas/Holder/default',
+          }, 'Independent');
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildBusyApiTheme(
+              brightness: Brightness.light,
+              accentColor: Colors.blue,
+            ),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  onPressed: () => action = showRefactoringReview(
+                    context,
+                    c,
+                    c.project!,
+                    plan!,
+                  ),
+                  child: const Text('Open review'),
+                ),
+              ),
+            ),
+          ),
+        );
+        for (final accept in [false, true]) {
+          await tester.tap(find.text('Open review'));
+          await ready(
+            () => find
+                .textContaining('The original literal value stays')
+                .evaluate()
+                .isNotEmpty,
+          );
+          expect(
+            find.textContaining('replace this occurrence with a reference'),
+            findsNothing,
+          );
+          expect(c.buffer!.text, original);
+          expect(file.readAsStringSync(), original);
+          final button = find.widgetWithText(
+            BusyApiDialogButton,
+            accept ? 'Apply' : 'Cancel',
+          );
+          await tester.ensureVisible(button);
+          await tester.runAsync(() => tester.tap(button));
+          await ready(
+            () => find
+                .textContaining('The original literal value stays')
+                .evaluate()
+                .isEmpty,
+          );
+          await tester.runAsync(() => action!);
+          if (!accept) expect(c.buffer!.text, original);
+        }
+        final accepted = c.buffer!.bytes();
+        final data = jsonDecode(c.buffer!.text);
+        expect(
+          data['components']['schemas']['Holder']['default']['description'],
+          '[Guide](guide.md)',
+        );
+        expect(
+          data['components']['schemas']['Use'][r'$ref'],
+          '#/components/schemas/Independent',
+        );
+        expect(c.buffer!.text, contains('9007199254740993.00'));
+        await runWidgetIo(tester, () async {
+          await c.undo();
+          expect(c.buffer!.text, original);
+          await c.redo();
+          expect(c.buffer!.bytes(), accepted);
+        });
+        final destination = File('${directory.path}/nested/api.json');
+        destination.parent.createSync();
+        await tester.runAsync(() async {
+          plan = await c.project!.planFileMove(c.buffer!.id, destination.path);
+        });
+        expect(
+          plan!.result['sourceOwnership'][0]['effect'],
+          'separated-contract-use',
+        );
         await tester.tap(find.text('Open review'));
-        await ready(() => find.textContaining('The original literal value stays').evaluate().isNotEmpty);
-        expect(find.textContaining('replace this occurrence with a reference'), findsNothing);
-        expect(c.buffer!.text, original);expect(file.readAsStringSync(), original);
-        final button = find.widgetWithText(BusyApiDialogButton, accept ? 'Apply' : 'Cancel');
-        await tester.ensureVisible(button);
-        await tester.runAsync(() => tester.tap(button));
-        await ready(() => find.textContaining('The original literal value stays').evaluate().isEmpty);
+        await ready(
+          () => find
+              .textContaining('does not detach those dependencies')
+              .evaluate()
+              .isNotEmpty,
+        );
+        await tester.runAsync(
+          () => tester.tap(find.widgetWithText(BusyApiDialogButton, 'Apply')),
+        );
+        await ready(
+          () => find
+              .textContaining('does not detach those dependencies')
+              .evaluate()
+              .isEmpty,
+        );
         await tester.runAsync(() => action!);
-        if (!accept) expect(c.buffer!.text, original);
+        final moved = c.buffer!.bytes(), movedData = jsonDecode(c.buffer!.text);
+        expect(
+          movedData['components']['schemas']['Owner']['properties']['Reply']['description'],
+          '[Reply](reply.md)',
+        );
+        expect(
+          movedData['paths']['/value']['get']['responses']['200']['description'],
+          '[Reply](<${file.uri.resolve('reply.md')}>)',
+        );
+        await runWidgetIo(tester, () async {
+          await c.undo();
+          expect(c.buffer!.bytes(), accepted);
+          expect(c.buffer!.id, file.uri.toString());
+          await c.redo();
+          expect(c.buffer!.bytes(), moved);
+          await c.saveAll();
+        });
+        expect(destination.readAsBytesSync(), moved);
+        expect(file.existsSync(), false);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await runWidgetIo(tester, c.shutdown);
+        c.dispose();
+        directory.deleteSync(recursive: true);
       }
-      final accepted = c.buffer!.bytes();
-      final data = jsonDecode(c.buffer!.text);
-      expect(data['components']['schemas']['Holder']['default']['description'], '[Guide](guide.md)');
-      expect(data['components']['schemas']['Use'][r'$ref'], '#/components/schemas/Independent');
-      expect(c.buffer!.text, contains('9007199254740993.00'));
-      await runWidgetIo(tester, () async {
-        await c.undo();expect(c.buffer!.text, original);
-        await c.redo();expect(c.buffer!.bytes(), accepted);
-      });
-      final destination = File('${directory.path}/nested/api.json');
-      destination.parent.createSync();
-      await tester.runAsync(() async {plan = await c.project!.planFileMove(c.buffer!.id, destination.path);});
-      expect(plan!.result['sourceOwnership'][0]['effect'], 'separated-contract-use');
-      await tester.tap(find.text('Open review'));
-      await ready(() => find.textContaining('does not detach those dependencies').evaluate().isNotEmpty);
-      await tester.runAsync(() => tester.tap(find.widgetWithText(BusyApiDialogButton, 'Apply')));
-      await ready(() => find.textContaining('does not detach those dependencies').evaluate().isEmpty);
-      await tester.runAsync(() => action!);
-      final moved = c.buffer!.bytes(), movedData = jsonDecode(c.buffer!.text);
-      expect(movedData['components']['schemas']['Owner']['properties']['Reply']['description'], '[Reply](reply.md)');
-      expect(movedData['paths']['/value']['get']['responses']['200']['description'], '[Reply](<${file.uri.resolve('reply.md')}>)');
-      await runWidgetIo(tester, () async {
-        await c.undo();expect(c.buffer!.bytes(), accepted);expect(c.buffer!.id, file.uri.toString());
-        await c.redo();expect(c.buffer!.bytes(), moved);await c.saveAll();
-      });
-      expect(destination.readAsBytesSync(), moved);expect(file.existsSync(), false);expect(tester.takeException(), isNull);
-    } finally {
-      await tester.pumpWidget(const SizedBox.shrink());
-      await runWidgetIo(tester, c.shutdown);c.dispose();directory.deleteSync(recursive: true);
-    }
-  });
+    },
+  );
   for (final version in ['3.1.0', '3.1.1', '3.1.2', '3.2.0', '3.2.1']) {
     for (final json in [false, true]) {
-      for (final (cross, identified) in [(false, false), (true, false), (false, true), (true, true)]) {
+      for (final (cross, identified) in [
+        (false, false),
+        (true, false),
+        (false, true),
+        (true, true),
+      ]) {
         testWidgets(
           'native extraction and explicit inlining $version $json cross=$cross identified=$identified review, cancel and preserve history',
           (tester) async {
@@ -165,7 +290,8 @@ void main() {
             Future<void>? pending;
             Future<void> waitFor(bool Function() condition) async {
               final timer = Stopwatch()..start();
-              while (errors.isEmpty && timer.elapsed < const Duration(seconds: 12)) {
+              while (errors.isEmpty &&
+                  timer.elapsed < const Duration(seconds: 12)) {
                 await tester.pumpAndSettle();
                 if (condition()) break;
                 await tester.runAsync(
@@ -210,7 +336,9 @@ void main() {
                         'child': {
                           if (identified) r'$id': 'node',
                           if (identified) r'$anchor': 'public',
-                          if (identified) r'$schema': 'https://json-schema.org/draft/2020-12/schema',
+                          if (identified)
+                            r'$schema':
+                                'https://json-schema.org/draft/2020-12/schema',
                           'type': 'object',
                           r'$defs': {
                             'Known': {'type': 'integer'},
@@ -239,7 +367,8 @@ void main() {
                   '"child": {',
                   '"child": &owned {',
                 );
-                original = '# retained\r\n'
+                original =
+                    '# retained\r\n'
                     '${original.substring(0, original.length - 1)},\n'
                     '  "x-history": *owned\n}';
               }
@@ -404,52 +533,47 @@ void main() {
               await settleAction();
               expect(buffer.bytes(), originalBytes);
               await extractionReview();
-              final readingKey = jsonEncode([
-                c.root,
-                buffer.id,
-                pointer,
-                'description',
-              ]);
+              final readingKey = (
+                location: SourceLocation(c.root, buffer.id, pointer),
+                format: 'description',
+              );
               final destinationId = cross
                   ? destination.uri.toString()
                   : buffer.id;
-              final movedReadingKey = jsonEncode([
-                c.root,
-                destinationId,
-                '/components/schemas/Extracted',
-                'description',
-              ]);
-              final ownerTreeKey = jsonEncode([
+              final movedReadingKey = (
+                location: SourceLocation(
+                  c.root,
+                  destinationId,
+                  '/components/schemas/Extracted',
+                ),
+                format: 'description',
+              );
+              final ownerTreeKey = SourceLocation(
                 c.root,
                 buffer.id,
                 '/components/schemas/Owner',
-              ]);
-              c.layoutState = {
-                ...c.layoutState,
-                'sourceFolds': {
-                  jsonEncode([c.root, buffer.id]): [
-                    pointer,
-                    '/components/schemas/Owner',
-                    if (!cross) '/info',
-                  ],
-                  if (cross) jsonEncode([c.root, destinationId]): ['/info'],
+              );
+              c.sourceFoldViews[SourceLocation(c.root, buffer.id, '')] = [
+                pointer,
+                '/components/schemas/Owner',
+                if (!cross) '/info',
+              ];
+              if (cross) {
+                c.sourceFoldViews[SourceLocation(c.root, destinationId, '')] = [
+                  '/info',
+                ];
+              }
+              c.referenceText[readingKey] = {'page': 1};
+              c.schemaTrees[ownerTreeKey] = (
+                expanded: {
+                  '/components/schemas/Owner',
+                  pointer,
+                  '$pointer/properties',
                 },
-                'referenceText': {
-                  readingKey: {'page': 1},
-                },
-                'schemaTrees': {
-                  ownerTreeKey: {
-                    'expanded': [
-                      '/components/schemas/Owner',
-                      pointer,
-                      '$pointer/properties',
-                    ],
-                    'counts': {pointer: 50},
-                    'selection': pointer,
-                    'scroll': 0.0,
-                  },
-                },
-              };
+                counts: {pointer: 50},
+                selection: pointer,
+                scroll: 0.0,
+              );
               final retiredFoldRevision = c.semanticViewRevision;
               await button('Apply');
               await settleAction();
@@ -481,29 +605,25 @@ void main() {
               final definition = c.store!.get(c.selectedResource!);
               expect(definition.text, contains('900719925474099312345'));
               if (identified) {
-                expect(jsonDecode(definition.text.substring(definition.text.indexOf('{')))['components']['schemas']['Extracted'][r'$id'], 'https://schemas.invalid/owner/node');
+                expect(
+                  jsonDecode(
+                    definition.text.substring(definition.text.indexOf('{')),
+                  )['components']['schemas']['Extracted'][r'$id'],
+                  'https://schemas.invalid/owner/node',
+                );
               }
               expect(buffer.hasBom, true);
-              expect(
-                (c.layoutState['referenceText'] as Map).containsKey(readingKey),
-                false,
-              );
-              expect(
-                (c.layoutState['referenceText'] as Map).containsKey(
-                  movedReadingKey,
-                ),
-                true,
-              );
+              expect(c.referenceText.containsKey(readingKey), false);
+              expect(c.referenceText.containsKey(movedReadingKey), true);
               {
                 final movedTree =
-                    (c.layoutState['schemaTrees'] as Map)[jsonEncode([
-                          c.root,
-                          destinationId,
-                          '/components/schemas/Extracted',
-                        ])]
-                        as Map;
+                    c.schemaTrees[SourceLocation(
+                      c.root,
+                      destinationId,
+                      '/components/schemas/Extracted',
+                    )]!;
                 expect(
-                  movedTree['expanded'],
+                  movedTree.expanded,
                   contains('/components/schemas/Extracted/properties'),
                 );
               }
@@ -607,22 +727,29 @@ void main() {
               expect(c.selectedPointer, pointer);
               expect(c.selectedResource, buffer.id);
               expect(c.sourceFolds(c.root!, buffer.id), contains(pointer));
-              expect(
-                (c.layoutState['referenceText'] as Map).containsKey(readingKey),
-                true,
-              );
-              final restoredTree =
-                  (c.layoutState['schemaTrees'] as Map)[ownerTreeKey] as Map;
-              expect(restoredTree['expanded'], contains('$pointer/properties'));
+              expect(c.referenceText.containsKey(readingKey), true);
+              final restoredTree = c.schemaTrees[ownerTreeKey]!;
+              expect(restoredTree.expanded, contains('$pointer/properties'));
               await runWidgetIo(tester, c.redo);
               expect(buffer.bytes(), extracted);
               expect(c.selectedPointer, '/components/schemas/Extracted');
               if (identified) {
                 await tester.runAsync(() async {
-                  await expectLater(c.project!.planReferenceInlining({
-                    'root': c.root, 'resource': buffer.id, 'pointer': pointer,
-                    'generation': buffer.generation,
-                  }), throwsA(isA<CoreFailure>().having((error) => error.code, 'code', 'refactor.inline.schema-resource')));
+                  await expectLater(
+                    c.project!.planReferenceInlining({
+                      'root': c.root,
+                      'resource': buffer.id,
+                      'pointer': pointer,
+                      'generation': buffer.generation,
+                    }),
+                    throwsA(
+                      isA<CoreFailure>().having(
+                        (error) => error.code,
+                        'code',
+                        'refactor.inline.schema-resource',
+                      ),
+                    ),
+                  );
                   await c.saveAll();
                 });
                 expect(file.readAsBytesSync(), buffer.bytes());

@@ -7,6 +7,7 @@ import 'package:busyapi/src/app/busyapi_design.dart';
 import 'package:busyapi/src/reference/owned_reference_markdown.dart';
 import 'package:busyapi/src/reference/reference_object.dart';
 import 'package:busyapi/src/reference/reference_view.dart';
+import 'package:busyapi/src/workspace/view_state.dart';
 import 'package:busyapi_core/busyapi_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -121,13 +122,13 @@ void main() {
                 builder: (_, _) => schema
                     ? ReferenceObjectView(
                         controller: c,
-                        target: {
+                        target: ReferenceTarget.fromJson({
                           'root': c.root,
                           'resource': source.uri.toString(),
                           'pointer': version == '2.0'
                               ? '/definitions/Value'
                               : '/components/schemas/Value',
-                        },
+                        }),
                         reveal: (_) {},
                         open: (_) {},
                       )

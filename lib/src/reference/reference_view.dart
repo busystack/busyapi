@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:busyapi_core/busyapi_core.dart'
     show httpOperationMethod, referenceMarkdownBase;
@@ -56,9 +54,8 @@ class _ReferenceViewState extends State<_ReferenceBody> {
   double? restoreOffset;
   bool restored = false, restoringScroll = false;
   late int semanticRevision = widget.controller.semanticViewRevision;
-  Map<String, dynamic>? detail;
-  final trail = <Map<String, dynamic>>[];
-  String get stateKey => jsonEncode([root]);
+  ReferenceTarget? detail;
+  final trail = <ReferenceTarget>[];
   bool get current =>
       mounted &&
       !widget.controller.disposed &&
@@ -74,48 +71,27 @@ class _ReferenceViewState extends State<_ReferenceBody> {
   void restore() {
     if (restored) return;
     restored = true;
-    final states = widget.controller.layoutState['nativeReference'];
-    final candidate = states is Map ? states[stateKey] : null;
-    final saved = candidate is Map ? candidate : const {};
-    final savedQuery = saved['query'];
-    query = savedQuery is String ? savedQuery : '';
+    final saved = widget.controller.referenceViews[root];
+    if (saved == null) return;
+    query = saved.query;
     search.text = query;
-    final offset = saved['scroll'];
-    if (offset is num && offset.isFinite) {
-      lastOffset = offset.toDouble().clamp(0, 10000000);
-      restoreOffset = lastOffset;
-    }
-    final target = saved['detail'];
-    if (target is Map &&
-        target['resource'] is String &&
-        target['pointer'] is String) {
-      detail = Map<String, dynamic>.from(target);
-    }
-    restoreTrail(saved['trail']);
-  }
-
-  void restoreTrail(Object? value) {
-    trail.clear();
-    if (value is! List) return;
-    for (final target in value.take(64)) {
-      if (target is Map &&
-          target['resource'] is String &&
-          target['pointer'] is String) {
-        trail.add(Map<String, dynamic>.from(target));
-      }
-    }
+    lastOffset = saved.scroll;
+    restoreOffset = lastOffset;
+    detail = saved.detail;
+    trail
+      ..clear()
+      ..addAll(saved.trail);
   }
 
   void reconcileNavigation() {
     final c = widget.controller;
     if (semanticRevision != c.semanticViewRevision) {
-      final states = c.layoutState['nativeReference'];
-      final saved = states is Map ? states[stateKey] : null;
-      if (saved is Map) {
-        detail = saved['detail'] is Map
-            ? Map<String, dynamic>.from(saved['detail'])
-            : null;
-        restoreTrail(saved['trail']);
+      final saved = c.referenceViews[root];
+      if (saved != null) {
+        detail = saved.detail;
+        trail
+          ..clear()
+          ..addAll(saved.trail);
       }
       semanticRevision = c.semanticViewRevision;
     }
@@ -149,22 +125,16 @@ class _ReferenceViewState extends State<_ReferenceBody> {
       return;
     }
     if (scroll.hasClients) lastOffset = scroll.offset;
-    final stored = c.layoutState['nativeReference'];
-    final states = <String, dynamic>{
-      if (stored is Map)
-        for (final entry in stored.entries)
-          if (entry.key is String) entry.key as String: entry.value,
-    }..remove(stateKey);
-    states[stateKey] = {
-      'query': query,
-      'scroll': lastOffset,
-      'detail': detail,
-      'trail': List.of(trail),
-    };
+    final states = c.referenceViews..remove(root);
+    states[root!] = (
+      query: query,
+      scroll: lastOffset,
+      detail: detail,
+      trail: List.of(trail),
+    );
     while (states.length > 128) {
       states.remove(states.keys.first);
     }
-    c.layoutState = {...c.layoutState, 'nativeReference': states};
   }
 
   @override
@@ -181,11 +151,14 @@ class _ReferenceViewState extends State<_ReferenceBody> {
   Locale? _renderedLocale;
   String? _renderedQuery;
   Widget? _content;
-  void open(Map<String, dynamic> target) {
+  void open(Map<String, dynamic> target) =>
+      openTarget(ReferenceTarget.fromJson(target, root: root));
+
+  void openTarget(ReferenceTarget target) {
     if (!current) return;
     if (detail != null) trail.add(detail!);
     if (trail.length > 64) trail.removeAt(0);
-    setState(() => detail = Map<String, dynamic>.from(target));
+    setState(() => detail = target);
     remember();
   }
 
@@ -259,16 +232,16 @@ class _ReferenceViewState extends State<_ReferenceBody> {
                 key: ValueKey((
                   owner,
                   root,
-                  target['resource'],
-                  target['pointer'],
-                  target['data'],
-                  target['occurrence'],
+                  target.location.resource,
+                  target.location.pointer,
+                  target.data,
+                  target.location.occurrence,
                 )),
                 controller: c,
                 target: target,
                 reveal: widget.reveal,
-                open: open,
-                direction: target['direction'] as String?,
+                open: openTarget,
+                direction: target.direction,
               ),
             ),
           ],
@@ -407,9 +380,9 @@ class _ReferenceViewState extends State<_ReferenceBody> {
                           op['occurrence'],
                         )),
                         controller: c,
-                        target: op,
+                        target: ReferenceTarget.fromJson(op, root: root),
                         reveal: widget.reveal,
-                        open: open,
+                        open: openTarget,
                         scrollable: false,
                       ),
                   ],

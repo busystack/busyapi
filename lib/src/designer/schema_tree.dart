@@ -1,5 +1,6 @@
 import 'dart:async';
-import 'dart:convert';
+
+import 'package:busyapi_core/busyapi_core.dart' show SourceLocation;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
@@ -34,7 +35,7 @@ class AuthoredSchemaTree extends StatefulWidget {
 class _AuthoredSchemaTreeState extends State<AuthoredSchemaTree> {
   WorkspaceController get c => widget.controller;
   late final project = c.project!, root = c.root!;
-  late final stateKey = jsonEncode([root, widget.resource, widget.pointer]);
+  late final stateKey = SourceLocation(root, widget.resource, widget.pointer);
   final expanded = <String>{}, pages = <String, Map<String, dynamic>>{};
   final loading = <String>{}, failed = <String>{};
   final focus = <String, FocusNode>{};
@@ -75,26 +76,14 @@ class _AuthoredSchemaTreeState extends State<AuthoredSchemaTree> {
   void restore() {
     expanded.clear();
     restoredCounts.clear();
-    final saved = c.layoutState['schemaTrees'];
-    final state = saved is Map ? saved[stateKey] : null;
-    if (state is Map) {
+    final state = c.schemaTrees[stateKey];
+    if (state != null) {
       revealSelection =
-          state['selection'] != widget.selectedPointer &&
+          state.selection != widget.selectedPointer &&
           widget.selectedPointer != widget.pointer;
-      final savedExpansion = state['expanded'], counts = state['counts'];
-      if (savedExpansion is List) {
-        expanded.addAll(savedExpansion.whereType<String>().take(4096));
-      }
-      if (counts is Map) {
-        for (final entry in counts.entries) {
-          if (entry.key is String && entry.value is int) {
-            restoredCounts[entry.key] = (entry.value as int).clamp(0, 400000);
-          }
-        }
-      }
-      if (state['scroll'] is num && (state['scroll'] as num).isFinite) {
-        restoreScroll = (state['scroll'] as num).toDouble().clamp(0, 10000000);
-      }
+      expanded.addAll(state.expanded);
+      restoredCounts.addAll(state.counts);
+      restoreScroll = state.scroll;
     }
     expanded.add(widget.pointer);
     // Definition reveal expands authored ancestors, never referenced targets.
@@ -146,20 +135,16 @@ class _AuthoredSchemaTreeState extends State<AuthoredSchemaTree> {
         semanticRevision != c.semanticViewRevision) {
       return;
     }
-    final saved = c.layoutState['schemaTrees'];
-    final states = <String, dynamic>{
-      if (saved is Map) ...Map<String, dynamic>.from(saved),
-    }..remove(stateKey);
-    states[stateKey] = {
-      'expanded': expanded.take(4096).toList(),
-      'counts': Map<String, int>.from(restoredCounts),
-      'scroll': restoreScroll,
-      'selection': widget.selectedPointer,
-    };
+    final states = c.schemaTrees..remove(stateKey);
+    states[stateKey] = (
+      expanded: expanded.take(4096).toSet(),
+      counts: Map.of(restoredCounts),
+      scroll: restoreScroll,
+      selection: widget.selectedPointer,
+    );
     while (states.length > 128) {
       states.remove(states.keys.first);
     }
-    c.layoutState = {...c.layoutState, 'schemaTrees': states};
   }
 
   @override

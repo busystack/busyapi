@@ -199,24 +199,20 @@ void main() {
                 );
                 await c.initialize();
                 await c.open(temp.path);
-                c.layoutState = {
-                  'sourceFolds': {
-                    jsonEncode([root.uri.toString(), root.uri.toString()]):
-                        folded,
-                  },
-                  'objectPages': {
-                    '${root.uri}#${root.uri}#/components/schemas/Model': {
-                      'search': 'needle',
-                    },
-                  },
-                  'referenceText': {
-                    jsonEncode([
-                      root.uri.toString(),
-                      root.uri.toString(),
-                      '/components/schemas/Model',
-                      'description',
-                    ]): 91.0,
-                  },
+                final location = SourceLocation(
+                  root.uri.toString(),
+                  root.uri.toString(),
+                  '',
+                );
+                c.sourceFoldViews[location] = folded;
+                c.objectPages[location.at('/components/schemas/Model')] = {
+                  'search': 'needle',
+                };
+                c.referenceText[(
+                  location: location.at('/components/schemas/Model'),
+                  format: 'description',
+                )] = {
+                  'page': 91,
                 };
               });
               await tester.pumpWidget(
@@ -324,20 +320,19 @@ void main() {
               expect(b.scroll, 89);
               expect(c.sourceFolds(b.id, b.id), folded);
               expect(
-                (c.layoutState['sourceFolds'] as Map).containsKey(
-                  jsonEncode([b.id, b.id]),
-                ),
+                c.sourceFoldViews.containsKey(SourceLocation(b.id, b.id, '')),
                 true,
               );
-              final reading = c.layoutState['referenceText'] as Map;
               expect(
-                reading[jsonEncode([
-                  b.id,
-                  b.id,
-                  '/components/schemas/Model',
-                  'description',
-                ])],
-                91.0,
+                c.referenceText[(
+                  location: SourceLocation(
+                    b.id,
+                    b.id,
+                    '/components/schemas/Model',
+                  ),
+                  format: 'description',
+                )],
+                {'page': 91},
               );
               await runWidgetIo(tester, c.undo);
               expect(c.root, root.uri.toString());

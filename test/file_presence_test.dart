@@ -230,13 +230,8 @@ void main() {
             );
             await tester.pump();
             final caret = b.selection, scroll = b.scroll;
-            final foldsKey = jsonEncode([c.root, id]);
-            c.layoutState = {
-              ...c.layoutState,
-              'sourceFolds': {
-                foldsKey: ['/Value'],
-              },
-            };
+            final foldsKey = SourceLocation(c.root, id, '');
+            c.sourceFoldViews[foldsKey] = ['/Value'];
             for (final accept in [false, true]) {
               await deleteMenu(tester, unused.uri.pathSegments.last);
               expect(unused.readAsBytesSync(), sourceBytes);
@@ -251,7 +246,7 @@ void main() {
             expect(c.tabs, isNot(contains(id)));
             expect(owner.store.buffers.containsKey(id), false);
             expect(b.dirty, true);
-            expect((c.layoutState['sourceFolds'] as Map)[foldsKey], ['/Value']);
+            expect(c.sourceFoldViews[foldsKey], ['/Value']);
             expect(unused.readAsBytesSync(), sourceBytes);
             await runWidgetIo(tester, c.undo);
             expect(c.active, id);

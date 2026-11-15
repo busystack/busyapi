@@ -276,16 +276,16 @@ void main() {
           }, 'Renamed');
           await c.applyRefactoring(owner, plan);
         });
-        final states = c.layoutState['referenceText'] as Map;
+        final states = c.referenceText;
         expect(
-          states.keys.whereType<String>().any(
-            (key) => key.contains('/Model/description'),
+          states.keys.any(
+            (key) => key.location.pointer.contains('/Model/description'),
           ),
           false,
         );
         expect(
-          states.keys.whereType<String>().any(
-            (key) => key.contains('/Renamed/description'),
+          states.keys.any(
+            (key) => key.location.pointer.contains('/Renamed/description'),
           ),
           true,
         );
@@ -295,8 +295,8 @@ void main() {
         await tester.tap(previous);
         await tester.pump();
         expect(
-          (c.layoutState['referenceText'] as Map).keys.whereType<String>().any(
-            (key) => key.contains('/Model/description'),
+          c.referenceText.keys.any(
+            (key) => key.location.pointer.contains('/Model/description'),
           ),
           false,
         );

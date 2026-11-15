@@ -64,13 +64,15 @@ void main() {
               Map<String, dynamic>.from(c.analysis!['info'] as Map),
             );
             if (navigation == 'history') {
-              c.history.add({
-                'resource': fragment.uri.toString(),
-                'root': c.root,
-                'pointer': '/info',
-                'selectedResource': fragment.uri.toString(),
-                'mode': 'Design',
-              });
+              c.history.add((
+                active: fragment.uri.toString(),
+                location: SourceLocation(
+                  c.root,
+                  fragment.uri.toString(),
+                  '/info',
+                ),
+                mode: 'Design',
+              ));
             }
             c.delayCommit();
             final opening = switch (navigation) {

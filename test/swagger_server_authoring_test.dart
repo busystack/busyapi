@@ -221,14 +221,14 @@ void main() {
                       listenable: controller,
                       builder: (_, _) => ReferenceObjectView(
                         controller: controller,
-                        target: {
+                        target: ReferenceTarget.fromJson({
                           'root': controller.root,
                           'resource': controller.root,
                           'pointer': '/paths/~1items/get',
                           'kind': 'operation',
                           'method': 'get',
                           'occurrence': '${controller.root}#/paths/~1items/get',
-                        },
+                        }),
                         reveal: (_) {},
                         open: (_) {},
                       ),

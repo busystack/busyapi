@@ -297,27 +297,23 @@ void main() {
             false,
           );
           await review();
-          final reading = jsonEncode([
-                c.root,
-                owner.id,
-                pointer,
-                'description',
-              ]),
-              movedReading = jsonEncode([
-                c.root,
-                destination.uri.toString(),
-                movedPointer,
-                'description',
-              ]);
-          c.layoutState = {
-            ...c.layoutState,
-            'sourceFolds': {
-              jsonEncode([c.root, owner.id]): [pointer, '/info'],
-            },
-            'referenceText': {
-              reading: {'page': 1},
-            },
-          };
+          final reading = (
+                location: SourceLocation(c.root, owner.id, pointer),
+                format: 'description',
+              ),
+              movedReading = (
+                location: SourceLocation(
+                  c.root,
+                  destination.uri.toString(),
+                  movedPointer,
+                ),
+                format: 'description',
+              );
+          c.sourceFoldViews[SourceLocation(c.root, owner.id, '')] = [
+            pointer,
+            '/info',
+          ];
+          c.referenceText[reading] = {'page': 1};
           await button('Apply');
           await settleAction();
           expect(c.selectedResource, destination.uri.toString());
@@ -329,9 +325,7 @@ void main() {
           expect(created.present, true);
           expect(created.publishedPresent, false);
           expect(c.sourceFolds(c.root!, created.id), contains(movedPointer));
-          expect((c.layoutState['referenceText'] as Map)[movedReading], {
-            'page': 1,
-          });
+          expect(c.referenceText[movedReading], {'page': 1});
           expect(destination.existsSync(), false);
           final checked = await tester.runAsync(
             () => c.project!.check(c.root!),
@@ -347,7 +341,7 @@ void main() {
           expect(c.selectedPointer, pointer);
           expect(c.store!.canUndo, false);
           expect(c.sourceFolds(c.root!, owner.id), contains(pointer));
-          expect((c.layoutState['referenceText'] as Map)[reading], {'page': 1});
+          expect(c.referenceText[reading], {'page': 1});
           await runWidgetIo(tester, c.redo);
           expect(c.selectedResource, created.id);
           expect(c.selectedPointer, movedPointer);

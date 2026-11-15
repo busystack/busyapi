@@ -17,6 +17,7 @@ import 'widget_io.dart';
 class _AuthoringEngine extends EngineProcess {
   _AuthoringEngine() : super(executable: runtimeNode, helper: runtimeHelper);
   void Function()? beforeProposal;
+  final methods = <String>[];
 
   @override
   Future<Map<String, dynamic>> request(
@@ -24,6 +25,7 @@ class _AuthoringEngine extends EngineProcess {
     Map<String, Object?> params, {
     String? requestId,
   }) async {
+    methods.add(method);
     if (method == 'propose') {
       final boundary = beforeProposal;
       beforeProposal = null;
@@ -202,15 +204,9 @@ void main() {
           await c.undo();
           await c.analyse();
         });
-        expect(c.buffer!.text, contains('Pending metadata'));
-        expect(c.buffer!.text, isNot(contains('deprecated')));
-        await runWidgetIo(tester, () async {
-          await c.undo();
-          await c.analyse();
-        });
+        // Pending fields and the local toggle form one accepted command.
         expect(c.buffer!.text, original);
         await runWidgetIo(tester, () async {
-          await c.redo();
           await c.redo();
           await c.analyse();
           await c.saveBuffers();
@@ -387,6 +383,12 @@ void main() {
               changeDependency();
             }
           }
+          final proposals = engine.methods
+              .where((method) => method == 'propose')
+              .length;
+          final inspections = engine.methods
+              .where((method) => method == 'inspect')
+              .length;
           final operation = c.mutate(item, [
             {
               'kind': 'setData',
@@ -401,6 +403,18 @@ void main() {
             'query-replacement',
           ].contains(change)) {
             await operation;
+            if (change == 'own-field') {
+              expect(
+                engine.methods.where((method) => method == 'propose').length -
+                    proposals,
+                1,
+              );
+              expect(
+                engine.methods.where((method) => method == 'inspect').length -
+                    inspections,
+                0,
+              );
+            }
             expect(
               buffer.text,
               contains(
@@ -415,10 +429,6 @@ void main() {
             );
             await c.undo();
             expect(buffer.text, isNot(contains('deprecated')));
-            if (change == 'own-field') {
-              expect(buffer.text, contains('"summary":"Pending"'));
-              await c.undo();
-            }
             expect(buffer.text, original);
           } else {
             await expectLater(

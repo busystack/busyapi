@@ -205,12 +205,14 @@ Future<void> expectCompleteCopy(
 
 void main() {
   for (final version in ['3.2.0', '3.2.1']) {
-    testWidgets('$version typed positional/nested controls retain unrelated draft input', (tester) async {
-      tester.view.physicalSize = const Size(1500, 1600);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final fixture = _Fixture();
-      final source = '''openapi: $version
+    testWidgets(
+      '$version typed positional/nested controls retain unrelated draft input',
+      (tester) async {
+        tester.view.physicalSize = const Size(1500, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final fixture = _Fixture();
+        final source = '''openapi: $version
 info: {title: Typed multipart controls, version: original}
 servers: [{url: 'http://127.0.0.1:1'}]
 paths:
@@ -237,69 +239,100 @@ paths:
             itemEncoding: {contentType: 'text/plain; charset=utf-8'}
       responses: {'204': {description: Empty}}
 ''';
-      try {
-        await tester.runAsync(() async {
-          await fixture.open(source);
-          fixture.run.bodyText = '[9007199254740993.00,[false],null]';
-          fixture.run.bodyStructured = true;
-          fixture.run.bodyFilePart = '/2';
-          final upload = File('${fixture.dir.path}/upload.bin')..writeAsBytesSync([0, 255, 128]);
-          fixture.run.addBodyFile(XFile(upload.path, name: 'upload.bin'));
-          fixture.run.selectFileMedia(0, 'image/png');
-          fixture.run.partHeaders.add(const RequestPartHeaderValue('/2', 'X-Part', 'retained'));
-          fixture.run.multipartNewValue = '""';
-          await fixture.run.appendMultipartPart();
-        });
-        await tester.pumpWidget(host(RequestPartMediaEditor(run: fixture.run)));
-        await tester.pumpAndSettle();
-        expect(fixture.run.multipartTree, isTrue);
-        expect(fixture.run.bodyText, '[9007199254740993.00,[false],null,""]');
-        expect(fixture.run.multipartControls.map((part) => part['name']), ['/0', '/1', '/1/0', '/2', '/3']);
-        expect(find.text('Add ordered part'), findsOneWidget);
-        expect(find.text('Inspect prepared multipart request'), findsOneWidget);
-        await tester.runAsync(fixture.run.inspectPreparedMultipart);
-        await tester.pumpAndSettle();
-        expect(fixture.run.multipartPrepared, contains('multipart/mixed; boundary='));
-        final retained = fixture.run.bodyText;
-        await tester.runAsync(() async {
-          fixture.run.bodyText = retained.replaceFirst('9007199254740993.00', '9007199254740992');
-          fixture.run.refresh();
-          await fixture.run.inspectPreparedMultipart();
-          final draft = fixture.run.draft();
-          final prepared = await const ContractRequestBuilder().build(
-            fixture.run.plan!, draft, resolveSecret: (_) async => null);
-          try {
-            final bytes = await prepared.body!.open().fold<List<int>>(
-              [], (all, chunk) => all..addAll(chunk));
-            expect(latin1.decode(bytes), contains('9007199254740992'));
-            final outgoing = await const ContractRequestExecutor().validateOutgoing(
-              fixture.run.plan!, draft, prepared.runId, preparedBody: prepared.body,
-              preparedHeaders: prepared.headers,
-              preparedMediaParameters: prepared.mediaParameters);
-            expect(outgoing.valid, isFalse, reason: '${outgoing.findings}');
-          } finally {
-            await prepared.body?.close();
-          }
-          expect(fixture.run.bodyFiles.single.selectedMediaType, 'image/png');
-          expect(fixture.run.partHeaders.single.value, 'retained');
-          fixture.run.bodyText = retained;
-          fixture.run.refresh();
-          fixture.run.selectEnvironment('local');
-          fixture.run.bodyText = '[false]';
-          fixture.run.refresh();
-          fixture.run.selectEnvironment(null);
-        });
-        await tester.pumpAndSettle();
-        expect(fixture.run.bodyText, retained);
-        expect(fixture.run.bodyFiles.single.name, '/2');
-        expect(fixture.run.draft().body.partHeaders.single.value, 'retained');
-        expect(fixture.file.readAsStringSync(), source);
-        expect(tester.takeException(), isNull);
-      } finally {
-        await tester.pumpWidget(const SizedBox.shrink());
-        await runWidgetIo(tester, fixture.dispose);
-      }
-    });
+        try {
+          await tester.runAsync(() async {
+            await fixture.open(source);
+            fixture.run.bodyText = '[9007199254740993.00,[false],null]';
+            fixture.run.bodyStructured = true;
+            fixture.run.bodyFilePart = '/2';
+            final upload = File('${fixture.dir.path}/upload.bin')
+              ..writeAsBytesSync([0, 255, 128]);
+            fixture.run.addBodyFile(XFile(upload.path, name: 'upload.bin'));
+            fixture.run.selectFileMedia(0, 'image/png');
+            fixture.run.partHeaders.add(
+              const RequestPartHeaderValue('/2', 'X-Part', 'retained'),
+            );
+            fixture.run.multipartNewValue = '""';
+            await fixture.run.appendMultipartPart();
+          });
+          await tester.pumpWidget(
+            host(RequestPartMediaEditor(run: fixture.run)),
+          );
+          await tester.pumpAndSettle();
+          expect(fixture.run.multipartTree, isTrue);
+          expect(fixture.run.bodyText, '[9007199254740993.00,[false],null,""]');
+          expect(fixture.run.multipartControls.map((part) => part['name']), [
+            '/0',
+            '/1',
+            '/1/0',
+            '/2',
+            '/3',
+          ]);
+          expect(find.text('Add ordered part'), findsOneWidget);
+          expect(
+            find.text('Inspect prepared multipart request'),
+            findsOneWidget,
+          );
+          await tester.runAsync(fixture.run.inspectPreparedMultipart);
+          await tester.pumpAndSettle();
+          expect(
+            fixture.run.multipartPrepared,
+            contains('multipart/mixed; boundary='),
+          );
+          final retained = fixture.run.bodyText;
+          await tester.runAsync(() async {
+            fixture.run.bodyText = retained.replaceFirst(
+              '9007199254740993.00',
+              '9007199254740992',
+            );
+            fixture.run.refresh();
+            await fixture.run.inspectPreparedMultipart();
+            final draft = fixture.run.draft();
+            final prepared = await const ContractRequestBuilder().build(
+              fixture.run.plan!,
+              draft,
+              resolveSecret: (_) async => null,
+            );
+            try {
+              final bytes = await prepared.body!.open().fold<List<int>>(
+                [],
+                (all, chunk) => all..addAll(chunk),
+              );
+              expect(latin1.decode(bytes), contains('9007199254740992'));
+              final outgoing = await const ContractRequestExecutor()
+                  .validateOutgoing(
+                    fixture.run.plan!,
+                    draft,
+                    prepared.runId,
+                    preparedBody: prepared.body,
+                    preparedHeaders: prepared.headers,
+                    preparedMediaParameters: prepared.mediaParameters,
+                  );
+              expect(outgoing.valid, isFalse, reason: '${outgoing.findings}');
+            } finally {
+              await prepared.body?.close();
+            }
+            expect(fixture.run.bodyFiles.single.selectedMediaType, 'image/png');
+            expect(fixture.run.partHeaders.single.value, 'retained');
+            fixture.run.bodyText = retained;
+            fixture.run.refresh();
+            fixture.run.selectEnvironment('local');
+            fixture.run.bodyText = '[false]';
+            fixture.run.refresh();
+            fixture.run.selectEnvironment(null);
+          });
+          await tester.pumpAndSettle();
+          expect(fixture.run.bodyText, retained);
+          expect(fixture.run.bodyFiles.single.name, '/2');
+          expect(fixture.run.draft().body.partHeaders.single.value, 'retained');
+          expect(fixture.file.readAsStringSync(), source);
+          expect(tester.takeException(), isNull);
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await runWidgetIo(tester, fixture.dispose);
+        }
+      },
+    );
   }
   for (final version in ['3.0.0', '3.0.4', '3.1.2']) {
     for (final brightness in Brightness.values) {
@@ -379,8 +412,18 @@ paths:
             );
             expect(fixture.run.outdated, isFalse);
             expect(fixture.run.hasUnavailableSelection, isFalse);
-            await tester.runAsync(() => expectLater(fixture.run.inspectPreparedMultipart(),
-              throwsA(isA<CoreFailure>().having((f) => f.code, 'code', 'request.multipart.shape'))));
+            await tester.runAsync(
+              () => expectLater(
+                fixture.run.inspectPreparedMultipart(),
+                throwsA(
+                  isA<CoreFailure>().having(
+                    (f) => f.code,
+                    'code',
+                    'request.multipart.shape',
+                  ),
+                ),
+              ),
+            );
             expect(fixture.run.bodyText, retained);
             await tester.runAsync(() async {
               fixture.c.store!.replace(fixture.c.root!, source);
@@ -676,7 +719,8 @@ paths:
           final l = AppLocalizations.of(
             tester.element(find.byType(RequestRunPanel)),
           )!;
-          Future<void> send() => runWidgetIo(tester,
+          Future<void> send() => runWidgetIo(
+            tester,
             () => HttpOverrides.runWithHttpOverrides(
               fixture.run.send,
               _NativeHttp(),
@@ -774,7 +818,7 @@ paths:
             host(
               ReferenceObjectView(
                 controller: fixture.c,
-                target: fixture.operation,
+                target: ReferenceTarget.fromJson(fixture.operation),
                 reveal: (_) {},
                 open: (_) {},
               ),
@@ -884,7 +928,8 @@ ${authoredQuery ? '' : "    baseUrl: '$queryBase'\n"}    authentication: {altern
             });
             await runWidgetIo(
               tester,
-              () => HttpOverrides.runWithHttpOverrides(f.run.send, _NativeHttp()),
+              () =>
+                  HttpOverrides.runWithHttpOverrides(f.run.send, _NativeHttp()),
             );
             expect(f.run.result, isNotNull, reason: f.run.failureMessage);
             expect(
@@ -1647,7 +1692,8 @@ paths: {/pets: {get: {responses: {'200': {description: ok, content: {application
           for (var i = 0; i < 60; i++)
             'entry$i': i == 59 ? 'needle at the end' : 'ordinary',
         });
-        await runWidgetIo(tester,
+        await runWidgetIo(
+          tester,
           () => HttpOverrides.runWithHttpOverrides(f.run.send, _NativeHttp()),
         );
         await inspectorReady();
@@ -1749,7 +1795,8 @@ paths:
             )).uri.toString();
         final original = await tester.runAsync(target);
         expect(original, endsWith('?tag=one&tag=two'));
-        await runWidgetIo(tester,
+        await runWidgetIo(
+          tester,
           () => HttpOverrides.runWithHttpOverrides(f.run.send, _NativeHttp()),
         );
         await tester.pump();
@@ -1787,7 +1834,10 @@ paths:
         controller.text = 'edited';
         await tester.pump();
         expect(f.run.parameters[key]?.text, 'edited');
-        expect(f.run.parameters[key]?.representation, RequestValueRepresentation.text);
+        expect(
+          f.run.parameters[key]?.representation,
+          RequestValueRepresentation.text,
+        );
         expect(f.run.phase, 'ready');
         expect(await tester.runAsync(target), endsWith('?tag=edited'));
       } finally {
@@ -2151,8 +2201,10 @@ paths: {/pets: {get: {responses: {'204': {description: ok}}}}}
           );
           await tester.runAsync(() => f.open(initial));
           f.run.bodyText = 'retained body';
-          f.run.editParameter(OperationRequestDraft.parameterKey('query', 'name'),
-              'retained parameter');
+          f.run.editParameter(
+            OperationRequestDraft.parameterKey('query', 'name'),
+            'retained parameter',
+          );
           expect(f.run.securityAlternative, isNull);
           final inherited = initial.replaceFirst(
             'security: []',
@@ -2215,7 +2267,10 @@ paths: {/pets: {get: {responses: {'204': {description: ok}}}}}
           expect(send(tester).onPressed, isNotNull);
           expect(f.run.bodyText, 'retained body');
           expect(
-            f.run.parameters[OperationRequestDraft.parameterKey('query', 'name')]?.text,
+            f
+                .run
+                .parameters[OperationRequestDraft.parameterKey('query', 'name')]
+                ?.text,
             'retained parameter',
           );
           expect(tester.takeException(), isNull);
@@ -2427,8 +2482,10 @@ paths: {/pets: {get: {responses: {'204': {description: ok}}}}}
             f.run.server = 1;
             f.run.securityAlternative = 1;
             f.run.bodyText = 'retained exact body 雪';
-            f.run.editParameter(OperationRequestDraft.parameterKey('query', 'name'),
-                'retained parameter 😀');
+            f.run.editParameter(
+              OperationRequestDraft.parameterKey('query', 'name'),
+              'retained parameter 😀',
+            );
             f.run.headerName = 'X-Retained';
             f.run.headerValue = 'retained header';
             final parameters = Map<String, RequestValue>.of(f.run.parameters);
@@ -2478,7 +2535,8 @@ paths: {/pets: {get: {responses: {'204': {description: ok}}}}}
             expect(f.run.bodyEnabled, bodyEnabled);
             expect(f.run.phase, 'ready');
             expect(f.run.result, isNull);
-            await runWidgetIo(tester,
+            await runWidgetIo(
+              tester,
               () =>
                   HttpOverrides.runWithHttpOverrides(f.run.send, _NativeHttp()),
             );
@@ -3071,7 +3129,8 @@ paths:
           expect(f.run.bodyStructured, isTrue);
           expect(f.run.bodyText, data);
           expect(f.run.draft().body.text, data);
-          await runWidgetIo(tester,
+          await runWidgetIo(
+            tester,
             () => HttpOverrides.runWithHttpOverrides(f.run.send, _NativeHttp()),
           );
           expect(f.run.failure, isNull, reason: f.run.failureMessage);
@@ -3328,7 +3387,8 @@ paths:
             '/other': 'text/plain; charset=utf-8',
           });
           expect(f.run.draft().body.partMediaTypes, f.run.partMediaTypes);
-          await runWidgetIo(tester,
+          await runWidgetIo(
+            tester,
             () => HttpOverrides.runWithHttpOverrides(f.run.send, _NativeHttp()),
           );
           expect(f.run.failure, isNull, reason: f.run.failureMessage);
@@ -3637,7 +3697,8 @@ paths:
             ),
             findsOneWidget,
           );
-          await runWidgetIo(tester,
+          await runWidgetIo(
+            tester,
             () => HttpOverrides.runWithHttpOverrides(f.run.send, _NativeHttp()),
           );
           expect(f.run.failure, isNull, reason: f.run.failureMessage);
@@ -3736,7 +3797,8 @@ paths:
         expect(f.run.bodyText, wire);
         await tester.pumpWidget(host(RequestRunPanel(run: f.run)));
         await tester.pump();
-        await runWidgetIo(tester,
+        await runWidgetIo(
+          tester,
           () => HttpOverrides.runWithHttpOverrides(f.run.send, _NativeHttp()),
         );
         expect(f.run.failure, isNull, reason: f.run.failureMessage);
@@ -3818,7 +3880,8 @@ paths:
           f.run.useExample(parameter);
           await tester.pumpWidget(host(RequestRunPanel(run: f.run)));
           await tester.pump();
-          await runWidgetIo(tester,
+          await runWidgetIo(
+            tester,
             () => HttpOverrides.runWithHttpOverrides(f.run.send, _NativeHttp()),
           );
           expect(f.run.failure, isNull, reason: f.run.failureMessage);

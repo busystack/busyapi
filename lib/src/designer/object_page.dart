@@ -28,16 +28,18 @@ class _NativeObjectPageState extends State<_NativeObjectPage> {
   double lastScroll = 0;
   int loadEpoch = 0;
   late int semanticRevision;
-  String get viewKey => '${widget.root}#${widget.resource}#${widget.pointer}';
+  SourceLocation get viewKey =>
+      SourceLocation(widget.root, widget.resource, widget.pointer);
   @override
   void initState() {
     super.initState();
     semanticRevision = c.semanticViewRevision;
-    final savedPages = c.layoutState['objectPages'];
-    final savedPage = savedPages is Map ? savedPages[viewKey] : null;
-    final saved = savedPage is Map ? savedPage : const {};
-    contextKind = c.selectedObjectKind ??
-        (saved['contextKind'] is String ? saved['contextKind'] as String : null);
+    final saved = c.objectPages[viewKey] ?? const {};
+    contextKind =
+        c.selectedObjectKind ??
+        (saved['contextKind'] is String
+            ? saved['contextKind'] as String
+            : null);
     offset = saved['offset'] is int
         ? (saved['offset'] as int).clamp(0, 400000)
         : 0;
@@ -58,13 +60,7 @@ class _NativeObjectPageState extends State<_NativeObjectPage> {
       return;
     }
     if (pageScroll.hasClients) lastScroll = pageScroll.offset;
-    final stored = c.layoutState['objectPages'];
-    final pages = <String, dynamic>{
-      if (stored is Map)
-        for (final entry in stored.entries)
-          if (entry.key is String && entry.value is Map)
-            entry.key as String: entry.value,
-    }..remove(viewKey);
+    final pages = c.objectPages..remove(viewKey);
     pages[viewKey] = {
       'offset': offset,
       'typeUnion': typeUnionExpanded,
@@ -74,7 +70,6 @@ class _NativeObjectPageState extends State<_NativeObjectPage> {
     while (pages.length > 64) {
       pages.remove(pages.keys.first);
     }
-    c.layoutState = {...c.layoutState, 'objectPages': pages};
   }
 
   @override
@@ -206,7 +201,7 @@ class _NativeObjectPageState extends State<_NativeObjectPage> {
           subtitle: context.l10n.referenceChoiceOccurrence,
           onTap: c.scopeSafe(item, referenceField: key)
               ? () => run(() async {
-                  final prepared = await _prepareObjectAction(context, c, item),
+                  final prepared = await c.prepareObjectAction(item),
                       owner = c.project;
                   if (prepared == null || owner == null || !mounted) return;
                   final plan = await showReferencePicker(
@@ -381,22 +376,20 @@ class _NativeObjectPageState extends State<_NativeObjectPage> {
         enabled: c.scopeSafe(item, authoredField: key),
         onSelected: (v) {
           if (v == selected) return;
-          run(() async {
-            final prepared = await _prepareObjectAction(context, c, item);
-            if (prepared == null || !context.mounted) return;
-            await c.mutate(prepared, [
+          run(
+            () => c.mutate(item, [
               v == '@absent'
                   ? {
                       'kind': 'remove',
-                      'pointer': '${prepared['pointer']}/${pointerEscape(key)}',
+                      'pointer': '${item['pointer']}/${pointerEscape(key)}',
                     }
                   : {
                       'kind': 'setData',
-                      'pointer': '${prepared['pointer']}/${pointerEscape(key)}',
+                      'pointer': '${item['pointer']}/${pointerEscape(key)}',
                       'raw': v,
                     },
-            ], authoredField: key);
-          });
+            ], authoredField: key),
+          );
         },
       );
     }
@@ -618,11 +611,7 @@ class _NativeObjectPageState extends State<_NativeObjectPage> {
                     subtitle: l.operationDefinitionOwnership,
                     onTap: c.scopeSafe(item)
                         ? () => run(() async {
-                            final prepared = await _prepareObjectAction(
-                              context,
-                              c,
-                              item,
-                            );
+                            final prepared = await c.prepareObjectAction(item);
                             if (prepared != null && context.mounted) {
                               await moveOperation(context, c, prepared);
                             }
@@ -654,9 +643,14 @@ class _NativeObjectPageState extends State<_NativeObjectPage> {
                   BusyApiActionRow(
                     title: l.makeYamlOccurrenceIndependent,
                     onTap: c.scopeSafe(item, reviewedCopy: true)
-                        ? () => run(() => _reviewObjectSourceChange(
-                            context, c, item, yamlOwnership: true,
-                          ))
+                        ? () => run(
+                            () => _reviewObjectSourceChange(
+                              context,
+                              c,
+                              item,
+                              yamlOwnership: true,
+                            ),
+                          )
                         : null,
                   ),
                 if (item['responseStatusNamePolicy'] != null)
@@ -853,8 +847,11 @@ class _NativeObjectPageState extends State<_NativeObjectPage> {
                               c.scopeSafe(item, reviewedCopy: true) &&
                                   ref['resolution'] == 'resolved'
                               ? () => run(
-                                  () =>
-                                      _reviewObjectSourceChange(context, c, item),
+                                  () => _reviewObjectSourceChange(
+                                    context,
+                                    c,
+                                    item,
+                                  ),
                                 )
                               : null,
                         ),
@@ -866,10 +863,12 @@ class _NativeObjectPageState extends State<_NativeObjectPage> {
                     values: const [true, false],
                     selected: item['boolean'] as bool,
                     labelFor: (v) => '$v',
-                    enabled: c.scopeSafe(item) &&
+                    enabled:
+                        c.scopeSafe(item) &&
                         item['schemaValueForms'] != null &&
                         SchemaValueForms.fromJson(item['schemaValueForms'])
-                            .forms.contains(SchemaValueForm.boolean),
+                            .forms
+                            .contains(SchemaValueForm.boolean),
                     onSelected: (v) {
                       if (v == item['boolean']) return;
                       run(
@@ -887,14 +886,18 @@ class _NativeObjectPageState extends State<_NativeObjectPage> {
                 if (item['schemaValueForms'] != null)
                   BusyApiActionRow(
                     title: l.editCompleteCapturedValue,
-                    onTap: c.scopeSafe(item) &&
-                            SchemaValueForms.fromJson(item['schemaValueForms']).supported
-                        ? () => run(() => _editObjectValue(context, c, item, {
-                            'name': 'schema',
-                            'type': 'schema',
-                            'wholeSchema': true,
-                            'schemaValueForms': item['schemaValueForms'],
-                          }))
+                    onTap:
+                        c.scopeSafe(item) &&
+                            SchemaValueForms.fromJson(item['schemaValueForms'])
+                                .supported
+                        ? () => run(
+                            () => _editObjectValue(context, c, item, {
+                              'name': 'schema',
+                              'type': 'schema',
+                              'wholeSchema': true,
+                              'schemaValueForms': item['schemaValueForms'],
+                            }),
+                          )
                         : null,
                   ),
                 if (visible.isNotEmpty)
@@ -935,9 +938,13 @@ class _NativeObjectPageState extends State<_NativeObjectPage> {
                     onTap: c.scopeSafe(item)
                         ? () => run(() async {
                             final available = fields
-                                .where((f) => f['present'] != true &&
-                                    f['prohibited'] != true &&
-                                    (f['blockedBy'] as List? ?? const []).isEmpty)
+                                .where(
+                                  (f) =>
+                                      f['present'] != true &&
+                                      f['prohibited'] != true &&
+                                      (f['blockedBy'] as List? ?? const [])
+                                          .isEmpty,
+                                )
                                 .toList();
                             if (available.isEmpty) return;
                             final selected = await editForm(
@@ -1185,20 +1192,6 @@ Future<void> _changeSchemaTypes(
   final capturedChoices = SchemaTypeChoices.fromJson(
     field['schemaTypeChoices'],
   );
-  final prepared = await _prepareObjectAction(context, c, item);
-  if (prepared == null || !context.mounted) return;
-  item = prepared;
-  final currentField = (item['fields'] as List? ?? [])
-      .cast<Map<String, dynamic>>()
-      .where((f) => f['name'] == 'type')
-      .firstOrNull;
-  if (currentField == null ||
-      !capturedChoices.equivalentTo(
-        SchemaTypeChoices.fromJson(currentField['schemaTypeChoices']),
-      )) {
-    throw CoreFailure('edit.schema-type.stale', context.l10n.objectActionStale);
-  }
-  field = _refreshedObjectField(item, field);
   if (!capturedChoices.supported) {
     throw CoreFailure(
       'edit.schema-type.unsupported',
@@ -1223,6 +1216,24 @@ Future<void> _changeSchemaTypes(
       (next == null || beforeTypes.any((type) => !afterTypes.contains(type)));
   final pointer = '${item['pointer']}/type';
   if (removed) {
+    final prepared = await c.prepareObjectAction(item);
+    if (prepared == null || !context.mounted) return;
+    item = prepared;
+    final currentField = (item['fields'] as List? ?? [])
+        .cast<Map<String, dynamic>>()
+        .where((f) => f['name'] == 'type')
+        .firstOrNull;
+    if (currentField == null ||
+        !capturedChoices.equivalentTo(
+          SchemaTypeChoices.fromJson(currentField['schemaTypeChoices']),
+        )) {
+      throw CoreFailure(
+        'edit.schema-type.stale',
+        context.l10n.objectActionStale,
+      );
+    }
+    field = _refreshedObjectField(item, field);
+
     final l = context.l10n;
     await editForm(
       context,
@@ -1295,8 +1306,7 @@ Future<void> _chooseSecurityBinding(
   Map<String, dynamic> item, {
   SecurityBindingForm? bindingForm,
 }) async {
-  final prepared = await _prepareObjectAction(context, c, item),
-      owner = c.project;
+  final prepared = await c.prepareObjectAction(item), owner = c.project;
   if (prepared == null || owner == null || !context.mounted) return;
   final plan = await showReferencePicker(
     context,
@@ -1320,7 +1330,7 @@ Future<void> _addSecurityScheme(
   Map<String, dynamic> item, {
   required bool alternative,
 }) async {
-  final prepared = await _prepareObjectAction(context, c, item);
+  final prepared = await c.prepareObjectAction(item);
   if (prepared == null || !context.mounted) return;
   item = prepared;
   final l = context.l10n;
@@ -1383,7 +1393,7 @@ Future<void> _openObjectChild(
   Map<String, dynamic> item,
   Map<String, dynamic> field,
 ) async {
-  final prepared = await _prepareObjectAction(context, c, item);
+  final prepared = await c.prepareObjectAction(item);
   if (prepared == null || !context.mounted) return;
   item = prepared;
   field = _refreshedObjectField(item, field);
@@ -1417,7 +1427,7 @@ Future<void> _editObjectValue(
   Map<String, dynamic> item,
   Map<String, dynamic> field,
 ) async {
-  final prepared = await _prepareObjectAction(context, c, item);
+  final prepared = await c.prepareObjectAction(item);
   if (prepared == null || !context.mounted) return;
   item = prepared;
   field = _refreshedObjectField(item, field);
@@ -1565,7 +1575,7 @@ Future<void> _addObjectEntry(
   WorkspaceController c,
   Map<String, dynamic> item,
 ) async {
-  final prepared = await _prepareObjectAction(context, c, item);
+  final prepared = await c.prepareObjectAction(item);
   if (prepared == null || !context.mounted) return;
   item = prepared;
   final array = item['nodeKind'] == 'array', kind = item['kind'] as String;
@@ -1594,7 +1604,12 @@ Future<void> _addObjectEntry(
       if (schemaForms != null)
         FormFieldSpec('value', l.dataValue, multiline: true, json: true),
     ],
-    {'name': '', 'url': '', 'value': schemaForms == null ? '' : '{}', 'emptyName': false},
+    {
+      'name': '',
+      'url': '',
+      'value': schemaForms == null ? '' : '{}',
+      'emptyName': false,
+    },
     controller: c,
     target: item,
     kind: 'object.add',
@@ -1632,13 +1647,14 @@ Future<void> _addObjectEntry(
           if (schemaForms != null) ...{
             'raw': v['value'],
             'schemaValueForms': item['schemaEntryValueForms'],
-          } else 'value': kind == 'server-array'
-              ? {'url': v['url']}
-              : textValue
-              ? v['value']
-              : const ['string-map', 'discriminator-map'].contains(kind)
-              ? ''
-              : <String, Object?>{},
+          } else
+            'value': kind == 'server-array'
+                ? {'url': v['url']}
+                : textValue
+                ? v['value']
+                : const ['string-map', 'discriminator-map'].contains(kind)
+                ? ''
+                : <String, Object?>{},
         },
       ]);
       createdPointer = pointer;
@@ -1670,7 +1686,7 @@ Future<void> _addObjectExtension(
   Map<String, dynamic> item, {
   bool keyword = false,
 }) async {
-  final prepared = await _prepareObjectAction(context, c, item);
+  final prepared = await c.prepareObjectAction(item);
   if (prepared == null || !context.mounted) return;
   item = prepared;
   final l = context.l10n;
@@ -1731,7 +1747,7 @@ Future<void> _renameObjectMember(
   Map<String, dynamic> item, {
   _ObjectRenameKind kind = _ObjectRenameKind.component,
 }) async {
-  final prepared = await _prepareObjectAction(context, c, item);
+  final prepared = await c.prepareObjectAction(item);
   if (prepared == null || !context.mounted) return;
   item = prepared;
   final owner = c.project!, l = context.l10n;
@@ -1833,7 +1849,7 @@ Future<void> _reviewObjectDeletion(
   WorkspaceController c,
   Map<String, dynamic> item,
 ) async {
-  final prepared = await _prepareObjectAction(context, c, item);
+  final prepared = await c.prepareObjectAction(item);
   if (prepared == null || !context.mounted) return;
   final owner = c.project!, root = c.root, navigation = c.navigationGeneration;
   final selection = (
@@ -1886,7 +1902,7 @@ Future<void> _extractObjectComponent(
   bool moving = false,
   String? fileName,
 }) async {
-  final prepared = await _prepareObjectAction(context, c, item);
+  final prepared = await c.prepareObjectAction(item);
   if (prepared == null || !context.mounted) return;
   final owner = c.project!, l = context.l10n;
   final namePolicy = MemberNamePolicy.fromJson(prepared['componentNamePolicy']);
@@ -2091,7 +2107,7 @@ Future<void> _reviewObjectSourceChange(
   Map<String, dynamic> item, {
   bool yamlOwnership = false,
 }) async {
-  final prepared = await _prepareObjectAction(context, c, item);
+  final prepared = await c.prepareObjectAction(item);
   if (prepared == null || !context.mounted) return;
   final owner = c.project!, root = c.root, navigation = c.navigationGeneration;
   final selection = (
@@ -2166,7 +2182,7 @@ Future<void> _suggestObjectSchema(
   WorkspaceController c,
   Map<String, dynamic> item,
 ) async {
-  final prepared = await _prepareObjectAction(context, c, item);
+  final prepared = await c.prepareObjectAction(item);
   if (prepared == null || !context.mounted) return;
   final owner = c.project!, root = c.root!, l = context.l10n;
   final inference = prepared['schemaSuggestion'];
@@ -2240,9 +2256,13 @@ Map<String, dynamic> _refreshedObjectField(
 ) {
   if (field['wholeSchema'] == true) {
     final current = item['schemaValueForms'];
-    if (current == null || !SchemaValueForms.fromJson(field['schemaValueForms'])
-        .equivalentTo(SchemaValueForms.fromJson(current))) {
-      throw CoreFailure('draft.stale', 'The captured schema occurrence changed');
+    if (current == null ||
+        !SchemaValueForms.fromJson(field['schemaValueForms'])
+            .equivalentTo(SchemaValueForms.fromJson(current))) {
+      throw CoreFailure(
+        'draft.stale',
+        'The captured schema occurrence changed',
+      );
     }
     return {
       ...field,
@@ -2280,58 +2300,4 @@ Map<String, dynamic> _refreshedObjectField(
       'target': entry,
     },
   };
-}
-
-/// A dialog never detaches the inline draft it is replacing. Only an owned
-/// flush may advance its generation; an independent source change is stale.
-Future<Map<String, dynamic>?> _prepareObjectAction(
-  BuildContext context,
-  WorkspaceController c,
-  Map<String, dynamic> item,
-) async {
-  final owner = c.project, root = c.root, navigation = c.navigationGeneration;
-  final staleMessage = context.l10n.objectActionStale;
-  final selection = (
-    c.selectedResource,
-    c.selectedPointer,
-    c.selectedOccurrence,
-  );
-  final buffer = c.store?.buffers[item['resource']];
-  bool current() =>
-      context.mounted &&
-      !c.disposed &&
-      identical(c.project, owner) &&
-      c.root == root &&
-      c.navigationGeneration == navigation &&
-      identical(c.store?.buffers[item['resource']], buffer) &&
-      selection ==
-          (c.selectedResource, c.selectedPointer, c.selectedOccurrence);
-  bool rebound() =>
-      c.draft?.buffer == item['resource'] &&
-      c.draft?.pointer == item['pointer'] &&
-      c.draft?.generation == buffer?.generation;
-  if (owner == null || root == null || buffer == null || !current()) {
-    return null;
-  }
-  if (buffer.generation != item['generation'] && !rebound()) {
-    throw CoreFailure('draft.stale', staleMessage);
-  }
-  final before = buffer.generation;
-  if (!await c.flush() || !current()) return null;
-  if (buffer.generation != before && !rebound()) {
-    throw CoreFailure('draft.stale', staleMessage);
-  }
-  final generation = buffer.generation;
-  final fresh = await owner.inspectObject(
-    root,
-    item['resource'] as String,
-    item['pointer'] as String,
-    offset: item['offset'] as int? ?? 0,
-    contextKind: item['kind'] as String?,
-  );
-  if (!current()) return null;
-  if (buffer.generation != generation) {
-    throw CoreFailure('draft.stale', staleMessage);
-  }
-  return fresh;
 }

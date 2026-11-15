@@ -1302,7 +1302,11 @@ class WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
       setState(() {});
       return;
     }
-    final range = item['range'] as List;
+    final range = item['range'] as List?;
+    if (range == null) {
+      setState(() {});
+      return;
+    }
     c.buffer!.selection = SourceSelection(range[0], range[0]);
     setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {

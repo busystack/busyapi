@@ -6,6 +6,9 @@ import 'package:flutter/foundation.dart';
 import 'package:busyapi_core/busyapi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'view_state.dart';
+export 'view_state.dart';
+
 class WorkspaceController extends ChangeNotifier {
   WorkspaceController(
     this.engine,
@@ -39,16 +42,23 @@ class WorkspaceController extends ChangeNotifier {
   PropertySession? draft;
   FormSession? form, restoringForm;
   FormSession? _applyingForm;
-  bool formApplying = false;
+  bool get formApplying => _applyingForm != null;
   bool get hasPendingFields =>
       (draft?.pending ?? false) || form != null || formApplying;
   final List<String> tabs = [];
-  final List<Map<String, Object?>> history = [];
+  final List<NavigationView> history = [];
   int historyIndex = -1;
   final Map<String, Map<String, dynamic>> cached = {};
   List<String> recent = [];
-  final Map<String, Map<String, Object?>> viewStates = {};
+  final Map<String, RootView> viewStates = {};
   Map<String, Object?> layoutState = {};
+  final sourceFoldViews = <SourceLocation, List<String>>{};
+  final referenceViews = <String, ReferenceViewState>{};
+  final referenceObjects = <ReferenceObjectKey, Map<String, dynamic>>{};
+  final referenceText = <ReferenceTextKey, Map<String, dynamic>>{};
+  final schemaTrees = <SourceLocation, SchemaTreeView>{};
+  final objectPages = <SourceLocation, Map<String, dynamic>>{};
+  final filePresenceViews = <String, FilePresenceView>{};
   final Set<String> expandedReferences = {};
   Timer? _debounce, _monitor;
   int _context = 0;
@@ -72,23 +82,30 @@ class WorkspaceController extends ChangeNotifier {
   // Intentional navigator activation is separate from reconciliation and
   // refactoring. A Reference pane consumes this command once; reparsing must
   // not retarget its independently chosen definition or reading position.
-  Map<String, dynamic>? _referenceNavigation;
+  ReferenceTarget? _referenceNavigation;
   int _semanticViewRevision = 0;
   int get semanticViewRevision => _semanticViewRevision;
-  Map<String, dynamic>? consumeReferenceNavigation() {
+  ReferenceTarget? consumeReferenceNavigation() {
     if (mode != 'Reference') return null;
     final target = _referenceNavigation;
     _referenceNavigation = null;
-    return target?['root'] == root ? target : null;
+    return target?.location.root == root ? target : null;
   }
 
   String selectedPointer = '/info';
-  String? selectedResource, selectedOccurrence;
+  String? selectedResource;
+  ({String resource, String pointer, bool definition})? _selectedOccurrence;
+  String? get selectedOccurrence => selectedLocation.occurrenceId;
+  set selectedOccurrence(String? value) =>
+      _selectedOccurrence = SourceLocation.fromOccurrence(
+        root,
+        selectedResource ?? root ?? '',
+        selectedPointer,
+        value,
+      ).occurrence;
   ({
     BusyProject owner,
-    String root,
-    String resource,
-    String pointer,
+    SourceLocation location,
     String kind,
   })?
   _designNavigation;
@@ -96,9 +113,7 @@ class WorkspaceController extends ChangeNotifier {
     final target = _designNavigation;
     return target != null &&
             identical(target.owner, project) &&
-            target.root == root &&
-            target.resource == (selectedResource ?? root) &&
-            target.pointer == selectedPointer
+            target.location == selectedLocation.at(selectedPointer)
         ? target.kind
         : null;
   }
@@ -280,14 +295,213 @@ class WorkspaceController extends ChangeNotifier {
 
   void _captureRootView() {
     if (root == null) return;
-    viewStates[root!] = {
-      'pointer': selectedPointer,
-      'resource': selectedResource,
-      'occurrence': selectedOccurrence,
-      'mode': mode,
-      'active': active,
-      'preview': preview,
-    };
+    viewStates[root!] = (
+      location: selectedLocation,
+      mode: mode,
+      active: active,
+      preview: preview,
+    );
+  }
+
+  // Storage codecs run only when capturing/restoring workspace preferences.
+  // Ordinary views and source transitions use the typed locations above.
+  Map<String, Object?> _layoutRecord() => {
+    ...layoutState,
+    if (sourceFoldViews.isNotEmpty)
+      'sourceFolds': {
+        for (final e in sourceFoldViews.entries)
+          jsonEncode([e.key.root, e.key.resource]): e.value,
+      },
+    if (referenceViews.isNotEmpty)
+      'nativeReference': {
+        for (final e in referenceViews.entries)
+          jsonEncode([e.key]): {
+            'query': e.value.query,
+            'scroll': e.value.scroll,
+            'detail': e.value.detail?.toJson(),
+            'trail': e.value.trail.map((target) => target.toJson()).toList(),
+          },
+      },
+    if (referenceObjects.isNotEmpty)
+      'referenceObjects': {
+        for (final e in referenceObjects.entries)
+          jsonEncode([
+            e.key.location.root,
+            e.key.location.resource,
+            e.key.location.pointer,
+            e.key.data,
+            e.key.location.occurrenceId,
+          ]): e.value,
+      },
+    if (referenceText.isNotEmpty)
+      'referenceText': {
+        for (final e in referenceText.entries)
+          jsonEncode([
+            e.key.location.root,
+            e.key.location.resource,
+            e.key.location.pointer,
+            e.key.format,
+          ]): e.value,
+      },
+    if (schemaTrees.isNotEmpty)
+      'schemaTrees': {
+        for (final e in schemaTrees.entries)
+          jsonEncode([e.key.root, e.key.resource, e.key.pointer]): {
+            'expanded': e.value.expanded.toList(),
+            'counts': e.value.counts,
+            'selection': e.value.selection,
+            'scroll': e.value.scroll,
+          },
+      },
+    if (objectPages.isNotEmpty)
+      'objectPages': {
+        for (final e in objectPages.entries)
+          '${e.key.root}#${e.key.resource}#${e.key.pointer}': e.value,
+      },
+    if (filePresenceViews.isNotEmpty)
+      'filePresenceViews': {
+        for (final e in filePresenceViews.entries)
+          e.key: {
+            ...e.value.location.toJson(),
+            'tab': e.value.tab,
+            'active': e.value.active,
+            'selected': e.value.selected,
+            'navigation': e.value.navigation,
+            'fallback': e.value.fallback,
+          },
+      },
+  };
+
+  void _restoreLayout(Map<String, Object?> saved) {
+    layoutState = Map.of(saved);
+    Map entries(String name) =>
+        layoutState.remove(name) is Map ? saved[name] as Map : const {};
+    List? key(Object? value, int length) {
+      try {
+        final parts = jsonDecode(value as String);
+        return parts is List && parts.length == length ? parts : null;
+      } on Object {
+        return null;
+      }
+    }
+
+    double scroll(Object? value) => value is num && value.isFinite
+        ? value.toDouble().clamp(0, 10000000)
+        : 0;
+    ReferenceTarget? target(Object? value, String root) =>
+        value is Map ? ReferenceTarget.fromJson(value, root: root) : null;
+    for (final e in entries('sourceFolds').entries) {
+      final parts = key(e.key, 2);
+      if (parts != null &&
+          parts[0] is String &&
+          parts[1] is String &&
+          e.value is List) {
+        sourceFoldViews[SourceLocation(parts[0], parts[1], '')] =
+            (e.value as List).whereType<String>().take(20000).toList();
+      }
+    }
+    for (final e in entries('nativeReference').entries) {
+      final parts = key(e.key, 1);
+      if (parts == null || parts[0] is! String || e.value is! Map) continue;
+      final value = e.value as Map, root = parts[0] as String;
+      try {
+        referenceViews[root] = (
+          query: value['query'] as String? ?? '',
+          scroll: scroll(value['scroll']),
+          detail: target(value['detail'], root),
+          trail: [
+            for (final item
+                in (value['trail'] is List ? value['trail'] as List : const [])
+                    .take(64))
+              ?target(item, root),
+          ],
+        );
+      } on Object {
+        /* Invalid private preferences do not acquire source authority. */
+      }
+    }
+    for (final e in entries('referenceObjects').entries) {
+      final parts = key(e.key, 5) ?? key(e.key, 4);
+      if (parts == null ||
+          parts[0] is! String ||
+          parts[1] is! String ||
+          parts[2] is! String ||
+          parts.length == 5 && parts[4] != null && parts[4] is! String ||
+          e.value is! Map) {
+        continue;
+      }
+      referenceObjects[(
+        location: SourceLocation.fromOccurrence(
+          parts[0],
+          parts[1],
+          parts[2],
+          parts.length == 5 ? parts[4] as String? : null,
+        ),
+        data: parts[3] == true,
+      )] = Map<String, dynamic>.from(e.value as Map)
+        ..remove('occurrence');
+    }
+    for (final e in entries('referenceText').entries) {
+      final parts = key(e.key, 4);
+      if (parts != null && parts.every((v) => v is String) && e.value is Map) {
+        referenceText[(
+          location: SourceLocation(parts[0], parts[1], parts[2]),
+          format: parts[3],
+        )] = Map<String, dynamic>.from(
+          e.value as Map,
+        );
+      }
+    }
+    for (final e in entries('schemaTrees').entries) {
+      final parts = key(e.key, 3);
+      if (parts == null ||
+          !parts.every((v) => v is String) ||
+          e.value is! Map) {
+        continue;
+      }
+      final value = e.value as Map;
+      schemaTrees[SourceLocation(parts[0], parts[1], parts[2])] = (
+        expanded:
+            (value['expanded'] is List ? value['expanded'] as List : const [])
+                .whereType<String>()
+                .take(4096)
+                .toSet(),
+        counts: {
+          for (final e
+              in (value['counts'] is Map ? value['counts'] as Map : const {})
+                  .entries)
+            if (e.key is String && e.value is int)
+              e.key as String: (e.value as int).clamp(0, 400000),
+        },
+        scroll: scroll(value['scroll']),
+        selection: value['selection'] is String
+            ? value['selection'] as String
+            : null,
+      );
+    }
+    for (final e in entries('objectPages').entries) {
+      if (e.key is! String || e.value is! Map) continue;
+      final parts = (e.key as String).split('#');
+      if (parts.length < 3) continue;
+      objectPages[SourceLocation(parts[0], parts[1], parts.skip(2).join('#'))] =
+          Map<String, dynamic>.from(e.value as Map);
+    }
+    for (final e in entries('filePresenceViews').entries) {
+      if (e.key is! String || e.value is! Map) continue;
+      final value = e.value as Map;
+      try {
+        filePresenceViews[e.key] = (
+          location: SourceLocation.fromJson({...value, 'resource': e.key}),
+          tab: value['tab'] as int,
+          active: value['active'] == true,
+          selected: value['selected'] == true,
+          navigation: value['navigation'] as int,
+          fallback: value['fallback'] as String?,
+        );
+      } on Object {
+        /* A corrupt remembered tab cannot select a source. */
+      }
+    }
   }
 
   Future<void> persistView() async {
@@ -295,14 +509,22 @@ class WorkspaceController extends ChangeNotifier {
     if (captured == null) return;
     _captureRootView();
     _savedViews[captured.location] = {
-      'layout': Map.of(layoutState),
+      'layout': _layoutRecord(),
       'expandedReferences': expandedReferences.take(2048).toList(),
       'root': root,
       'active': active,
       'tabs': tabs.take(128).toList(),
       'mode': mode,
       'preview': preview,
-      'roots': Map.of(viewStates),
+      'roots': {
+        for (final entry in viewStates.entries)
+          entry.key: {
+            ...entry.value.location.toJson(),
+            'mode': entry.value.mode,
+            'active': entry.value.active,
+            'preview': entry.value.preview,
+          },
+      },
       'buffers': {
         for (final b in captured.store.fileBuffers.where(
           (b) => b.present || b.dirty,
@@ -361,7 +583,7 @@ class WorkspaceController extends ChangeNotifier {
     bool current() =>
         !disposed && identical(project, captured) && _opening == opening;
     if (saved['layout'] is Map) {
-      layoutState = Map<String, Object?>.from(saved['layout']);
+      _restoreLayout(Map<String, Object?>.from(saved['layout']));
     }
     expandedReferences
       ..clear()
@@ -374,7 +596,17 @@ class WorkspaceController extends ChangeNotifier {
       for (final entry in (saved['roots'] as Map).entries) {
         if (captured.roots.any((r) => r.id == entry.key) &&
             entry.value is Map) {
-          viewStates[entry.key] = Map<String, Object?>.from(entry.value);
+          final value = entry.value as Map;
+          viewStates[entry.key] = (
+            location: SourceLocation.fromJson({
+              ...value,
+              'resource': value['resource'] ?? entry.key,
+              'pointer': value['pointer'] ?? '/info',
+            }, root: entry.key),
+            active: value['active'] as String?,
+            mode: value['mode'] as String? ?? 'Design',
+            preview: value['preview'] == true,
+          );
         }
       }
     }
@@ -552,7 +784,16 @@ class WorkspaceController extends ChangeNotifier {
     historyIndex = -1;
     cached.clear();
     viewStates.clear();
+    _referenceNavigation = null;
+    _designNavigation = null;
     layoutState = {};
+    sourceFoldViews.clear();
+    referenceViews.clear();
+    referenceObjects.clear();
+    referenceText.clear();
+    schemaTrees.clear();
+    objectPages.clear();
+    filePresenceViews.clear();
     expandedReferences.clear();
     selectedResource = null;
     selectedOccurrence = null;
@@ -662,7 +903,7 @@ class WorkspaceController extends ChangeNotifier {
       return false;
     }
     if (!await configured()) return false;
-    var destination = resource ?? viewStates[id]?['active'] as String? ?? id;
+    var destination = resource ?? viewStates[id]?.active ?? id;
     try {
       await captured.buffer(destination);
     } on Object {
@@ -682,18 +923,19 @@ class WorkspaceController extends ChangeNotifier {
     if (root != id) _captureRootView();
     _context++;
     root = id;
-    selectedPointer = viewStates[id]?['pointer'] as String? ?? '/info';
-    selectedResource = viewStates[id]?['resource'] as String? ?? id;
-    selectedOccurrence = viewStates[id]?['occurrence'] as String?;
-    mode = viewStates[id]?['mode'] as String? ?? mode;
-    preview = viewStates[id]?['preview'] as bool? ?? preview;
+    selectedPointer = viewStates[id]?.location.pointer ?? '/info';
+    selectedResource = viewStates[id]?.location.resource ?? id;
+    selectedOccurrence = viewStates[id]?.location.occurrenceId;
+    mode = viewStates[id]?.mode ?? mode;
+    preview = viewStates[id]?.preview ?? preview;
     final saved = cached[id];
     if (saved != null &&
         !(saved['resources'] as List? ?? []).every((r) {
           final b = store?.buffers[r['id']];
           return b != null
               ? b.generation == r['generation']
-              : project!.resourceFingerprints[r['id']]?.identity == r['identity'];
+              : project!.resourceFingerprints[r['id']]?.identity ==
+                    r['identity'];
         })) {
       cached.remove(id);
     }
@@ -750,16 +992,8 @@ class WorkspaceController extends ChangeNotifier {
   void _activateFile(String id, {PropertySession? retainedDraft}) {
     active = id;
     if (!tabs.contains(id)) tabs.add(id);
-    final entry = <String, Object?>{
-      'resource': id,
-      'root': root,
-      'pointer': selectedPointer,
-      'selectedResource': selectedResource,
-      'occurrence': selectedOccurrence,
-      'mode': mode,
-    };
-    if (historyIndex < 0 ||
-        jsonEncode(history[historyIndex]) != jsonEncode(entry)) {
+    final entry = (location: selectedLocation, active: id, mode: mode);
+    if (historyIndex < 0 || history[historyIndex] != entry) {
       if (historyIndex + 1 < history.length) {
         history.removeRange(historyIndex + 1, history.length);
       }
@@ -804,8 +1038,8 @@ class WorkspaceController extends ChangeNotifier {
     final index = historyIndex + delta;
     if (index < 0 || index >= history.length) return;
     final entry = history[index];
-    final nextRoot = entry['root'] as String?;
-    final resource = entry['resource'] as String;
+    final nextRoot = entry.location.root;
+    final resource = entry.active;
     await captured.buffer(resource);
     bool current() =>
         !_disposed &&
@@ -826,19 +1060,13 @@ class WorkspaceController extends ChangeNotifier {
     }
     draft = null;
     active = resource;
-    selectedResource = entry['selectedResource'] as String? ?? resource;
-    selectedOccurrence = entry['occurrence'] as String?;
+    selectedResource = entry.location.resource;
+    selectedOccurrence = entry.location.occurrenceId;
     if (!tabs.contains(active)) tabs.add(active!);
-    selectedPointer = entry['pointer'] as String;
-    mode = entry['mode'] as String;
+    selectedPointer = entry.location.pointer;
+    mode = entry.mode;
     if (mode == 'Reference') {
-      _referenceNavigation = {
-        'root': root,
-        'resource': selectedResource,
-        'pointer': selectedPointer,
-        'occurrence': selectedOccurrence,
-        'data': false,
-      };
+      _referenceNavigation = ReferenceTarget(selectedLocation);
     }
     historyIndex = index;
     schedule(immediate: true);
@@ -877,12 +1105,12 @@ class WorkspaceController extends ChangeNotifier {
     }
     final kind = item['objectKind'] ?? item['kind'];
     if (mode == 'Reference') {
-      _referenceNavigation = {
+      _referenceNavigation = ReferenceTarget.fromJson({
         ...item,
         'root': selectedRoot,
         'data': false,
         if (kind is String) 'kind': kind,
-      };
+      });
     }
     _designNavigation =
         kind is String &&
@@ -895,9 +1123,7 @@ class WorkspaceController extends ChangeNotifier {
             ].contains(kind)
         ? (
             owner: captured,
-            root: selectedRoot,
-            resource: resource,
-            pointer: pointer,
+            location: SourceLocation(selectedRoot, resource, pointer),
             kind: kind,
           )
         : null;
@@ -942,15 +1168,20 @@ class WorkspaceController extends ChangeNotifier {
     },
   );
 
-  List<String> sourceFolds(String root, String resource) {
-    final namespace = layoutState['sourceFolds'];
-    final value = namespace is Map
-        ? namespace[jsonEncode([root, resource])]
-        : null;
-    return value is List
-        ? value.whereType<String>().take(20000).toList()
-        : const [];
+  SourceLocation get selectedLocation => SourceLocation(
+    root,
+    selectedResource ?? root ?? '',
+    selectedPointer,
+    occurrence: _selectedOccurrence,
+  );
+  set selectedLocation(SourceLocation value) {
+    selectedResource = value.resource;
+    selectedPointer = value.pointer;
+    _selectedOccurrence = value.occurrence;
   }
+
+  List<String> sourceFolds(String root, String resource) =>
+      sourceFoldViews[SourceLocation(root, resource, '')] ?? const [];
 
   void rememberSourceFolds(
     BusyProject owner,
@@ -964,17 +1195,12 @@ class WorkspaceController extends ChangeNotifier {
         viewRevision != null && viewRevision != semanticViewRevision) {
       return;
     }
-    final namespace = layoutState['sourceFolds'];
-    final next = <String, Object?>{
-      if (namespace is Map)
-        for (final entry in namespace.entries)
-          if (entry.key is String) entry.key as String: entry.value,
-      jsonEncode([root, resource]): pointers.take(20000).toList(),
-    };
-    while (next.length > 128) {
-      next.remove(next.keys.first);
+    sourceFoldViews[SourceLocation(root, resource, '')] = pointers
+        .take(20000)
+        .toList();
+    while (sourceFoldViews.length > 128) {
+      sourceFoldViews.remove(sourceFoldViews.keys.first);
     }
-    layoutState = {...layoutState, 'sourceFolds': next};
   }
 
   Future<void> replaceProjectSearch(
@@ -1137,6 +1363,7 @@ class WorkspaceController extends ChangeNotifier {
     if (!current()) return;
     if (changed.isNotEmpty) {
       _followSemanticTransitions(plan.transitions);
+      if (identical(form, _applyingForm)) form = null;
     }
     draft = null;
     try {
@@ -1285,21 +1512,6 @@ class WorkspaceController extends ChangeNotifier {
 
   void _followSemanticTransitions(List<SemanticTransition> transitions) {
     if (transitions.isEmpty) return;
-    String? occurrence(String? value, SemanticTransition t) {
-      if (value == null) return null;
-      for (final prefix in ['${t.resource}#', 'definition:${t.resource}#']) {
-        if (value.startsWith(prefix)) {
-          final pointer = value.substring(prefix.length);
-          if (!t.affects(pointer)) return value;
-          final nextPrefix = prefix.startsWith('definition:')
-              ? 'definition:${t.toResource}#'
-              : '${t.toResource}#';
-          return '$nextPrefix${t.map(pointer)}';
-        }
-      }
-      return value;
-    }
-
     for (final t in transitions) {
       if (t.from.isEmpty && t.to.isEmpty && t.mode != 'relocation') {
         _followFilePresence(t);
@@ -1307,417 +1519,115 @@ class WorkspaceController extends ChangeNotifier {
       }
       final fileMove =
           t.from.isEmpty && t.to.isEmpty && t.resource != t.toResource;
-      final folds = layoutState['sourceFolds'];
-      if (folds is Map) {
-        final mapped = <String, Object?>{};
-        for (final entry in folds.entries) {
-          if (entry.key is! String || entry.value is! List) continue;
-          try {
-            final key = jsonDecode(entry.key as String);
-            if (key is! List || key.length != 2) {
-              mapped[entry.key as String] = entry.value;
-              continue;
-            }
-            if ((entry.value as List).isEmpty) {
-              mapped.putIfAbsent(
-                jsonEncode([
-                  key[0],
-                  fileMove && key[1] == t.resource ? t.toResource : key[1],
-                ]),
-                () => <String>[],
-              );
-            }
-            for (final pointer in (entry.value as List).whereType<String>()) {
-              final target = jsonEncode([
-                key[0],
-                key[1] == t.resource
-                    ? t.mapResource(t.resource, pointer)
-                    : key[1],
-              ]);
-              final values =
-                  mapped.putIfAbsent(target, () => <String>[]) as List<String>;
-              final next = key[1] == t.resource ? t.map(pointer) : pointer;
-              if ((next == pointer || t.mode == 'relocation') &&
-                  !values.contains(next)) {
-                values.add(next);
-              }
-            }
-          } on FormatException {
-            mapped[entry.key as String] = entry.value;
-          }
+      final folds = <SourceLocation, List<String>>{};
+      for (final entry in sourceFoldViews.entries) {
+        if (entry.value.isEmpty) {
+          folds.putIfAbsent(entry.key.follow(t), () => []);
         }
-        layoutState = {...layoutState, 'sourceFolds': mapped};
-      }
-      Map<String, dynamic> location(Map value) {
-        final next = Map<String, dynamic>.from(value);
-        if (fileMove && next['root'] == t.resource) next['root'] = t.toResource;
-        if (next['resource'] == t.resource && next['pointer'] is String) {
-          next['resource'] = t.mapResource(
-            t.resource,
-            next['pointer'] as String,
-          );
-          next['pointer'] = t.map(next['pointer'] as String);
-          next.remove('range');
-          next.remove('generation');
+        for (final pointer in entry.value) {
+          final source = entry.key.at(pointer);
+          if (t.mode != 'relocation' && source.affectedBy(t)) continue;
+          final next = source.follow(t);
+          final values = folds.putIfAbsent(next.at(''), () => []);
+          if (!values.contains(next.pointer)) values.add(next.pointer);
         }
-        // Logical occurrences belong to the entry root even when their
-        // authored operation is in a different, unmoved resource.
-        if (next['occurrence'] is String) {
-          next['occurrence'] = occurrence(next['occurrence'] as String, t);
-        }
-        return next;
       }
-
-      if (_referenceNavigation case final target?) {
-        _referenceNavigation = location(target);
+      sourceFoldViews
+        ..clear()
+        ..addAll(folds);
+      _referenceNavigation = _referenceNavigation?.follow(t);
+      final references = {
+        for (final e in referenceViews.entries)
+          (fileMove && e.key == t.resource ? t.toResource : e.key): (
+            query: e.value.query,
+            scroll: e.value.scroll,
+            detail: e.value.detail?.follow(t),
+            trail: e.value.trail.map((target) => target.follow(t)).toList(),
+          ),
+      };
+      referenceViews
+        ..clear()
+        ..addAll(references);
+      final objects = {
+        for (final e in referenceObjects.entries)
+          if (t.mode == 'relocation' || !e.key.location.affectedBy(t))
+            (location: e.key.location.follow(t), data: e.key.data): e.value,
+      };
+      referenceObjects
+        ..clear()
+        ..addAll(objects);
+      final texts = {
+        for (final e in referenceText.entries)
+          if (t.mode == 'relocation' || !e.key.location.affectedBy(t))
+            (location: e.key.location.follow(t), format: e.key.format): e.value,
+      };
+      referenceText
+        ..clear()
+        ..addAll(texts);
+      final target = _designNavigation;
+      if (t.mode == 'relocation' && target != null) {
+        _designNavigation = (owner: target.owner,
+          location: target.location.follow(t), kind: target.kind);
       }
-      final reference = layoutState['nativeReference'];
-      if (reference is Map) {
-        layoutState = {
-          ...layoutState,
-          'nativeReference': {
-            for (final entry in reference.entries)
-              entry.key: entry.value is! Map
-                  ? entry.value
-                  : {
-                      ...entry.value as Map,
-                      if (entry.value['detail'] is Map)
-                        'detail': location(entry.value['detail']),
-                      if (entry.value['trail'] is List)
-                        'trail': [
-                          for (final target in entry.value['trail'])
-                            if (target is Map) location(target),
-                        ],
-                    },
-          },
+      final selected = selectedLocation, next = selected.follow(t);
+      selectedLocation = next;
+      if (selected.resource == t.resource &&
+          t.affects(selected.pointer) &&
+          active == t.resource &&
+          t.toResource != t.resource) {
+        active = t.toResource;
+        if (!tabs.contains(active)) tabs.add(active!);
+      }
+      final roots = {
+        for (final e in viewStates.entries)
+          (fileMove && e.key == t.resource ? t.toResource : e.key): (
+            location: e.value.location.follow(t),
+            mode: e.value.mode,
+            preview: e.value.preview,
+            active:
+                e.value.active == t.resource &&
+                    (fileMove ||
+                        e.value.location.resource == t.resource &&
+                            t.affects(e.value.location.pointer))
+                ? t.toResource
+                : e.value.active,
+          ),
+      };
+      viewStates
+        ..clear()
+        ..addAll(roots);
+      for (var i = 0; i < history.length; i++) {
+        final old = history[i];
+        history[i] = (
+          location: old.location.follow(t),
+          mode: old.mode,
+          active:
+              old.active == t.resource &&
+                  (fileMove ||
+                      old.location.resource == t.resource &&
+                          t.affects(old.location.pointer))
+              ? t.toResource
+              : old.active,
+        );
+      }
+      _followSchemaTrees(t);
+      if (t.mode == 'relocation') {
+        final pages = {
+          for (final e in objectPages.entries) e.key.follow(t): e.value,
         };
-      }
-      for (final namespace in ['referenceObjects', 'referenceText']) {
-        final objects = layoutState[namespace];
-        if (objects is Map) {
-          final next = <String, dynamic>{};
-          for (final entry in objects.entries) {
-            if (entry.key is! String) continue;
-            try {
-              final key = jsonDecode(entry.key as String);
-              if (key is List &&
-                  (key.length == 4 || key.length == 5) &&
-                  key[2] is String) {
-                if (key.length == 5 && key[4] is String) {
-                  final mappedOccurrence = occurrence(key[4] as String, t);
-                  if (mappedOccurrence != key[4] && t.mode != 'relocation') {
-                    continue;
-                  }
-                  key[4] = mappedOccurrence;
-                }
-                if (key[1] == t.resource) {
-                  final mapped = t.map(key[2] as String);
-                  // A removed object's offset is not a parent's reading offset.
-                  if (mapped != key[2] && t.mode != 'relocation') continue;
-                  key[1] = t.mapResource(t.resource, key[2] as String);
-                  key[2] = mapped;
-                }
-                var state = entry.value;
-                if (state is Map && state['occurrence'] is String) {
-                  final previous = state['occurrence'] as String;
-                  final mappedOccurrence = occurrence(previous, t);
-                  if (mappedOccurrence != previous && t.mode != 'relocation') {
-                    continue;
-                  }
-                  state = {...state, 'occurrence': mappedOccurrence};
-                }
-                next[jsonEncode(key)] = state;
-              } else {
-                next[entry.key] = entry.value;
-              }
-            } on FormatException {
-              next[entry.key] = entry.value;
-            }
-          }
-          layoutState = {...layoutState, namespace: next};
-        }
-      }
-      if ((selectedResource ?? root) == t.resource) {
-        final moved = t.affects(selectedPointer);
-        selectedResource = t.mapResource(t.resource, selectedPointer);
-        selectedPointer = t.map(selectedPointer);
-        selectedOccurrence = occurrence(selectedOccurrence, t);
-        if (moved && active == t.resource && t.toResource != t.resource) {
-          active = t.toResource;
-          if (!tabs.contains(active)) tabs.add(active!);
-        }
-      }
-      for (final entry in viewStates.entries) {
-        final state = entry.value;
-        if ((state['resource'] ?? entry.key) != t.resource) continue;
-        if (state['pointer'] is String) {
-          final pointer = state['pointer'] as String;
-          state['resource'] = t.mapResource(t.resource, pointer);
-          if (state['active'] == t.resource && t.affects(pointer)) {
-            state['active'] = t.toResource;
-          }
-          state['pointer'] = t.map(state['pointer'] as String);
-        }
-        state['occurrence'] = occurrence(state['occurrence'] as String?, t);
-      }
-      for (final entry in history) {
-        if ((entry['selectedResource'] ?? entry['resource']) != t.resource) {
-          continue;
-        }
-        if (entry['pointer'] is String) {
-          final pointer = entry['pointer'] as String;
-          entry['selectedResource'] = t.mapResource(t.resource, pointer);
-          if (entry['resource'] == t.resource && t.affects(pointer)) {
-            entry['resource'] = t.toResource;
-          }
-          entry['pointer'] = t.map(entry['pointer'] as String);
-        }
-        entry['occurrence'] = occurrence(entry['occurrence'] as String?, t);
-      }
-      final trees = layoutState['schemaTrees'];
-      if (trees is Map) {
-        final mapped = <String, dynamic>{};
-        final transfers = <String, Map<String, dynamic>>{};
-        String destinationTree(
-          Object? contextRoot,
-          String resource,
-          String pointer,
-        ) {
-          var owner = pointer;
-          for (final candidate in trees.keys.whereType<String>()) {
-            try {
-              final key = jsonDecode(candidate);
-              if (key is List &&
-                  key.length == 3 &&
-                  key[0] == contextRoot &&
-                  key[1] == resource &&
-                  key[2] is String) {
-                final at = key[2] as String;
-                if ((pointer == at || pointer.startsWith('$at/')) &&
-                    (owner == pointer || at.length > owner.length)) {
-                  owner = at;
-                }
-              }
-            } on FormatException {
-              /* Unrelated private preferences stay unchanged. */
-            }
-          }
-          return jsonEncode([contextRoot, resource, owner]);
-        }
-
-        for (final entry in trees.entries) {
-          if (entry.key is! String || entry.value is! Map) continue;
-          try {
-            final key = jsonDecode(entry.key as String);
-            if (key is! List ||
-                key.length != 3 ||
-                key[1] != t.resource ||
-                key[2] is! String) {
-              mapped[entry.key as String] = entry.value;
-              continue;
-            }
-            final movedTreeRoot = t.affects(key[2] as String);
-            final pointer = t.map(key[2] as String);
-            if (t.mode != 'relocation' && pointer != key[2]) continue;
-            final nextResource = t.mapResource(t.resource, key[2] as String);
-            key[1] = nextResource;
-            key[2] = pointer;
-            String? mapTreePointer(String value) {
-              if (t.mapResource(t.resource, value) != nextResource) return null;
-              final next = t.map(value);
-              if (next != pointer && !next.startsWith('$pointer/')) return null;
-              return t.mode == 'relocation' || next == value ? next : null;
-            }
-
-            final value = Map<String, dynamic>.from(entry.value as Map);
-            final expansion = value['expanded'], counts = value['counts'];
-            if (t.mode == 'relocation' &&
-                !(t.toResource == nextResource &&
-                    (t.to == pointer || t.to.startsWith('$pointer/')))) {
-              final transferred = <String>[
-                if (expansion is List)
-                  for (final item in expansion.whereType<String>())
-                    if (t.affects(item)) t.map(item),
-              ];
-              final transferredCounts = <String, Object?>{
-                if (counts is Map)
-                  for (final pair in counts.entries)
-                    if (pair.key is String && t.affects(pair.key as String))
-                      t.map(pair.key as String): pair.value,
-              };
-              if (transferred.isNotEmpty || transferredCounts.isNotEmpty) {
-                final destination = destinationTree(key[0], t.toResource, t.to);
-                final previous = transfers[destination];
-                transfers[destination] = {
-                  'expanded': <String>{
-                    t.to,
-                    if (previous != null && previous['expanded'] is List)
-                      ...(previous['expanded'] as List).whereType<String>(),
-                    ...transferred,
-                  }.toList(),
-                  'counts': {
-                    if (previous != null && previous['counts'] is Map)
-                      ...previous['counts'] as Map,
-                    ...transferredCounts,
-                  },
-                  'selection':
-                      expansion is List &&
-                          value['selection'] is String &&
-                          t.affects(value['selection'] as String)
-                      ? t.map(value['selection'] as String)
-                      : t.to,
-                };
-              }
-            }
-            value['expanded'] = [
-              if (expansion is List)
-                for (final item in expansion.whereType<String>())
-                  if (mapTreePointer(item) != null) mapTreePointer(item),
-            ];
-            value['counts'] = {
-              if (counts is Map)
-                for (final pair in counts.entries)
-                  if (pair.key is String && mapTreePointer(pair.key) != null)
-                    mapTreePointer(pair.key)!: pair.value,
-            };
-            if (value['selection'] is String) {
-              final selected = value['selection'] as String;
-              value['selection'] =
-                  t.mapResource(t.resource, selected) == nextResource
-                  ? t.map(selected)
-                  : pointer;
-            }
-            if (t.mode == 'relocation' && movedTreeRoot) {
-              final destination = destinationTree(
-                key[0],
-                nextResource,
-                pointer,
-              );
-              transfers[destination] = value;
-            } else {
-              mapped[jsonEncode(key)] = value;
-            }
-          } on FormatException {
-            mapped[entry.key as String] = entry.value;
-          }
-        }
-        for (final entry in transfers.entries) {
-          final previous = mapped[entry.key], incoming = entry.value;
-          mapped.remove(entry.key);
-          mapped[entry.key] = {
-            ...incoming,
-            if (previous is Map) ...previous,
-            if (incoming['selection'] is String)
-              'selection': incoming['selection'],
-            'expanded': <String>{
-              if (previous is Map && previous['expanded'] is List)
-                ...(previous['expanded'] as List).whereType<String>(),
-              if (incoming['expanded'] is List)
-                ...(incoming['expanded'] as List).whereType<String>(),
-            }.toList(),
-            'counts': {
-              if (previous is Map && previous['counts'] is Map)
-                ...previous['counts'] as Map,
-              if (incoming['counts'] is Map) ...incoming['counts'] as Map,
-            },
-          };
-        }
-        while (mapped.length > 64) {
-          mapped.remove(mapped.keys.first);
-        }
-        layoutState = {...layoutState, 'schemaTrees': mapped};
-      }
-      final pages = layoutState['objectPages'];
-      if (pages is Map && t.mode == 'relocation') {
-        final next = Map<String, dynamic>.from(pages);
-        for (final entry in pages.entries) {
-          if (entry.key is! String) continue;
-          for (final entryRoot in project!.roots) {
-            final prefix = '${entryRoot.id}#${t.resource}#';
-            if (!(entry.key as String).startsWith(prefix)) continue;
-            final pointer = (entry.key as String).substring(prefix.length);
-            final mapped =
-                '${entryRoot.id}#${t.mapResource(t.resource, pointer)}#${t.map(pointer)}';
-            if (mapped != entry.key) {
-              next.remove(entry.key);
-              next[mapped] = entry.value;
-            }
-          }
-        }
-        layoutState = {...layoutState, 'objectPages': next};
+        objectPages
+          ..clear()
+          ..addAll(pages);
       }
       if (fileMove) {
-        for (var i = 0; i < tabs.length; i++) {
-          if (tabs[i] == t.resource) tabs[i] = t.toResource;
-        }
-        final unique = tabs.toSet().toList();
+        final moved = tabs
+            .map((id) => id == t.resource ? t.toResource : id)
+            .toSet();
         tabs
           ..clear()
-          ..addAll(unique);
+          ..addAll(moved);
         if (active == t.resource) active = t.toResource;
         if (root == t.resource) root = t.toResource;
-        if (viewStates.containsKey(t.resource)) {
-          viewStates[t.toResource] = viewStates.remove(t.resource)!;
-        }
-        for (final state in viewStates.values) {
-          if (state['active'] == t.resource) state['active'] = t.toResource;
-        }
-        for (final state in history) {
-          if (state['root'] == t.resource) state['root'] = t.toResource;
-        }
-        for (final namespace in [
-          'sourceFolds',
-          'schemaTrees',
-          'referenceObjects',
-          'referenceText',
-        ]) {
-          final values = layoutState[namespace];
-          if (values is! Map) continue;
-          final mapped = <String, Object?>{};
-          for (final e in values.entries) {
-            var id = e.key as String;
-            try {
-              final key = jsonDecode(id);
-              if (key is List && key.isNotEmpty && key[0] == t.resource) {
-                key[0] = t.toResource;
-                id = jsonEncode(key);
-              }
-            } on FormatException {
-              /* Unrelated preferences. */
-            }
-            mapped[id] = e.value;
-          }
-          layoutState = {...layoutState, namespace: mapped};
-        }
-        for (final namespace in ['nativeReference', 'objectPages']) {
-          final values = layoutState[namespace];
-          if (values is! Map) continue;
-          final mapped = <String, Object?>{};
-          for (final e in values.entries) {
-            var key = e.key as String;
-            if (namespace == 'nativeReference') {
-              try {
-                final parts = jsonDecode(key);
-                if (parts is List &&
-                    parts.length == 1 &&
-                    parts[0] == t.resource) {
-                  key = jsonEncode([t.toResource]);
-                }
-              } on FormatException {
-                /* Unrelated preferences. */
-              }
-            }
-            if (key == t.resource) key = t.toResource;
-            if (key.startsWith('${t.resource}#')) {
-              key = t.toResource + key.substring(t.resource.length);
-            }
-            if (namespace == 'objectPages') {
-              key = key.replaceFirst('#${t.resource}#', '#${t.toResource}#');
-            }
-            mapped[key] = e.value;
-          }
-          layoutState = {...layoutState, namespace: mapped};
-        }
         _context++;
         analysis = null;
         lastGood = null;
@@ -1725,6 +1635,100 @@ class WorkspaceController extends ChangeNotifier {
       }
     }
     _semanticViewRevision++;
+  }
+
+  void _followSchemaTrees(SemanticTransition t) {
+    final mapped = <SourceLocation, SchemaTreeView>{};
+    final transfers = <SourceLocation, SchemaTreeView>{};
+    SourceLocation destination(SourceLocation location) {
+      SourceLocation? owner;
+      final fileMove = t.from.isEmpty && t.to.isEmpty;
+      for (final candidate in schemaTrees.keys) {
+        final next = fileMove ? candidate.follow(t) : candidate;
+        if (next.root == location.root &&
+            next.resource == location.resource &&
+            (location.pointer == next.pointer ||
+                location.pointer.startsWith('${next.pointer}/')) &&
+            (owner == null || next.pointer.length > owner.pointer.length)) {
+          owner = next;
+        }
+      }
+      return owner ?? location;
+    }
+
+    for (final entry in schemaTrees.entries) {
+      final source = entry.key, next = source.follow(t), state = entry.value;
+      if (t.mode != 'relocation' && source.affectedBy(t)) continue;
+      String? inTree(String pointer) {
+        final child = source.at(pointer).follow(t);
+        return child.resource == next.resource &&
+                (child.pointer == next.pointer ||
+                    child.pointer.startsWith('${next.pointer}/')) &&
+                (t.mode == 'relocation' || child.pointer == pointer)
+            ? child.pointer
+            : null;
+      }
+
+      if (source.resource == t.resource &&
+          t.mode == 'relocation' &&
+          !(t.toResource == next.resource &&
+              (t.to == next.pointer || t.to.startsWith('${next.pointer}/')))) {
+        final expansion = {
+          for (final pointer in state.expanded)
+            if (t.affects(pointer)) t.map(pointer),
+        };
+        final counts = {
+          for (final e in state.counts.entries)
+            if (t.affects(e.key)) t.map(e.key): e.value,
+        };
+        if (expansion.isNotEmpty || counts.isNotEmpty) {
+          final target = destination(
+            SourceLocation(next.root, t.toResource, t.to),
+          );
+          final previous = transfers[target];
+          transfers[target] = (
+            expanded: {t.to, ...?previous?.expanded, ...expansion},
+            counts: {...?previous?.counts, ...counts},
+            scroll: 0,
+            selection: state.selection != null && t.affects(state.selection!)
+                ? t.map(state.selection!)
+                : t.to,
+          );
+        }
+      }
+      final value = (
+        expanded: {for (final pointer in state.expanded) ?inTree(pointer)},
+        counts: {for (final e in state.counts.entries) ?inTree(e.key): e.value},
+        scroll: state.scroll,
+        selection: state.selection == null
+            ? null
+            : source.at(state.selection!).follow(t).resource == next.resource
+            ? source.at(state.selection!).follow(t).pointer
+            : next.pointer,
+      );
+      if (t.mode == 'relocation' &&
+          source.resource == t.resource &&
+          t.affects(source.pointer)) {
+        transfers[destination(next)] = value;
+      } else {
+        mapped[next] = value;
+      }
+    }
+    for (final e in transfers.entries) {
+      final previous = mapped.remove(e.key), incoming = e.value;
+      mapped[e.key] = (
+        expanded: {...?previous?.expanded, ...incoming.expanded},
+        counts: {...?previous?.counts, ...incoming.counts},
+        scroll: previous?.scroll ?? incoming.scroll,
+        selection: incoming.selection ?? previous?.selection,
+      );
+    }
+    while (mapped.length > 64) {
+      mapped.remove(mapped.keys.first);
+    }
+    schemaTrees
+      ..clear()
+      ..addAll(mapped);
   }
 
   void _followFilePresence(SemanticTransition transition) {
@@ -1739,22 +1743,11 @@ class WorkspaceController extends ChangeNotifier {
         ),
       ]);
     }
-    final previous = layoutState['filePresenceViews'];
-    final records = previous is Map
-        ? Map<String, dynamic>.from(previous)
-        : <String, dynamic>{};
     if (transition.mode == 'removal') {
       final at = tabs.indexOf(id),
           wasActive = active == id,
-          selected = selectedResource == id;
-      final remembered = <String, Object?>{
-        'root': root,
-        'tab': at,
-        'active': wasActive,
-        'selected': selected,
-        'pointer': selectedPointer,
-        'occurrence': selectedOccurrence,
-      };
+          selected = selectedResource == id,
+          location = selectedLocation;
       tabs.removeWhere((resource) => resource == id);
       if (wasActive) {
         ++_selection;
@@ -1771,41 +1764,100 @@ class WorkspaceController extends ChangeNotifier {
         selectedPointer = '/info';
         selectedOccurrence = null;
       }
-      remembered['navigation'] = _selection;
-      remembered['fallback'] = active;
-      records[id] = remembered;
-      while (records.length > 128) {
-        records.remove(records.keys.first);
+      filePresenceViews[id] = (
+        location: location,
+        tab: at,
+        active: wasActive,
+        selected: selected,
+        navigation: _selection,
+        fallback: active,
+      );
+      while (filePresenceViews.length > 128) {
+        filePresenceViews.remove(filePresenceViews.keys.first);
       }
     } else {
-      final remembered = records.remove(id);
-      if (remembered is Map && store?.buffers.containsKey(id) == true) {
-        final at = remembered['tab'];
-        if (at is int && at >= 0 && !tabs.contains(id)) {
-          tabs.insert(at.clamp(0, tabs.length), id);
+      final remembered = filePresenceViews.remove(id);
+      if (remembered != null && store?.buffers.containsKey(id) == true) {
+        if (remembered.tab >= 0 && !tabs.contains(id)) {
+          tabs.insert(remembered.tab.clamp(0, tabs.length), id);
         }
-        if (remembered['root'] == root &&
-            remembered['navigation'] == _selection &&
-            remembered['fallback'] == active) {
-          if (remembered['active'] == true) {
+        if (remembered.location.root == root &&
+            remembered.navigation == _selection &&
+            remembered.fallback == active) {
+          if (remembered.active) {
             ++_selection;
             active = id;
           }
-          if (remembered['selected'] == true) {
-            selectedResource = id;
-            selectedPointer = remembered['pointer'] as String;
-            selectedOccurrence = remembered['occurrence'] as String?;
-          }
+          if (remembered.selected) selectedLocation = remembered.location;
         }
       }
     }
-    layoutState = {...layoutState, 'filePresenceViews': records};
     _context++;
     analysis = null;
-    // Keep the mounted Reference and its reading position, explicitly outdated
-    // until current feedback arrives; an unrelated file addition is not a new
-    // root or permission to discard the accepted last-good projection.
+    // Keep an independently chosen Reference reading position, explicitly
+    // outdated until feedback for the accepted revision arrives.
     cached.clear();
+  }
+
+  /// Capture a dialog's source after its preceding inline edit is durable.
+  /// The current lease already supplies fields when no accepted edit changed it.
+  Future<Map<String, dynamic>?> prepareObjectAction(
+    Map<String, dynamic> item,
+  ) async {
+    final owner = project,
+        selectedRoot = root,
+        navigation = _opening,
+        selection = _selection,
+        target = selectedLocation;
+    final buffer = store?.buffers[item['resource']];
+    bool current() =>
+        !disposed &&
+        identical(project, owner) &&
+        root == selectedRoot &&
+        navigation == _opening &&
+        selection == _selection &&
+        target == selectedLocation &&
+        identical(store?.buffers[item['resource']], buffer);
+    bool rebound() =>
+        draft?.buffer == item['resource'] &&
+        draft?.pointer == item['pointer'] &&
+        draft?.generation == buffer?.generation;
+    if (owner == null || selectedRoot == null || buffer == null || !current()) {
+      return null;
+    }
+    if (buffer.generation != item['generation'] && !rebound()) {
+      throw CoreFailure('draft.stale', 'The captured source target changed');
+    }
+    final before = buffer.generation;
+    if (!await flush() || !current()) return null;
+    if (buffer.generation != before && !rebound()) {
+      throw CoreFailure(
+        'draft.stale',
+        'Source changed outside the accepted fields',
+      );
+    }
+    final authority = item['authoringContext'];
+    if (buffer.generation == item['generation'] &&
+        authority is Map<String, dynamic> &&
+        owner.authoringContext(selectedRoot, authority) != null) {
+      return item;
+    }
+    final generation = buffer.generation;
+    final fresh = await owner.inspectObject(
+      selectedRoot,
+      buffer.id,
+      item['pointer'] as String,
+      offset: item['offset'] as int? ?? 0,
+      contextKind: item['kind'] as String?,
+    );
+    if (!current()) return null;
+    if (buffer.generation != generation) {
+      throw CoreFailure(
+        'draft.stale',
+        'Source changed while acquiring its fields',
+      );
+    }
+    return fresh;
   }
 
   PropertySession bind(Map<String, dynamic> item, {bool reviewedCopy = false}) {
@@ -1889,38 +1941,38 @@ class WorkspaceController extends ChangeNotifier {
       // Navigation/model reconciliation replaces it at the normal boundary.
       return true;
     }
+    final accepted = Map<String, Object?>.from(pending.values);
+    final PropertySession? rebound;
     try {
-      final accepted = Map<String, Object?>.from(pending.values);
-      final rebound = await captured!.proposeAndApply(
+      rebound = await captured!.proposeAndApply(
         selectedRoot!,
         pending,
         pending.actions(),
         acceptedValues: accepted,
         current: current,
       );
+    } on Object catch (failure) {
       if (!current()) return false;
-      if (rebound == null) {
-        throw CoreFailure(
-          'draft.target',
-          'The accepted target is unavailable; pending input remains captured',
-        );
-      }
-      _invalidateResource(pending.buffer);
-      draft = rebound;
-      error = rebound.pending
-          ? 'New input arrived while fields were applying. Finish the current draft before continuing.'
-          : null;
-      await persist();
-      if (!current()) return false;
-      schedule(immediate: true);
-      return !rebound.pending;
-    } on Object catch (e) {
-      if (!current()) return false;
-      pending.errors['session'] = e.toString();
-      error = e.toString();
+      pending.errors['session'] = failure.toString();
+      error = failure.toString();
       notifyListeners();
       return false;
     }
+    if (!current()) return false;
+    _invalidateResource(pending.buffer);
+    draft = rebound;
+    error = rebound?.pending == true
+        ? 'New input arrived while fields were applying. Finish the current draft before continuing.'
+        : null;
+    schedule(immediate: true);
+    // The edit is accepted. A checkpoint failure is a storage failure, not a
+    // rejected proposal or an error attached to the old source occurrence.
+    try {
+      await persist();
+    } on Object {
+      return false;
+    }
+    return current() && rebound?.pending != true;
   }
 
   Future<void> mutate(
@@ -1939,54 +1991,49 @@ class WorkspaceController extends ChangeNotifier {
     if (!current()) {
       throw CoreFailure('draft.owner', 'Workspace is no longer active');
     }
-    final resource = item['resource'], pointer = item['pointer'];
-    var authority = item['authoringContext'] as Map<String, dynamic>?;
-    final buffer = store?.buffers[resource], pending = draft;
-    final generation = buffer?.generation;
-    if (buffer == null || item['generation'] != generation) {
-      throw CoreFailure('draft.stale', 'The captured source generation changed');
+    if (form != null && !formApplying) {
+      throw CoreFailure('draft.pending', 'Resolve the captured form first');
     }
-    if (!await (formApplying ? _flush() : flush())) {
+    final resource = item['resource'], pointer = item['pointer'];
+    final buffer = store?.buffers[resource],
+        pending = draft ?? (formApplying ? _applyingForm?.target : null);
+    if (buffer == null || item['generation'] != buffer.generation) {
+      throw CoreFailure(
+        'draft.stale',
+        'The captured source generation changed',
+      );
+    }
+    final sameTarget =
+        pending != null &&
+        pending.root == capturedRoot &&
+        pending.buffer == resource &&
+        pending.pointer == pointer &&
+        pending.generation == buffer.generation;
+    // Fields on this occurrence and the local action are one accepted command.
+    // A different captured owner must still finish its own durable boundary.
+    if (!sameTarget && !await (formApplying ? _flush() : flush())) {
       throw CoreFailure('draft.pending', 'Resolve pending fields first');
     }
-    if (!current()) {
-      throw CoreFailure('draft.owner', 'Workspace changed before applying');
-    }
-    if (!identical(store?.buffers[resource], buffer)) {
+    if (!current() ||
+        !identical(store?.buffers[resource], buffer) ||
+        item['generation'] != buffer.generation) {
       throw CoreFailure('draft.stale', 'The captured source owner changed');
     }
-    if (buffer.generation != generation) {
-      final rebound = draft;
-      if (pending?.buffer != resource ||
-          pending?.pointer != pointer ||
-          pending?.generation != generation ||
-          rebound?.buffer != resource ||
-          rebound?.pointer != pointer ||
-          rebound?.generation != buffer.generation) {
-        throw CoreFailure('draft.stale', 'Source changed outside the accepted field flush');
-      }
-      item = await capturedProject!.inspectObject(
-        capturedRoot!, resource, pointer,
-        offset: item['offset'] as int? ?? 0,
-        contextKind: item['kind'] as String?,
+    final authority = item['authoringContext'] as Map<String, dynamic>?;
+    final feedback = authority == null
+        ? null
+        : capturedProject!.authoringContext(capturedRoot!, authority);
+    if (feedback == null ||
+        item['snapshot'] != null &&
+            item['snapshot'] != authority!['snapshot']) {
+      throw CoreFailure(
+        'draft.stale',
+        'The captured authoring context changed',
       );
-      if (!current() ||
-          !identical(store?.buffers[resource], buffer) ||
-          buffer.generation != rebound!.generation) {
-        throw CoreFailure('draft.stale', 'Source changed while rebinding its fields');
-      }
-      authority = item['authoringContext'] as Map<String, dynamic>?;
-    }
-    final capturedAuthority = authority;
-    final feedback = capturedAuthority == null ? null
-        : capturedProject!.authoringContext(capturedRoot!, capturedAuthority);
-    if (feedback == null || item['snapshot'] != null &&
-        item['snapshot'] != capturedAuthority!['snapshot']) {
-      throw CoreFailure('draft.stale', 'The captured authoring context changed');
     }
     final fieldPointer = authoredField == null
         ? null
-        : '${item['pointer']}/${authoredField.replaceAll('~', '~0').replaceAll('/', '~1')}';
+        : '$pointer/${authoredField.replaceAll('~', '~0').replaceAll('/', '~1')}';
     final singleField =
         authoredField == null ||
         actions.length == 1 &&
@@ -2003,24 +2050,33 @@ class WorkspaceController extends ChangeNotifier {
         'This source scope is unavailable or changed; retain the draft and review its source',
       );
     }
-    final session = bind(item);
-    await capturedProject!.proposeAndApply(
+    final session = sameTarget ? pending : bind(item);
+    final accepted = Map<String, Object?>.from(session.values);
+    final rebound = await capturedProject!.proposeAndApply(
       capturedRoot!,
       session,
-      actions,
-      current: () => current() &&
-          capturedProject.authoringContext(capturedRoot, capturedAuthority!) != null,
+      [...session.actions(), ...actions],
+      acceptedValues: accepted,
+      current: () =>
+          current() &&
+          capturedProject.authoringContext(capturedRoot, authority!) != null,
     );
     if (!current()) {
       throw CoreFailure('draft.owner', 'Workspace changed while applying');
     }
-    draft = null;
+    draft = rebound;
+    if (identical(form, _applyingForm)) form = null;
     error = null;
     _invalidateResource(session.buffer);
-    await persist();
-    if (!current()) return;
-    await analyse();
-    if (current()) notifyListeners();
+    schedule(immediate: true);
+    try {
+      await persist();
+    } on Object {
+      throw CoreFailure(
+        'draft.applied.recovery',
+        'The source edit was accepted, but its recovery checkpoint failed',
+      );
+    }
   }
 
   void _invalidateResource(String id) {
@@ -2084,7 +2140,7 @@ class WorkspaceController extends ChangeNotifier {
   Future<void> _persist({required bool all}) async {
     final captured = project;
     if (captured == null) return;
-    final capturedForm = form ?? _applyingForm;
+    final capturedForm = form;
     final selected = all
         ? captured.store.fileBuffers.toSet()
         : _pendingRecovery.where(captured.store.ownsFileBuffer).toSet();
@@ -2100,6 +2156,9 @@ class WorkspaceController extends ChangeNotifier {
           capturedForm?.target.buffer == id ? capturedForm : null,
           capturedForm?.target.buffer == id
               ? capturedForm?.inputRevision
+              : null,
+          capturedForm?.target.buffer == id
+              ? capturedForm?.target.inputRevision
               : null,
         ),
     };
@@ -2223,31 +2282,40 @@ class WorkspaceController extends ChangeNotifier {
       );
     }
     owner.verify(store!.get(owner.target.buffer), root!);
-    formApplying = true;
     _applyingForm = owner;
-    form = null;
-    final capturedProject = project;
+    Object? failure;
+    StackTrace? stack;
     try {
       await apply();
-      _applyingForm = null;
-      await persist();
-    } on Object {
-      if (!_disposed && identical(project, capturedProject) && form == null) {
-        form = owner;
-      }
-      _applyingForm = null;
-      checkpoint();
-      rethrow;
+    } on Object catch (error, trace) {
+      failure = error;
+      stack = trace;
     } finally {
-      formApplying = false;
       _applyingForm = null;
     }
+    // A mutation consumes its form at acceptance. Later failures cannot turn
+    // that accepted source back into an editable draft on the previous capture.
+    if (failure == null || !identical(form, owner)) {
+      if (identical(form, owner)) form = null;
+      try {
+        await persist();
+      } on Object {
+        throw CoreFailure(
+          'draft.applied.recovery',
+          'The source edit was accepted, but its recovery checkpoint failed',
+        );
+      }
+    } else {
+      checkpoint();
+    }
+    if (failure != null) Error.throwWithStackTrace(failure, stack!);
   }
 
   Future<void> cancelForm(FormSession owner) async {
     if (_disposed || formApplying) return;
     if (identical(form, owner)) {
       form = null;
+      if (owner.target.pending) draft = owner.target;
       await persist();
       if (!_disposed) notifyListeners();
     }
@@ -2386,6 +2454,8 @@ class WorkspaceController extends ChangeNotifier {
     draft?.composing,
     form,
     form?.inputRevision,
+    form?.target.inputRevision,
+    form?.target.composing,
     form?.composing.join(','),
     _applyingForm,
     _applyingForm?.inputRevision,
@@ -2401,10 +2471,14 @@ class WorkspaceController extends ChangeNotifier {
     checking = true;
     checkingSemantics = false;
     if (notify) notifyListeners();
-    _debounce = Timer(
-      Duration(milliseconds: immediate ? 0 : 300),
-      () => analyse(),
-    );
+    if (immediate) {
+      final revision = _context;
+      scheduleMicrotask(() {
+        if (!disposed && revision == _context) unawaited(analyse());
+      });
+    } else {
+      _debounce = Timer(const Duration(milliseconds: 300), () => analyse());
+    }
   }
 
   Future<PolicyCodeReview> reviewGovernanceCode({

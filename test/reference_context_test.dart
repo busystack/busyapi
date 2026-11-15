@@ -187,7 +187,9 @@ void main() {
           expect(
             tester
                 .widget<ReferenceObjectView>(find.byType(ReferenceObjectView))
-                .target['occurrence'],
+                .target
+                .location
+                .occurrenceId,
             two,
           );
           if (modern) {
@@ -216,9 +218,13 @@ void main() {
           await choose('Authored definition', '');
           expect(
             tester
-                .widget<ReferenceObjectView>(find.byType(ReferenceObjectView))
-                .target
-                .containsKey('occurrence'),
+                    .widget<ReferenceObjectView>(
+                      find.byType(ReferenceObjectView),
+                    )
+                    .target
+                    .location
+                    .occurrence !=
+                null,
             false,
           );
           expect(
@@ -239,13 +245,12 @@ void main() {
             await c.analyse();
           });
           await ready(() => combo()?.selected == two && !c.checking);
-          final keys = (c.layoutState['referenceObjects'] as Map).keys
-              .map((key) => jsonDecode(key as String) as List)
-              .where((key) => key[2] == pointer)
+          final keys = c.referenceObjects.keys
+              .where((key) => key.location.pointer == pointer)
               .toList();
-          expect(keys.any((key) => key.length == 5 && key[4] == one), true);
-          expect(keys.any((key) => key.length == 5 && key[4] == two), true);
-          expect(keys.any((key) => key.length == 5 && key[4] == null), true);
+          expect(keys.any((key) => key.location.occurrenceId == one), true);
+          expect(keys.any((key) => key.location.occurrenceId == two), true);
+          expect(keys.any((key) => key.location.occurrence == null), true);
           expect(file.readAsStringSync(), text);
           final moved = File('${temp.path}/moved.json'),
               movedTwo = '${moved.uri}#/paths/~1two$suffix';
@@ -263,7 +268,9 @@ void main() {
           expect(
             tester
                 .widget<ReferenceObjectView>(find.byType(ReferenceObjectView))
-                .target['resource'],
+                .target
+                .location
+                .resource,
             part.uri.toString(),
           );
           await runWidgetIo(tester, () async {
@@ -297,7 +304,9 @@ void main() {
           expect(
             tester
                 .widget<ReferenceObjectView>(find.byType(ReferenceObjectView))
-                .target['occurrence'],
+                .target
+                .location
+                .occurrenceId,
             movedTwo,
           );
           expect(part.readAsStringSync(), partText);

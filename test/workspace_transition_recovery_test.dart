@@ -20,7 +20,10 @@ class _PausedAnalysisEngine extends EngineProcess {
     Map<String, Object?> params, {
     String? requestId,
   }) async {
-    if (method == 'analyse' && pauseNext) {
+    // Completed structural feedback can be reused. Hold the next actual
+    // feedback job, including acquisition or evaluation of that capture.
+    if (pauseNext &&
+        const ['acquireSources', 'analyse', 'evaluateSchemas'].contains(method)) {
       pauseNext = false;
       entered.complete();
       await release.future;
@@ -297,7 +300,11 @@ void main() {
       String accepted,
     })
   >
-  capturedForm(String format, _ObservedRecovery recovery) async {
+  capturedForm(
+    String format,
+    _ObservedRecovery recovery, {
+    EngineProcess? engine,
+  }) async {
     const body =
         '{\r\n  "openapi": "3.2.1",\r\n'
         '  "info": {"title": "Original", "version": "1"},\r\n'
@@ -305,7 +312,7 @@ void main() {
     final original = '${format == 'yaml' ? '# Keep 雪😀\r\n' : ''}$body';
     final file = File('${directory.path}/api.$format');
     await file.writeAsBytes([239, 187, 191, ...utf8.encode(original)]);
-    final c = controller(recovery: recovery);
+    final c = controller(recovery: recovery, engine: engine);
     addTearDown(c.shutdown);
     await c.initialize();
     await c.open(file.path);
@@ -403,37 +410,140 @@ void main() {
     );
   }
 
+  test('accepted form waits for durability while feedback remains independently pending', () async {
+    final engine = _PausedAnalysisEngine();
+    final recovery = _ObservedRecovery('${directory.path}/recovery');
+    final f = await capturedForm('yaml', recovery, engine: engine);
+    final durable = Completer<void>(), release = Completer<void>();
+    recovery.finishAfter = release.future;
+    recovery.onDurable = durable.complete;
+    engine.pauseNext = true;
+    var completed = false;
+    final applying = f.c
+        .applyForm(f.form, () => acceptTitle(f.c, f.item))
+        .then((_) => completed = true);
+    try {
+      await Future.wait([durable.future, engine.entered.future])
+          .timeout(const Duration(seconds: 8));
+      expect(completed, false);
+      expect(f.c.buffer!.text, f.accepted);
+      expect(f.c.form, isNull);
+      release.complete();
+      await applying.timeout(const Duration(seconds: 8));
+      expect(completed, true);
+      expect(engine.release.isCompleted, false);
+      expect(f.c.checking, true);
+      expect(recovery.snapshots.single.form, isNull);
+    } finally {
+      if (!release.isCompleted) release.complete();
+      engine.release.complete();
+      await applying;
+      recovery.finishAfter = null;
+    }
+  });
+
+  test('checkpoint failure reports accepted source without restoring a consumed form', () async {
+    final recovery = _ObservedRecovery('${directory.path}/recovery');
+    final f = await capturedForm('json', recovery);
+    final durable = Completer<void>(), release = Completer<void>();
+    recovery.finishAfter = release.future;
+    recovery.onDurable = durable.complete;
+    final applying = f.c.applyForm(f.form, () => acceptTitle(f.c, f.item));
+    final rejected = expectLater(
+      applying,
+      throwsA(
+        isA<CoreFailure>().having(
+          (failure) => failure.code,
+          'code',
+          'draft.applied.recovery',
+        ),
+      ),
+    );
+    await durable.future;
+    release.completeError(const FileSystemException('Checkpoint failed'));
+    await rejected;
+    recovery.finishAfter = null;
+    expect(f.c.buffer!.text, f.accepted);
+    expect(f.c.form, isNull);
+    expect(f.c.formApplying, false);
+    expect(f.c.draft?.errors ?? const {}, isEmpty);
+    expect(f.c.storageError, isNotNull);
+    expect(f.c.store!.canUndo, true);
+    final record = await recoveryRecord(f.c);
+    expect(record['text'], f.accepted);
+    expect(record['form'], isNull);
+    expect(f.c.storageError, isNull);
+  });
+
+  test('late inline input stays with a captured form through recovery and one accepted command', () async {
+    final recovery = _ObservedRecovery('${directory.path}/recovery');
+    final f = await capturedForm('yaml', recovery);
+    f.form.target.bind('description', null);
+    f.form.target.edit('description', 'Late inline 雪😀');
+    final record = await recoveryRecord(f.c);
+    final restored = FormSession.restore(
+      Map<String, dynamic>.from(record['form'] as Map),
+    );
+    expect(restored.target.pending, true);
+    expect(restored.target.values['description'], 'Late inline 雪😀');
+    f.c.form = restored;
+    await f.c.applyForm(restored, () => acceptTitle(f.c, f.item));
+    final data = jsonDecode(
+      f.c.buffer!.text.substring(f.c.buffer!.text.indexOf('{')),
+    ) as Map;
+    expect(data['info']['title'], 'Accepted 雪😀');
+    expect(data['info']['description'], 'Late inline 雪😀');
+    expect((await recoveryRecord(f.c))['form'], isNull);
+    await f.c.undo();
+    expect(f.c.buffer!.text, f.original);
+  });
+
   test(
-    'failed form Apply retains accepted source, history and captured input',
+    'cancelling a form returns late inline input to its original shared owner',
     () async {
       final recovery = _ObservedRecovery('${directory.path}/recovery');
-      final f = await capturedForm('yaml', recovery);
-      await expectLater(
-        f.c.applyForm(f.form, () async {
-          await acceptTitle(f.c, f.item);
-          throw CoreFailure('test.apply', 'Failed after the actual mutation');
-        }),
-        throwsA(isA<CoreFailure>().having((e) => e.code, 'code', 'test.apply')),
-      );
-      expect(f.c.form, same(f.form));
-      expect(f.c.formApplying, isFalse);
-      expect(f.c.buffer!.text, f.accepted);
-      expect(f.c.store!.canUndo, isTrue);
-      final record = await recoveryRecord(f.c);
-      expect(record['text'], f.accepted);
-      expect((record['form'] as Map)['values'], f.form.values);
-      expect(f.file.readAsBytesSync(), [
-        239,
-        187,
-        191,
-        ...utf8.encode(f.original),
-      ]);
+      final f = await capturedForm('json', recovery);
+      f.form.target.bind('description', null);
+      f.form.target.edit('description', 'Late inline 雪😀');
       await f.c.cancelForm(f.form);
-      expect((await recoveryRecord(f.c))['form'], isNull);
-      await f.c.undo();
+      expect(f.c.draft, same(f.form.target));
+      expect(f.c.draft!.values['description'], 'Late inline 雪😀');
       expect(f.c.buffer!.text, f.original);
+      expect(
+        (await recoveryRecord(f.c))['draft']['values']['description'],
+        'Late inline 雪😀',
+      );
     },
   );
+
+  test('failure after form acceptance retains source and history without restoring its stale draft', () async {
+    final recovery = _ObservedRecovery('${directory.path}/recovery');
+    final f = await capturedForm('yaml', recovery);
+    await expectLater(
+      f.c.applyForm(f.form, () async {
+        await acceptTitle(f.c, f.item);
+        throw CoreFailure('test.apply', 'Failed after the actual mutation');
+      }),
+      throwsA(isA<CoreFailure>().having((e) => e.code, 'code', 'test.apply')),
+    );
+    expect(f.c.form, isNull);
+    expect(f.c.formApplying, isFalse);
+    expect(f.c.buffer!.text, f.accepted);
+    expect(f.c.store!.canUndo, isTrue);
+    final record = await recoveryRecord(f.c);
+    expect(record['text'], f.accepted);
+    expect(record['form'], isNull);
+    expect(f.file.readAsBytesSync(), [
+      239,
+      187,
+      191,
+      ...utf8.encode(f.original),
+    ]);
+    await f.c.cancelForm(f.form);
+    expect((await recoveryRecord(f.c))['form'], isNull);
+    await f.c.undo();
+    expect(f.c.buffer!.text, f.original);
+  });
 
   test('explicit workspace drain retains applying form input before its final commit', () async {
     final recovery = _ObservedRecovery('${directory.path}/recovery');

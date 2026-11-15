@@ -170,8 +170,13 @@ class _DesignerState extends State<Designer> {
             c.specification?.family == SpecificationFamily.swagger20) &&
         c.selectedPointer != '/info') {
       return _NativeObjectPage(
-        key: ValueKey((c.root, c.selectedResource, c.selectedPointer,
-          c.selectedObjectKind, c.resourceNavigationGeneration)),
+        key: ValueKey((
+          c.root,
+          c.selectedResource,
+          c.selectedPointer,
+          c.selectedObjectKind,
+          c.resourceNavigationGeneration,
+        )),
         designer: this,
         root: c.root!,
         resource: c.selectedResource ?? c.root!,
@@ -277,9 +282,14 @@ class _DesignerState extends State<Designer> {
                 BusyApiActionRow(
                   title: l.makeYamlOccurrenceIndependent,
                   onTap: c.scopeSafe(item, reviewedCopy: true)
-                      ? () => widget.run(() => _reviewObjectSourceChange(
-                          context, c, item, yamlOwnership: true,
-                        ))
+                      ? () => widget.run(
+                          () => _reviewObjectSourceChange(
+                            context,
+                            c,
+                            item,
+                            yamlOwnership: true,
+                          ),
+                        )
                       : null,
                 ),
               if (c.draft?.errors['session'] != null)
@@ -1046,7 +1056,9 @@ class _EditFormDialogState extends State<_EditFormDialog> {
         if (widget.removable)
           BusyApiDialogButton(
             label: context.l10n.remove,
-            onPressed: applying || closing ? null : () => submit(remove: true),
+            onPressed: applying || closing || !ownsDraft
+                ? null
+                : () => submit(remove: true),
           ),
         BusyApiDialogButton(
           label: context.l10n.cancel,
@@ -1055,7 +1067,7 @@ class _EditFormDialogState extends State<_EditFormDialog> {
         BusyApiDialogButton(
           label: widget.applyLabel?.call() ?? context.l10n.apply,
           suggested: true,
-          onPressed: applying || closing ? null : submit,
+          onPressed: applying || closing || !ownsDraft ? null : submit,
         ),
       ],
       children: [
@@ -1082,7 +1094,7 @@ class _EditFormDialogState extends State<_EditFormDialog> {
                 FormValueEditor(
                   label: field.label,
                   controller: textControllers[field.key]!,
-                  enabled: !applying && !closing,
+                  enabled: !applying && !closing && ownsDraft,
                   multiline: field.multiline,
                   json: field.json,
                   onCompositionChanged: (value) {
@@ -1170,7 +1182,8 @@ Future<void> addOperation(BuildContext context, WorkspaceController c) async {
           'head',
           'options',
           if (c.specification?.family != SpecificationFamily.swagger20) 'trace',
-          if (c.specification?.capabilities.additionalOperations == true) 'query',
+          if (c.specification?.capabilities.additionalOperations == true)
+            'query',
         ],
       ),
       FormFieldSpec('path', l.path),
