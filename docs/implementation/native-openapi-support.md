@@ -395,6 +395,22 @@ acceptance remain unqualified. Exact command, source/artifact identities,
 control tree, screenshots and memory evidence are retained under
 `build/diagnostics/architecture-20261115/native-486fa51/`.
 
+A separate app-only passive observer build reproduces the same journey failure
+with Title retaining `edit`. Its 90 records are contiguous and untainted; all
+12 input updates complete their original channel handlers. The first four reach
+the mounted writable field and its current draft. Tab precedes focus loss and
+`TextInput.clearClient`; updates five through twelve, including the complete
+`edited 3.0.4`, then arrive for retired client 1. There is no replacement client
+in this trace. The unchanged official framework returns when its current
+connection is null, before dispatching those updates to the field. No controller
+reconciliation write or disposal occurs in the recorded interval. This locates
+the observed loss at input delivery after client retirement; it does not explain
+the preceding native queue delay or reconstruct the untraced nine-character
+failure. No SDK/provider/input-pacing workaround was applied. The original
+candidate and evidence remain unchanged. The independent trace audit, exact
+overlay, source/artifact guards and raw log are retained under
+`build/diagnostics/architecture-20261115/native-observer-486fa51/`.
+
 ## Earlier native input reproduction — 2026-11-14
 
 The unchanged owned-window driver ran the ordinary release at `4210917` with

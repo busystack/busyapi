@@ -425,7 +425,29 @@
     "sourceFileUnchanged": true,
     "completedSaveHistoryReopen": false,
     "causeEstablished": false,
-    "diagnostics": "build/diagnostics/architecture-20261115/native-486fa51"
+    "diagnostics": "build/diagnostics/architecture-20261115/native-486fa51",
+    "diagnosticObservation": {
+      "scope": "Separate passive app-only observer overlay; unchanged native driver and official SDK. It reproduces a failure but does not qualify the baseline or establish the untraced run timeline.",
+      "sourceIdentity": "bd4de069db152cc3f52f9cdf1876248dfa5483d500e0f04c0c8a939ebd50c1e5",
+      "candidateIdentity": "b0b395c7db32b03b7f0ecac5045368f1afc28fc275c7aa4e947e2c86562769eb",
+      "exitCode": 1,
+      "elapsedSeconds": 35.76403149915859,
+      "records": 90,
+      "contiguous": true,
+      "tainted": false,
+      "allTwelveUpdateHandlersCompleted": true,
+      "acceptedTitle": "edit",
+      "lateRetiredClientText": "edited 3.0.4",
+      "lateClientId": 1,
+      "ordering": "Tab 46/47, Title focus loss 53, blur/commit 54/55, clearClient 56; complete old-client updates 59\u201373 (5\u201312 characters) arrive afterward and complete without reaching the field.",
+      "widgetReconciliationWriteObserved": false,
+      "sdkBranch": "Official text_input.dart:2204 returns with no current connection; _clearClient:2337\u20132342 cleared it before update dispatch:2260.",
+      "allSourceCandidateSdkGuards": true,
+      "originalUntracedEvidenceUnchanged": true,
+      "upstreamQueueDelayCauseEstablished": false,
+      "baselineAccepted": false,
+      "diagnostics": "build/diagnostics/architecture-20261115/native-observer-486fa51"
+    }
   },
   "conversionPublication": {
     "scope": "Frozen original-capture Swagger route with final layout and exact Requirement-field origin correction. Later modern-family and schema-composer work is excluded.",
