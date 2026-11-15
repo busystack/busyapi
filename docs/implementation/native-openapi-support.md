@@ -25,6 +25,10 @@ paths. It has not yet produced a jointly qualified release candidate. The
   Core request files and 415 cases in six engine files pass. Representative batch
   payloads shrink from 904 to 353 UTF-8 bytes; the measured duplicate input digest
   count drops from one to zero.
+  Request and multipart helpers no longer transfer or negotiate a nested
+  representation-revision map after cohort admission. A fresh matched helper
+  cohort passes 258 Engine cases and seven focused Core cases, including exact
+  HTTP bytes, malformed batches, selected-file changes and cold CLI execution.
 - Dependency acquisition uses reference interpretation without intermediate
   authoring/UI presentation. Completed structural feedback is shared; in-flight
   cancellation remains local to its request. The same cohort passed 81 focused

@@ -749,8 +749,6 @@ class OperationRequestPlan {
     }, requestId, cancellation);
     if (projected['version'] != 1 || projected['identity'] != identity ||
         projected['snapshot'] != snapshot.identity ||
-        projected['representationRevisions'] is! Map ||
-        jsonEncode(projected['representationRevisions']) != jsonEncode(result['representationRevisions']) ||
         projected['tree'] is! Map || projected['controls'] is! List ||
         projected['partSchemas'] is! Map || projected['fileShapes'] is! Map ||
         projected['original'] is! String || projected['files'] is! List ||
@@ -1487,16 +1485,6 @@ extension RequestPlanning on BusyProject {
         result['version'] != 1 ||
         result['identity'] is! String ||
         result['complete'] != true ||
-        result['representationRevisions'] is! Map ||
-        (result['representationRevisions'] as Map)['multipart'] != '2' ||
-        (result['representationRevisions'] as Map)['schemaExamples'] != '3' ||
-        (result['representationRevisions'] as Map)['xml'] != '2' ||
-        (result['representationRevisions'] as Map)['linkset'] != '2' ||
-        (result['representationRevisions'] as Map)['stream'] != '2' ||
-        (result['representationRevisions'] as Map)['parameterExamples'] != '2' ||
-        (result['representationRevisions'] as Map)['partExamples'] != '1' ||
-        (result['representationRevisions'] as Map)['oauth'] != '1' ||
-        (result['representationRevisions'] as Map)['parameterMedia'] != '2' ||
         result['operation'] is! Map ||
         result['servers'] is! List ||
         result['parameters'] is! List ||

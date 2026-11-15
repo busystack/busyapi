@@ -189,11 +189,6 @@ void main() {
                 );
             final captured = await plan();
             addTearDown(captured.close);
-            expect(
-              (captured.result['representationRevisions']
-                  as Map)['schemaExamples'],
-              '3',
-            );
             final media =
                 ((captured.result['requestBody'] as Map)['content'] as List)
                         .single

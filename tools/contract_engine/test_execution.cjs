@@ -22,7 +22,6 @@ for(const version of ['3.0.4','3.1.2','3.2.0','3.2.1'])test(`${version} request 
   components:{securitySchemes:{oauth:{type:'oauth2',flows:{deviceAuthorization:{deviceAuthorizationUrl,tokenUrl:'https://auth.example/token',scopes:{}}}}}}};
  const text=JSON.stringify(value),input={root,snapshot:version,resources:[{id:root,text,generation:0}]};
  const plan=requestOperation({...input,resource:root,pointer:'/paths/~1p/get'});
- assert.equal(plan.representationRevisions.oauth,'1');
  if(version.startsWith('3.2'))assert.equal(plan.security.schemes.oauth.flows.deviceAuthorization.deviceAuthorizationUrl,deviceAuthorizationUrl);
  else assert.equal(plan.security.schemes.oauth.flows.deviceAuthorization,undefined);
  assert.equal(input.resources[0].text,text);

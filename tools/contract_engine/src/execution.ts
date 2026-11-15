@@ -128,7 +128,7 @@ export async function requestMultipartPlan(input:any,captured=createGraph(input,
   }
   try{
     const generated=await multipartGeneration(captured.graph,content,input,captured);
-    return {version:1,snapshot:input.snapshot,identity:plan.identity,representationRevisions:plan.representationRevisions,...generated};
+    return {version:1,snapshot:input.snapshot,identity:plan.identity,...generated};
   }catch(error){
     if(!(error instanceof SourceError)||error.source)throw error;
     throw new SourceError(error.code,error.message,error.range[1]>error.range[0]?error.range:content.definition.range,error.kind,content.definition);
@@ -769,7 +769,7 @@ export function requestOperation(input:any,captured?:ReturnType<typeof createGra
     responses.push({status,source:location(input.resource,at),definition:selected.source,description:v?.description,headers,bodyAllowed,content:family==='2.0'?swaggerResponseContent(graph,selected.resource,selected.pointer,swaggerMedia(graph,input.resource,input.pointer,'produces'),location).map(item=>({...item,...runtimeMediaDescription(item.mediaType),...(!bodyAllowed||item.schema?.file?{incremental:false}:{})})):media(selected.resource,selected.pointer+'/content',v?.content)});
   }
   const identity=createHash('sha256').update(JSON.stringify(['request-examples-v2','oauth-device-v1','parameter-media-v2',multipartProjectionRevision,schemaExamplesRevision,input.snapshot,input.resource,input.pointer,context.occurrence])).digest('hex');
-  return {version:1,snapshot:input.snapshot,root:input.root,identity,family,representationRevisions:{multipart:multipartProjectionRevision,schemaExamples:schemaExamplesRevision,xml:'2',linkset:'2',stream:'2',parameterExamples:'2',partExamples:'1',oauth:'1',parameterMedia:'2'},operation:{method,customMethod:context.customMethod===true,path:context.path,
+  return {version:1,snapshot:input.snapshot,root:input.root,identity,family,operation:{method,customMethod:context.customMethod===true,path:context.path,
     operationId:typeof node.value.operationId==='string'?node.value.operationId:undefined,summary:typeof node.value.summary==='string'?node.value.summary:undefined,
     source:location(input.resource,input.pointer),occurrence:context.occurrence,pathItem:location(context.pathItem.resource,context.pathItem.pointer)},
     servers,parameters:parameters.visible.filter(entry=>family!=='2.0'||!['body','formData'].includes(entry.location!)).map(parameter),security:{requirements,schemes:Object.fromEntries(schemes),anonymous:requirements.some(requirement=>requirement.schemes.length===0)||!securityField},requestBody,ignoredRequestBody,responses,responseStatusNamePolicy:responseStatusNamePolicy(family),
