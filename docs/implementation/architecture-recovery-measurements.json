@@ -1,0 +1,397 @@
+{
+  "version": 1,
+  "recordedAtUtc": "2026-11-15T16:18:25.681053+00:00",
+  "scope": "Frozen first route from original Swagger input to OpenAPI 3.2. This does not qualify complete current conversion, desktop native input, or a release. Later final-path and semantic changes need their own qualification.",
+  "baselineSourceIdentity": "a934e54f7a26a9978814652755c89bde64bca5b259a24e8d4d8083c13ad8f19f",
+  "candidateSourceIdentity": "292f6d5143c69d713e9bc8d050e283445995dbdc5aca2664c9c6c716319f3901",
+  "helperIdentities": {
+    "before": "5381069c662b393fdba776dbaf052d88400945e33d55bea72487910ed6d84fbe",
+    "after": "e84ef48e79d7f97db35c9959dc3e086a291f1d97a9bd35b21c1d0753486f562a"
+  },
+  "method": {
+    "runtime": "Existing official Node v24.15.0; cold fresh process for each row; no concurrency or deadline changes.",
+    "instrumentation": "Private copied CJS bundles increment actual SourceDocument/ReferenceGraph/SourcePlan constructors and SourcePlan.update counters. The new native occurrence compiler is separately delimited. Qualified helpers and source checkpoints remain unchanged.",
+    "updatedUtf16Bytes": "Sum of the UTF-16 source text presented to SourcePlan.update, in bytes. This measures rewrite/reparse work; it is not an assertion about V8 physical copies or IPC.",
+    "independentCold": "Move output IDs to a different directory; reopen without alias metadata or planning seeds; native and Schema analysis complete. Original and moved request-body predicates retain [true,true,false,false,false].",
+    "timingAndMemory": "One measured process sample per row, with instrumentation. Duration covers planMigration; peak RSS covers the complete process including cold checks. These are fixture controls, not a statistical benchmark or desktop input performance result.",
+    "fixture": "1 or 64 named object Models, each with one integer property and required list; 1 or 64 POST operations with a required JSON body/response model reference and an integer query bound of 9007199254740993.00 with exclusiveMinimum:true."
+  },
+  "guards": {
+    "originalHelpersUnchanged": true,
+    "measuredHelpersUnchanged": true
+  },
+  "rows": [
+    {
+      "variant": "before",
+      "scale": 1,
+      "format": "json",
+      "inputUtf8Bytes": 613,
+      "inputSha256": "940de16387edfa6189ac2491c00c12d23dceba4b6b3a6d176b5b5586f18400d4",
+      "reviewComplete": true,
+      "outputFiles": 1,
+      "outputUtf8Bytes": 1070,
+      "durationMs": 289.196464,
+      "peakRssKiB": 197840,
+      "counts": {
+        "documents": 50,
+        "documentUtf16Bytes": 85568,
+        "graphs": 12,
+        "sourcePlans": 4,
+        "sourcePlanCopies": 1,
+        "sourceUpdates": 45,
+        "updatedUtf16Bytes": 75004,
+        "byDocument": {
+          "file:///measure/source/api.json": 49,
+          "file:///measure/published/openapi.json": 1
+        },
+        "compiler": []
+      },
+      "independentMovedColdWithoutAliases": true,
+      "bodyBeforeAfter": [
+        true,
+        true,
+        false,
+        false,
+        false
+      ],
+      "originalInputUnchanged": true
+    },
+    {
+      "variant": "after",
+      "scale": 1,
+      "format": "json",
+      "inputUtf8Bytes": 613,
+      "inputSha256": "940de16387edfa6189ac2491c00c12d23dceba4b6b3a6d176b5b5586f18400d4",
+      "reviewComplete": true,
+      "outputFiles": 1,
+      "outputUtf8Bytes": 625,
+      "durationMs": 216.552679,
+      "peakRssKiB": 196592,
+      "counts": {
+        "documents": 3,
+        "documentUtf16Bytes": 3726,
+        "graphs": 4,
+        "sourcePlans": 0,
+        "sourcePlanCopies": 0,
+        "sourceUpdates": 0,
+        "updatedUtf16Bytes": 0,
+        "byDocument": {
+          "file:///measure/source/api.json": 2,
+          "file:///measure/published/openapi.json": 1
+        },
+        "compiler": [
+          {
+            "documents": 0,
+            "graphs": 0,
+            "sourcePlans": 0,
+            "sourcePlanCopies": 0,
+            "sourceUpdates": 0,
+            "updatedUtf16Bytes": 0
+          }
+        ]
+      },
+      "independentMovedColdWithoutAliases": true,
+      "bodyBeforeAfter": [
+        true,
+        true,
+        false,
+        false,
+        false
+      ],
+      "originalInputUnchanged": true
+    },
+    {
+      "variant": "before",
+      "scale": 1,
+      "format": "yaml",
+      "inputUtf8Bytes": 757,
+      "inputSha256": "02230f0c834e633a7925124f891c9fa5c123af0fe3310808d457a905e50f5499",
+      "reviewComplete": true,
+      "outputFiles": 1,
+      "outputUtf8Bytes": 1245,
+      "durationMs": 331.926302,
+      "peakRssKiB": 204632,
+      "counts": {
+        "documents": 47,
+        "documentUtf16Bytes": 96968,
+        "graphs": 12,
+        "sourcePlans": 4,
+        "sourcePlanCopies": 1,
+        "sourceUpdates": 42,
+        "updatedUtf16Bytes": 84728,
+        "byDocument": {
+          "file:///measure/source/api.yaml": 46,
+          "file:///measure/published/openapi.yaml": 1
+        },
+        "compiler": []
+      },
+      "independentMovedColdWithoutAliases": true,
+      "bodyBeforeAfter": [
+        true,
+        true,
+        false,
+        false,
+        false
+      ],
+      "originalInputUnchanged": true
+    },
+    {
+      "variant": "after",
+      "scale": 1,
+      "format": "yaml",
+      "inputUtf8Bytes": 757,
+      "inputSha256": "02230f0c834e633a7925124f891c9fa5c123af0fe3310808d457a905e50f5499",
+      "reviewComplete": true,
+      "outputFiles": 1,
+      "outputUtf8Bytes": 818,
+      "durationMs": 220.339344,
+      "peakRssKiB": 197268,
+      "counts": {
+        "documents": 3,
+        "documentUtf16Bytes": 4786,
+        "graphs": 4,
+        "sourcePlans": 0,
+        "sourcePlanCopies": 0,
+        "sourceUpdates": 0,
+        "updatedUtf16Bytes": 0,
+        "byDocument": {
+          "file:///measure/source/api.yaml": 2,
+          "file:///measure/published/openapi.yaml": 1
+        },
+        "compiler": [
+          {
+            "documents": 0,
+            "graphs": 0,
+            "sourcePlans": 0,
+            "sourcePlanCopies": 0,
+            "sourceUpdates": 0,
+            "updatedUtf16Bytes": 0
+          }
+        ]
+      },
+      "independentMovedColdWithoutAliases": true,
+      "bodyBeforeAfter": [
+        true,
+        true,
+        false,
+        false,
+        false
+      ],
+      "originalInputUnchanged": true
+    },
+    {
+      "variant": "before",
+      "scale": 64,
+      "format": "json",
+      "inputUtf8Bytes": 26281,
+      "inputSha256": "8b71ad17e5d28e1e7e8c8af0bbe56587d500a923d382fe85b894b85f9db4df64",
+      "reviewComplete": true,
+      "outputFiles": 1,
+      "outputUtf8Bytes": 57986,
+      "durationMs": 8020.233432,
+      "peakRssKiB": 528436,
+      "counts": {
+        "documents": 1940,
+        "documentUtf16Bytes": 149131958,
+        "graphs": 12,
+        "sourcePlans": 4,
+        "sourcePlanCopies": 1,
+        "sourceUpdates": 1935,
+        "updatedUtf16Bytes": 148565716,
+        "byDocument": {
+          "file:///measure/source/api.json": 1939,
+          "file:///measure/published/openapi.json": 1
+        },
+        "compiler": []
+      },
+      "independentMovedColdWithoutAliases": true,
+      "bodyBeforeAfter": [
+        true,
+        true,
+        false,
+        false,
+        false
+      ],
+      "originalInputUnchanged": true
+    },
+    {
+      "variant": "after",
+      "scale": 64,
+      "format": "json",
+      "inputUtf8Bytes": 26281,
+      "inputSha256": "8b71ad17e5d28e1e7e8c8af0bbe56587d500a923d382fe85b894b85f9db4df64",
+      "reviewComplete": true,
+      "outputFiles": 1,
+      "outputUtf8Bytes": 30703,
+      "durationMs": 905.087802,
+      "peakRssKiB": 291172,
+      "counts": {
+        "documents": 3,
+        "documentUtf16Bytes": 175374,
+        "graphs": 4,
+        "sourcePlans": 0,
+        "sourcePlanCopies": 0,
+        "sourceUpdates": 0,
+        "updatedUtf16Bytes": 0,
+        "byDocument": {
+          "file:///measure/source/api.json": 2,
+          "file:///measure/published/openapi.json": 1
+        },
+        "compiler": [
+          {
+            "documents": 0,
+            "graphs": 0,
+            "sourcePlans": 0,
+            "sourcePlanCopies": 0,
+            "sourceUpdates": 0,
+            "updatedUtf16Bytes": 0
+          }
+        ]
+      },
+      "independentMovedColdWithoutAliases": true,
+      "bodyBeforeAfter": [
+        true,
+        true,
+        false,
+        false,
+        false
+      ],
+      "originalInputUnchanged": true
+    },
+    {
+      "variant": "before",
+      "scale": 64,
+      "format": "yaml",
+      "inputUtf8Bytes": 35056,
+      "inputSha256": "db05726e4a4b441db7fc4b469b1d7bb5a8fc4fc78edac77f2652906b74d1b6de",
+      "reviewComplete": true,
+      "outputFiles": 1,
+      "outputUtf8Bytes": 68619,
+      "durationMs": 45561.060124,
+      "peakRssKiB": 552884,
+      "counts": {
+        "documents": 1874,
+        "documentUtf16Bytes": 182318744,
+        "graphs": 12,
+        "sourcePlans": 4,
+        "sourcePlanCopies": 1,
+        "sourceUpdates": 1869,
+        "updatedUtf16Bytes": 181650656,
+        "byDocument": {
+          "file:///measure/source/api.yaml": 1873,
+          "file:///measure/published/openapi.yaml": 1
+        },
+        "compiler": []
+      },
+      "independentMovedColdWithoutAliases": true,
+      "bodyBeforeAfter": [
+        true,
+        true,
+        false,
+        false,
+        false
+      ],
+      "originalInputUnchanged": true
+    },
+    {
+      "variant": "after",
+      "scale": 64,
+      "format": "yaml",
+      "inputUtf8Bytes": 35056,
+      "inputSha256": "db05726e4a4b441db7fc4b469b1d7bb5a8fc4fc78edac77f2652906b74d1b6de",
+      "reviewComplete": true,
+      "outputFiles": 1,
+      "outputUtf8Bytes": 42740,
+      "durationMs": 2077.573801,
+      "peakRssKiB": 319540,
+      "counts": {
+        "documents": 3,
+        "documentUtf16Bytes": 241072,
+        "graphs": 4,
+        "sourcePlans": 0,
+        "sourcePlanCopies": 0,
+        "sourceUpdates": 0,
+        "updatedUtf16Bytes": 0,
+        "byDocument": {
+          "file:///measure/source/api.yaml": 2,
+          "file:///measure/published/openapi.yaml": 1
+        },
+        "compiler": [
+          {
+            "documents": 0,
+            "graphs": 0,
+            "sourcePlans": 0,
+            "sourcePlanCopies": 0,
+            "sourceUpdates": 0,
+            "updatedUtf16Bytes": 0
+          }
+        ]
+      },
+      "independentMovedColdWithoutAliases": true,
+      "bodyBeforeAfter": [
+        true,
+        true,
+        false,
+        false,
+        false
+      ],
+      "originalInputUnchanged": true
+    }
+  ],
+  "additionalExactQueryChecks": [
+    {
+      "format": "json",
+      "passed": true,
+      "values": [
+        false,
+        false,
+        true,
+        true
+      ],
+      "scope": "64-operation new route, before/after actual query runtime predicates at 9007199254740992 through 9007199254740995"
+    },
+    {
+      "format": "yaml",
+      "passed": true,
+      "values": [
+        false,
+        false,
+        true,
+        true
+      ],
+      "scope": "64-operation new route, before/after actual query runtime predicates at 9007199254740992 through 9007199254740995"
+    }
+  ],
+  "remainingAtCapture": [
+    "The new route still used a working emitted-native capture before common final relocation. Final paths and Markdown must join the original occurrence layout.",
+    "Other source-family stages still retain mutable source/provenance mechanisms pending replacement.",
+    "This does not qualify complete current conversion, publication through the desktop, native editing/save/reopen, or a release."
+  ],
+  "diagnostics": "build/diagnostics/architecture-20261115/conversion-native-work/",
+  "viewportIndex": {
+    "scope": "Separate frozen geometry overlay; existing five tests and private paired prefix-work instrumentation. Native input, save and reopen remain unqualified.",
+    "productionSource": {
+      "lib/src/source/source_geometry.dart": "1aa3bec8d378beac27ce7b4ef3f3cbe5b359d9766996eb64c3f6018b79b6c674"
+    },
+    "behavioralCases": 5,
+    "behavioralExitCode": 0,
+    "capturedSourceGuard": true,
+    "privatePackageConfigGuard": true,
+    "work": [
+      {
+        "lines": 1000,
+        "edits": 100,
+        "beforePrefixVisits": 800,
+        "afterPrefixVisits": 300
+      },
+      {
+        "lines": 100000,
+        "edits": 100,
+        "beforePrefixVisits": 78200,
+        "afterPrefixVisits": 300
+      }
+    ],
+    "remainingWork": "Line or wrap-count changes adjust later chunk positions. A width or fold-policy change recomputes affected rows.",
+    "diagnostics": "build/diagnostics/architecture-20261115/viewport-prefix/"
+  }
+}

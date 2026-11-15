@@ -51,10 +51,23 @@ paths. It has not yet produced a jointly qualified release candidate. The
   one command has one undo, and pending-feedback races hold the next actual job
   when completed structural presentation can be reused. Original failed runs
   and the four passing corrections are retained separately.
+  Viewport geometry retains cumulative positions when unchanged wrapping and
+  line counts leave them valid. The five existing geometry controls pass. A
+  private work-count probe over 100 edits in 100,000 lines records 300 local
+  prefix visits instead of 78,200. Changed wrapping or line counts still adjust
+  later chunk positions. This is not native input-loss acceptance.
 - Conversion now has common captured-field and final relocation emission, but
   supported families still use staged source mutation, temporary owners and
   provenance composition. Those remaining mechanisms must be removed before
   architectural recovery can be accepted. A shared emitter alone is insufficient.
+  A first route from original Swagger input to OpenAPI 3.x has reviewed and
+  independently moved cold controls. Its ordinary shared Model and single-use
+  body stay in one output file. On the frozen 64-operation JSON/YAML controls,
+  source rewrites fall from 1,935/1,869 to zero, parsed documents from
+  1,940/1,874 to three, and actual graphs from 12 to four. The pure occurrence
+  compiler constructs no document, graph or SourcePlan. Final-path unification
+  and other source-family stages remain open. These scoped measurements and
+  their limits are in [the measurement record](architecture-recovery-measurements.json).
 - Engine compatibility is admitted at transport protocol 2 against the actual
   loaded helper inventory. A separately receipted Core overlay passed 20 actual
   admission/session controls, including successful same-byte restart, coherent

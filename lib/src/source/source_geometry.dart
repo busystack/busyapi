@@ -43,6 +43,29 @@ class SourceGeometry {
           : math.max(1, (line.text.length / columns).ceil());
     }
 
+    void replace(int head, int end, Iterable<_SourceRowChunk> chunks) {
+      final changed = chunks.toList();
+      final oldLines = _lineEnds[end], oldRows = _rowEnds[end];
+      final lineEnds = <int>[_lineEnds[head]], rowEnds = <int>[_rowEnds[head]];
+      for (final chunk in changed) {
+        lineEnds.add(lineEnds.last + chunk.length);
+        rowEnds.add(rowEnds.last + chunk.tops.last);
+      }
+      _rows.replaceRange(head, end, changed);
+      _lineEnds.replaceRange(head + 1, end + 1, lineEnds.skip(1));
+      _rowEnds.replaceRange(head + 1, end + 1, rowEnds.skip(1));
+      final lineDelta = lineEnds.last - oldLines,
+          rowDelta = rowEnds.last - oldRows;
+      // An edit that preserves line count and wrapping changes only its local
+      // chunks. Later cumulative positions need adjustment only if they move.
+      if (lineDelta != 0 || rowDelta != 0) {
+        for (var i = head + changed.length + 1; i < _lineEnds.length; i++) {
+          _lineEnds[i] += lineDelta;
+          _rowEnds[i] += rowDelta;
+        }
+      }
+    }
+
     final before = indexed, change = lines.change;
     if (before != null &&
         _columns == columns &&
@@ -78,25 +101,15 @@ class SourceGeometry {
             .expand((chunk) => chunk.values)
             .skip(oldLast - _lineEnds[lastChunk]),
       ];
-      _rows.replaceRange(head, tail + 1, _chunks(changed));
+      replace(head, tail + 1, _chunks(changed));
     } else {
-      _rows
-        ..clear()
-        ..addAll(
-          _chunks([
-            for (var line = 1; line <= lines.lineCount; line++) rows(line),
-          ]),
-        );
-    }
-    _lineEnds
-      ..clear()
-      ..add(0);
-    _rowEnds
-      ..clear()
-      ..add(0);
-    for (final chunk in _rows) {
-      _lineEnds.add(_lineEnds.last + chunk.length);
-      _rowEnds.add(_rowEnds.last + chunk.tops.last);
+      replace(
+        0,
+        _rows.length,
+        _chunks([
+          for (var line = 1; line <= lines.lineCount; line++) rows(line),
+        ]),
+      );
     }
     _indexed = lines;
     _columns = columns;
