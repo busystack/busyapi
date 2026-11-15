@@ -1131,44 +1131,25 @@ class OperationRequestPlan {
         'The schema worker returned an unrelated or malformed runtime result',
       );
     }
-    final expectedParameters = <String, int>{};
-    String parameterKey(
-      String subject,
-      String location,
-      String resource,
-      String pointer,
-    ) => jsonEncode([subject, location, resource, pointer]);
-    for (final instance in instances) {
-      final parameter = instance.parameter;
-      if (parameter == null) continue;
-      final key = parameterKey(
-        instance.subject, instance.location, parameter.resource, parameter.pointer,
-      );
-      expectedParameters.update(key, (count) => count + 1, ifAbsent: () => 1);
-    }
-    final actualParameters = <String, int>{};
+    final parameters = instances.where((instance) => instance.parameter != null).iterator;
     for (final proof in result['runtimeEvaluations'] as List) {
       if (proof is! Map || !proof.containsKey('parameter')) continue;
       final parameter = proof['parameter'];
-      if (parameter is! Map ||
+      if (!parameters.moveNext() ||
+          parameter is! Map ||
           parameter.keys.any((key) => key != 'resource' && key != 'pointer') ||
-          parameter['resource'] is! String ||
-          parameter['pointer'] is! String ||
-          proof['subject'] is! String || proof['location'] is! String ||
+          parameter['resource'] != parameters.current.parameter!.resource ||
+          parameter['pointer'] != parameters.current.parameter!.pointer ||
+          proof['subject'] != parameters.current.subject ||
+          proof['location'] != parameters.current.location ||
           proof['complete'] is! bool || proof['valid'] is! bool) {
         throw CoreFailure(
           'runtime.protocol',
           'The serialized parameter proof has malformed captured ownership.',
         );
       }
-      final key = parameterKey(
-        proof['subject'] as String, proof['location'] as String,
-        parameter['resource'] as String, parameter['pointer'] as String,
-      );
-      actualParameters.update(key, (count) => count + 1, ifAbsent: () => 1);
     }
-    if (actualParameters.length != expectedParameters.length ||
-        expectedParameters.entries.any((entry) => actualParameters[entry.key] != entry.value)) {
+    if (parameters.moveNext()) {
       throw CoreFailure(
         'runtime.protocol',
         'The worker omitted, repeated or replaced a serialized parameter proof.',

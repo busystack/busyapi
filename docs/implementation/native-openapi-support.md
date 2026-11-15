@@ -29,6 +29,10 @@ paths. It has not yet produced a jointly qualified release candidate. The
   representation-revision map after cohort admission. A fresh matched helper
   cohort passes 258 Engine cases and seven focused Core cases, including exact
   HTTP bytes, malformed batches, selected-file changes and cold CLI execution.
+  Runtime parameter admission also uses one pass over captured values instead
+  of two JSON-keyed multisets. Its unchanged fault case passes all seven
+  missing/duplicate/ownership/location/shape alterations; the packet, actual
+  runtime and captured-source guards remain in place.
 - Dependency acquisition uses reference interpretation without intermediate
   authoring/UI presentation. Completed structural feedback is shared; in-flight
   cancellation remains local to its request. The same cohort passed 81 focused
