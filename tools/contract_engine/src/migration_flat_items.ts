@@ -42,6 +42,28 @@ export function flatSchemaScopes(graph:ReferenceGraph):ReadonlySet<string>{
     return seen;
 }
 
+/** Exact data operands shared by flat consolidation and native-field
+ * collision checks. This reads intended literal membership, not Schema text. */
+function literalName(name:string,occurrence:Extract<MigrationOutputOccurrence,{kind:'captured'}>):string {
+    const selected=occurrence.names?.get(name)??name;
+    if(typeof selected!=='string')throw new SourceError('migration.flat-items.literal','A native address key is not a concrete literal field');
+    return selected;
+}
+export function migrationFlatValueJson(at:MigrationOutputOccurrence):string {
+    if(at.kind==='value')return at.value instanceof RawJsonValue?at.value.text:JSON.stringify(at.value);
+    if(at.kind==='array')return '['+at.members.map(migrationFlatValueJson).join(',')+']';
+    if(at.kind==='mapping')return '{'+[...at.fields].map(([name,child])=>JSON.stringify(name)+':'+migrationFlatValueJson(child)).join(',')+'}';
+    if(at.kind!=='captured')throw new SourceError('migration.flat-items.literal','A concrete field needs a captured or exact literal value');
+    if(!at.fields?.size&&!at.names?.size&&!at.omitted?.size&&!at.members)return at.document.dataJson(at.pointer);
+    if(at.members)return '['+at.members.map(migrationFlatValueJson).join(',')+']';
+    const node=at.document.dataNode(at.pointer)!,members=new Map<string,MigrationOutputOccurrence>();
+    for(const [name,child]of node.children)if(!at.omitted?.has(name))members.set(name,
+        at.fields?.get(name)??capturedMigrationOccurrence(at.document,child.pointer,{context:at.context,scope:at.scope}));
+    for(const [name,child]of at.fields??[])if(!at.omitted?.has(name))members.set(name,child);
+    return node.kind==='array'?'['+[...members.values()].map(migrationFlatValueJson).join(',')+']':
+        '{'+[...members].map(([name,child])=>JSON.stringify(literalName(name,at))+':'+migrationFlatValueJson(child)).join(',')+'}';
+}
+
 /** Concrete Swagger fields are consolidated from the existing intended output
  * tree. Only literal operands are decoded; generated Schema text is never an
  * input. The two callers differ solely in how an old captured $ref is resolved.
@@ -66,18 +88,7 @@ function flatOccurrence(graph:ReferenceGraph,originalScopes:readonly GraphScope[
     const fail=(at:Value,code:string,message:string,reason:'implementation'|'target-representation'|'source-incomplete'='implementation'):never=>{
         issue(location(at),code,message,reason);throw new FlatRefusal();
     };
-    const raw=(at:Value):string=>{
-        if(at.kind==='captured'&&!at.fields?.size&&!at.names?.size&&!at.omitted?.size&&!at.members)return at.document.dataJson(at.pointer);
-        if(at.kind==='value')return at.value instanceof RawJsonValue?at.value.text:JSON.stringify(at.value);
-        if(at.kind==='array')return '['+at.members.map(raw).join(',')+']';
-        if(at.kind==='mapping')return '{'+[...at.fields].map(([name,child])=>JSON.stringify(name)+':'+raw(child)).join(',')+'}';
-        if(at.kind==='captured'){
-            const node=at.document.dataNode(at.pointer)!;
-            return node.kind==='array'?'['+members(at).map(raw).join(',')+']':
-                '{'+[...fieldsOf(at)].map(([name,child])=>JSON.stringify(name)+':'+raw(child)).join(',')+'}';
-        }
-        return fail(at,'migration.flat-items.literal','A concrete field needs a captured or exact literal value');
-    };
+    const raw=migrationFlatValueJson;
     const literal=(at:Value)=>{
         const known=literals.get(at);if(known)return known;
         // This is exact VALUE proof, never a generated Schema interpretation.
@@ -104,9 +115,9 @@ function flatOccurrence(graph:ReferenceGraph,originalScopes:readonly GraphScope[
         else if(at.kind==='captured'){
             const node=at.document.dataNode(at.pointer);
             if(node?.kind!=='object')return fail(at,'migration.flat-items.shape','A concrete Items Object needs an established primitive or array schema');
-            for(const [name,child]of node.children)if(!at.omitted?.has(name))selected.set(at.names?.get(name)??name,
+            for(const [name,child]of node.children)if(!at.omitted?.has(name))selected.set(literalName(name,at),
                 at.fields?.get(name)??capturedMigrationOccurrence(at.document,child.pointer,{context:at.context,scope:at.scope}));
-            for(const [name,child]of at.fields??[])if(!node.children.has(name)&&!at.omitted?.has(name))selected.set(at.names?.get(name)??name,child);
+            for(const [name,child]of at.fields??[])if(!node.children.has(name)&&!at.omitted?.has(name))selected.set(literalName(name,at),child);
         }else if(at.kind==='value'&&at.value!==null&&typeof at.value==='object'&&!Array.isArray(at.value)&&!(at.value instanceof RawJsonValue)){
             for(const [name,child]of Object.entries(at.value))selected.set(name,value(child));
         }else return fail(at,'migration.flat-items.shape','A concrete Items Object needs an established primitive or array schema');
@@ -284,10 +295,7 @@ export function planFlatSchema(graph:ReferenceGraph,sources:ReadonlyMap<string,S
     const exportFields=(plan:MigrationFlatPlan<MigrationOutputOccurrence>):MigrationFlatPlan=>({type:plan.type,fields:new Map<string,MigrationFlatValue>([...plan.fields].map(([name,field])=>{
         if(field.kind==='captured'&&!field.fields?.size&&!field.names?.size&&!field.omitted?.size&&!field.members)
             return [name,{source:{resource:field.document.id,pointer:field.pointer}}] as const;
-        const json=(field:MigrationOutputOccurrence):string=>field.kind==='value'?(field.value instanceof RawJsonValue?field.value.text:JSON.stringify(field.value)):
-            field.kind==='array'?'['+field.members.map(json).join(',')+']':field.kind==='mapping'?'{'+[...field.fields].map(([name,child])=>JSON.stringify(name)+':'+json(child)).join(',')+'}':
-                field.kind==='captured'?field.document.dataJson(field.pointer):(()=>{throw new SourceError('migration.flat-items.literal','A flat field retained a semantic locator');})();
-        return [name,{raw:json(field)}] as const;
+        return [name,{raw:migrationFlatValueJson(field)}] as const;
     })),...(plan.items?{items:exportFields(plan.items)}:{})});
     return plan?exportFields(plan):undefined;
 }

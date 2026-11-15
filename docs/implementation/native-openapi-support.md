@@ -108,6 +108,16 @@ paths. It has not yet produced a jointly qualified release candidate. The
   HTTP-identity mappings. Such fixed HTTP identities can require the existing
   manifest mapping for opaque bytes. This qualifies the shared routine, not the
   concurrent modern-family integration or removal of its temporary adapter.
+  File and singleton-file fields now share one bounded raw-part proof over
+  intended occurrences; the coordinate adapter calls the same implementation.
+  Six direct groups pass exact metadata, cold native output, actual reference
+  targets, modern raw-domain distinctions and singleton prefix/cardinality rules.
+  On the separately frozen old-coordinator cohort, 369 of 425 existing form
+  controls pass. The remaining 52 downgrade and four fidelity failures have
+  identical problem packets with the original file module. Two initial media
+  setup failures were an omitted private helper; after compiling it from the
+  same frozen source, both certificate cases pass. The original logs remain.
+  The actual target-2 form caller and its adapter deletion are still pending.
 - Engine compatibility is admitted at transport protocol 2 against the actual
   loaded helper inventory. A separately receipted Core overlay passed 20 actual
   admission/session controls, including successful same-byte restart, coherent

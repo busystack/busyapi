@@ -528,5 +528,24 @@
     "nativeOrReleaseQualified": false,
     "completeCurrentConversionQualified": false,
     "diagnostics": "build/diagnostics/architecture-20261115/example-occurrences"
+  },
+  "formFileOccurrences": {
+    "scope": "Frozen e3a4 engine source plus form-file module. Old coordinator and direct raw-part helper; actual target2 caller not switched.",
+    "sourceIdentity": "6fc0bcc0d5747dccb9d20cec46529616fbe52a3481dcdd5a16c086b273f8d540",
+    "sourceFiles": 528,
+    "sourceGuard": true,
+    "privateHelpers": 8,
+    "privateHelperGuard": true,
+    "productionWorkersBuiltOrTested": false,
+    "typecheckExitCode": 0,
+    "existingCases": 425,
+    "passed": 369,
+    "legacyFailures": 56,
+    "sameFailurePacketsWithOriginalFileModule": true,
+    "directGroupsPassed": 6,
+    "setupCorrection": "Initial missing private invariants helper built from unchanged frozen sources; original seven helper identities retained; both affected media certificate cases passed afterward.",
+    "completeCurrentConversionQualified": false,
+    "nativeOrReleaseQualified": false,
+    "diagnostics": "build/diagnostics/architecture-20261115/form-file-occurrences"
   }
 }
