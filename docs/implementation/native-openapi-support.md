@@ -31,6 +31,11 @@ paths. It has not yet produced a jointly qualified release candidate. The
   Core capture cases and 291 registered engine/dispatcher/stream cases. A held
   cancellation counterfactual reproduces the unrelated-request failure when the
   old shared in-flight future is restored.
+  The read-only semantic-diff coverage inventory also uses ordinary capture
+  reuse. A matched helper probe measures one initial graph, zero additional
+  graphs for the unchanged capture, and one new graph when text changes with
+  its original generation retained. Its existing comparator-gap case passes;
+  this probe does not qualify the current converter or native application.
 - Workspace views now retain typed source locations. Storage codecs interpret
   historical JSON keys only at persistence/restoration. Local authoring accepts
   one source command, awaits its required recovery checkpoint, and schedules

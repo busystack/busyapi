@@ -780,7 +780,7 @@ export function requestOperation(input:any,captured?:ReturnType<typeof createGra
  * validity result: it prevents a quiet empty oasdiff result from being called
  * complete where the pinned adapter documents incomplete coverage. */
 export function semanticDiffCoverage(input:any) {
-  const {graph}=createGraph(input);
+  const {graph}=createGraph(input,'ordinary');
   const dynamicReferences=graph.references.filter(reference=>reference.keyword==='$dynamicRef').map(reference=>({resource:reference.resource,pointer:reference.pointer}));
   const reusablePathItems=[...graph.scopes.values()].filter(scope=>scope.kind==='path-item'&&scope.pointer.startsWith('/components/pathItems/')).map(scope=>({resource:scope.resource,pointer:scope.pointer}));
   return {version:1,snapshot:input.snapshot,complete:true,dynamicReferences,reusablePathItems,
