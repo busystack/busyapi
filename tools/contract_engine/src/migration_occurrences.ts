@@ -18,7 +18,7 @@ export type MigrationOutputOccurrence=Readonly<(
     {kind:'value';value:unknown}|
     {kind:'reference';target:MigrationOutputOccurrence;keyword?:'$ref'|'$dynamicRef';anchor?:string}|
     {kind:'address';target:MigrationOutputOccurrence;keyword?:'$ref'|'$dynamicRef';anchor?:string}
-)&{origin?:MigrationOutputSource;origins?:readonly MigrationOutputSource[];nativeKind?:string;namespaces?:ReadonlySet<string>}>;
+)&{origin?:MigrationOutputSource;origins?:readonly MigrationOutputSource[];nativeKind?:string;namespaces?:ReadonlySet<string>;application?:MigrationSchemaProjection}>;
 export type MigrationOutputRoot=Readonly<{source:SourceDocument;resource?:string;occurrence:MigrationOutputOccurrence}>;
 export type MigrationOccurrenceLocation=Readonly<{occurrence:MigrationOutputOccurrence;location:SourceLocation}>;
 export type MigrationOccurrenceOrigin=Readonly<{

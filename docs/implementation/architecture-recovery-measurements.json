@@ -478,8 +478,35 @@
     "unchangedExistingIndependentPrefixFailures": 10,
     "sameTenFailWithOriginalMethods": true,
     "meaning": "Factoring a common properties map must preserve the named domain seen by a residual additionalProperties. Equal field subsets alone do not prove sibling-dependent conditional/item/count applicability.",
-    "allCapturedSourceAnd44HelperGuards": true,
     "completeCurrentConversionQualified": false,
-    "diagnostics": "build/diagnostics/architecture-20261115/tuple-field-factor"
+    "diagnostics": "build/diagnostics/architecture-20261115/tuple-field-factor",
+    "allCapturedSourceAndPrivateHelperGuards": true,
+    "privateHelperCount": 40,
+    "productionWorkersBuiltOrTested": false,
+    "helperCountCorrection": "Focused registry contains40test helpers, separate from4production workers; case results and all captured-byte checks are unchanged."
+  },
+  "flatOccurrenceConsolidation": {
+    "scope": "One shared flat consolidation implementation +legacy adapter only; frozen c2da source with current flat module and type-only occurrence application declaration. Direct native compiler integration is not yet qualified.",
+    "sourceIdentity": "21666b50b8507f3845e7e8adb68e76592416fea1c881d119e57d0e82215938de",
+    "sourceFiles": 527,
+    "sourcesUnchanged": true,
+    "privateHelperCount": 40,
+    "allPrivateHelpersUnchanged": true,
+    "productionWorkersBuiltOrTested": false,
+    "typecheckExitCode": 0,
+    "cases": {
+      "flat-items": {
+        "tests": 157,
+        "passed": 157,
+        "failed": 0
+      },
+      "parameter-metadata": {
+        "tests": 32,
+        "passed": 32,
+        "failed": 0
+      }
+    },
+    "uniquePassed": 189,
+    "diagnostics": "build/diagnostics/architecture-20261115/flat-occurrences"
   }
 }

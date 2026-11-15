@@ -1,4 +1,5 @@
-import {escape,SourceError,valueType} from './document';
+import {escape,SourceError,valueType,SourceDocument,RawJsonValue} from './document';
+import {capturedMigrationOccurrence,migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
 import {compare,decimal,multiple} from './exact_numbers';
 import type {GraphScope,ReferenceGraph} from './reference_graph';
 import type {MigrationIssue} from './migration_schema';
@@ -8,16 +9,12 @@ import {MigrationSchemaProofs,migrationExactValueIdentity} from './migration_sch
 import {MigrationArrayBounds} from './migration_schema_arrays';
 import {constantSchemaAssertion} from './schema_constant_assertions';
 
-type Field=Readonly<{source:SourcePlan;pointer:string}>;
-type Value=Field|Readonly<{raw:string}>;
-type FlatPlan=Readonly<{type:string;fields:ReadonlyMap<string,Value>;items?:FlatPlan}>;
 export type MigrationFlatValue=Readonly<{source:SourceLocation}>|Readonly<{raw:string}>;
-export type MigrationFlatPlan=Readonly<{type:string;fields:ReadonlyMap<string,MigrationFlatValue>;items?:MigrationFlatPlan}>;
+export type MigrationFlatPlan<Value=MigrationFlatValue>=Readonly<{type:string;fields:ReadonlyMap<string,Value>;items?:MigrationFlatPlan<Value>}>;
 const fields=new Set(['type','format','items','collectionFormat','default','maximum','exclusiveMaximum','minimum','exclusiveMinimum',
     'maxLength','minLength','pattern','maxItems','minItems','uniqueItems','enum','multipleOf']);
 const types=new Set(['string','number','integer','boolean','array']);
 const key=(at:SourceLocation)=>JSON.stringify([at.resource,at.pointer]);
-const raw=(value:Value)=>'raw' in value?value.raw:value.source.doc.dataJson(value.pointer);
 
 /** Capture only schema paths that will become concrete Swagger declarations.
  * Fixed aliases and same-instance conjunctions keep their captured ownership;
@@ -45,198 +42,254 @@ export function flatSchemaScopes(graph:ReferenceGraph):ReadonlySet<string>{
     return seen;
 }
 
-/** Swagger 2.0 6.4.10 has concrete recursive Items Objects, not Schema Objects.
- * This compiler consolidates already-lowered conjunctions. It never copies a
- * locator, applicator, object field or unsupported annotation into Items. */
-export function planFlatSchema(graph:ReferenceGraph,sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,
-    inputs:readonly SourceLocation[],issue:MigrationIssue,captured:readonly GraphScope[]=[],omitExamples=false):MigrationFlatPlan|undefined {
+/** Concrete Swagger fields are consolidated from the existing intended output
+ * tree. Only literal operands are decoded; generated Schema text is never an
+ * input. The two callers differ solely in how an old captured $ref is resolved.
+ */
+function flatOccurrence(graph:ReferenceGraph,originalScopes:readonly GraphScope[],inputs:readonly MigrationOutputOccurrence[],issue:MigrationIssue,
+    fixed:(parent:MigrationOutputOccurrence,field:MigrationOutputOccurrence)=>MigrationOutputOccurrence|undefined,
+    originals:(value:MigrationOutputOccurrence)=>readonly Readonly<{context:ReferenceGraph;scope:GraphScope}>[],omitExamples=false,
+    identityOf:(value:MigrationOutputOccurrence)=>unknown=value=>value):MigrationFlatPlan<MigrationOutputOccurrence>|undefined {
+    type Value=MigrationOutputOccurrence;
+    type Atom=Readonly<{value:Value;exclusive?:Value}>;
+    type Plan=MigrationFlatPlan<Value>;
     let work=0;
-    const impossible=():FlatPlan=>({type:'string',fields:new Map<string,Value>([['type',{raw:'"string"'}],['minLength',{raw:'1'}],['maxLength',{raw:'0'}]])});
-    const fail=(at:Field,code:string,message:string,reason:'implementation'|'target-representation'|'source-incomplete'='implementation'):never=>{
-        issue({resource:at.source.doc.id,pointer:at.pointer},code,message,reason);
-        throw new FlatRefusal();
+    const input=inputs[0]??migrationValueOccurrence({});
+    const maps=new Map<Value,ReadonlyMap<string,Value>>(),arrays=new Map<Value,readonly Value[]>(),literals=new Map<Value,Readonly<{document:SourceDocument;pointer:string}>>();
+    const value=(data:unknown):Value=>migrationValueOccurrence(data);
+    const exact=(text:string):Value=>value(new RawJsonValue(text));
+    const location=(at:Value):SourceLocation=>{
+        const origin=at.origin??at.origins?.[0];
+        return origin?{resource:origin.document.id,pointer:origin.pointer}:at.kind==='captured'?{resource:at.document.id,pointer:at.pointer}:
+            originalScopes[0]??{resource:graph.root,pointer:''};
     };
-    const build=(inputs:readonly Field[],root:boolean,active:ReadonlySet<string>=new Set(),inferred:readonly Field[]=[],captured:readonly GraphScope[]=[]):FlatPlan=>{
-        const evidence=inputs[0]??inferred[0];
+    const fail=(at:Value,code:string,message:string,reason:'implementation'|'target-representation'|'source-incomplete'='implementation'):never=>{
+        issue(location(at),code,message,reason);throw new FlatRefusal();
+    };
+    const raw=(at:Value):string=>{
+        if(at.kind==='captured'&&!at.fields?.size&&!at.names?.size&&!at.omitted?.size&&!at.members)return at.document.dataJson(at.pointer);
+        if(at.kind==='value')return at.value instanceof RawJsonValue?at.value.text:JSON.stringify(at.value);
+        if(at.kind==='array')return '['+at.members.map(raw).join(',')+']';
+        if(at.kind==='mapping')return '{'+[...at.fields].map(([name,child])=>JSON.stringify(name)+':'+raw(child)).join(',')+'}';
+        if(at.kind==='captured'){
+            const node=at.document.dataNode(at.pointer)!;
+            return node.kind==='array'?'['+members(at).map(raw).join(',')+']':
+                '{'+[...fieldsOf(at)].map(([name,child])=>JSON.stringify(name)+':'+raw(child)).join(',')+'}';
+        }
+        return fail(at,'migration.flat-items.literal','A concrete field needs a captured or exact literal value');
+    };
+    const literal=(at:Value)=>{
+        const known=literals.get(at);if(known)return known;
+        // This is exact VALUE proof, never a generated Schema interpretation.
+        const selected=at.kind==='captured'&&!at.fields?.size&&!at.names?.size&&!at.omitted?.size&&!at.members?
+            {document:at.document,pointer:at.pointer}:{document:new SourceDocument(raw(at),'file:///busyapi-flat-literal.json',true,'json'),pointer:''};
+        literals.set(at,selected);return selected;
+    };
+    const kind=(at:Value):string=>{
+        if(at.kind==='mapping'||at.kind==='reference')return 'object';if(at.kind==='array')return 'array';
+        if(at.kind==='captured')return valueType(at.document.dataNode(at.pointer)!);
+        if(at.kind==='value'&&!(at.value instanceof RawJsonValue))return valueType({value:at.value});
+        const selected=literal(at);return valueType(selected.document.dataNode(selected.pointer)!);
+    };
+    const scalar=(at:Value|undefined):unknown=>{
+        if(!at)return;
+        if(at.kind==='value'&&!(at.value instanceof RawJsonValue))return at.value;
+        if(at.kind==='captured'&&!at.fields?.size&&!at.names?.size&&!at.omitted?.size&&!at.members)return at.document.dataNode(at.pointer)?.value;
+        const selected=literal(at);return selected.document.dataNode(selected.pointer)?.value;
+    };
+    const fieldsOf=(at:Value):ReadonlyMap<string,Value>=>{
+        const known=maps.get(at);if(known)return known;
+        const selected=new Map<string,Value>();maps.set(at,selected);
+        if(at.kind==='mapping')for(const [name,child]of at.fields)selected.set(name,child);
+        else if(at.kind==='captured'){
+            const node=at.document.dataNode(at.pointer);
+            if(node?.kind!=='object')return fail(at,'migration.flat-items.shape','A concrete Items Object needs an established primitive or array schema');
+            for(const [name,child]of node.children)if(!at.omitted?.has(name))selected.set(at.names?.get(name)??name,
+                at.fields?.get(name)??capturedMigrationOccurrence(at.document,child.pointer,{context:at.context,scope:at.scope}));
+            for(const [name,child]of at.fields??[])if(!node.children.has(name)&&!at.omitted?.has(name))selected.set(at.names?.get(name)??name,child);
+        }else if(at.kind==='value'&&at.value!==null&&typeof at.value==='object'&&!Array.isArray(at.value)&&!(at.value instanceof RawJsonValue)){
+            for(const [name,child]of Object.entries(at.value))selected.set(name,value(child));
+        }else return fail(at,'migration.flat-items.shape','A concrete Items Object needs an established primitive or array schema');
+        return selected;
+    };
+    const members=(at:Value):readonly Value[]=>{
+        const known=arrays.get(at);if(known)return known;
+        let selected:readonly Value[];
+        if(at.kind==='array')selected=at.members;
+        else if(at.kind==='captured'&&at.members)selected=at.members;
+        else if(at.kind==='captured'&&at.document.dataNode(at.pointer)?.kind==='array')
+            selected=[...at.document.dataNode(at.pointer)!.children.values()].map(child=>capturedMigrationOccurrence(at.document,child.pointer,{context:at.context,scope:at.scope}));
+        else if(at.kind==='value'&&Array.isArray(at.value))selected=at.value.map(value);
+        else{
+            const source=literal(at),node=source.document.dataNode(source.pointer)!;
+            if(node.kind!=='array')return fail(at,'migration.flat-items.shape','An exact enum or application array needs member values');
+            selected=[...node.children.values()].map(child=>exact(source.document.dataJson(child.pointer)));
+        }
+        arrays.set(at,selected);return selected;
+    };
+    const identity=(at:Value)=>{const source=literal(at);return migrationExactValueIdentity(source.document,source.pointer);};
+    const copy=(at:Value):Value=>{
+        if(at.kind==='array')return {...at,members:at.members.map(copy)};
+        if(at.kind==='mapping')return {...at,fields:new Map([...at.fields].map(([name,child])=>[name,copy(child)]))};
+        if(at.kind==='captured')return {...at,...(at.members?{members:at.members.map(copy)}:{}),...(at.fields?{fields:new Map([...at.fields].map(([name,child])=>[name,copy(child)]))}:{})};
+        return {...at};
+    };
+    const impossible=():Plan=>({type:'string',fields:new Map([['type',value('string')],['minLength',value(1)],['maxLength',value(0)]])});
+    const build=(inputs:readonly Value[],root:boolean,active:ReadonlySet<unknown>=new Set(),inferred:readonly Value[]=[],captured:readonly GraphScope[]=[]):Plan=>{
+        const evidence=inputs[0]??inferred[0]??input;
         if(active.size>=128)fail(evidence,'migration.flat-items.depth','The concrete item proof exceeded 128 nested array levels');
-        const originals=[...captured];
-        const constraints=new Map<string,Field[]>(),itemInputs:Field[]=[],positional:Field[]=[],unsupported:{field:string;atom:Field}[]=[],walked=new Set<string>();
-        const add=(field:string,value:Field)=>constraints.set(field,[...constraints.get(field)??[],value]);
-        const collect=(at:Field)=>{
+        const original=new Map(captured.map(scope=>[scope,{context:graph,scope}]));
+        const constraints=new Map<string,Atom[]>(),itemInputs:Value[]=[],positional:Value[]=[],unsupported:{field:string;atom:Value}[]=[],walked=new Set<unknown>();
+        const collect=(at:Value)=>{
             if(++work>50000)fail(at,'migration.flat-items.work','The concrete item proof exceeded 50000 captured states');
-            const id=key({resource:at.source.doc.id,pointer:at.pointer});
+            const id=identityOf(at);
             if(active.has(id))fail(at,'migration.flat-items.recursion','A recursive item language cannot be represented by finite concrete Swagger Items Objects','target-representation');
             if(walked.has(id))return;walked.add(id);
-            const original=owners.capturedSchema({resource:at.source.doc.id,pointer:at.pointer});
-            if(original)originals.push(original);
-            const node=at.source.doc.dataNode(at.pointer);
-            if(node?.kind!=='object')fail(at,'migration.flat-items.shape','A concrete Items Object needs an established primitive or array schema');
-            for(const [field,child]of node.children){
-                const atom={source:at.source,pointer:child.pointer};
+            for(const entry of originals(at))original.set(entry.scope,entry);
+            if(at.kind==='reference'){collect(at.target);return;}
+            const entries=fieldsOf(at);
+            for(const [field,child]of entries){
                 if(field==='$ref'){
-                    const target=owners.materialReference(at.source,at.pointer,'2.0');
-                    if(!target)fail(atom,'migration.flat-items.reference','A concrete item requires one captured fixed reference target','source-incomplete');
-                    collect({source:sources.get(target.resource)!,pointer:target.pointer});
-                }else if(field==='allOf'){
-                    for(const branch of child.children.values())collect({source:at.source,pointer:branch.pointer});
-                }else if(field==='items'){
-                    if(child.kind==='array')positional.push(atom);else itemInputs.push(atom);
-                }else if(omitExamples&&root&&['example','examples'].includes(field)){
-                    // An explicit empty parameter override suppresses these
-                    // annotations; the neutral captured schema remains owned.
-                }else if(fields.has(field)||root&&field==='description'||field.startsWith('x-'))add(field,atom);
-                else unsupported.push({field,atom});
+                    const target=child.kind==='address'||child.kind==='reference'?child.target:fixed(at,child);
+                    if(!target)fail(child,'migration.flat-items.reference','A concrete item requires one captured fixed reference target','source-incomplete');
+                    collect(target!);
+                }else if(field==='allOf')for(const branch of members(child))collect(branch);
+                else if(field==='items'){if(kind(child)==='array')positional.push(child);else itemInputs.push(child);}
+                else if(omitExamples&&root&&['example','examples'].includes(field)){
+                    // The actual parameter override suppresses these examples.
+                }else if(fields.has(field)||root&&field==='description'||field.startsWith('x-')){
+                    const exclusive=field==='minimum'?'exclusiveMinimum':field==='maximum'?'exclusiveMaximum':undefined;
+                    const flag=exclusive?entries.get(exclusive):undefined;
+                    const atom:Atom={value:child,...(flag?{exclusive:flag}:{})};
+                    constraints.set(field,[...constraints.get(field)??[],atom]);
+                }else unsupported.push({field,atom:child});
             }
         };
         inputs.forEach(collect);
-        if(originals.some(scope=>{
-            const context=owners.contextOf(scope)??graph;
-            return constantSchemaAssertion(context,scope)===false||new MigrationSchemaProofs(context).domains(scope).size===0;
-        }))return impossible();
-        const output=new Map<string,Value>();
-        const declared=constraints.get('type')??[];
+        if([...original.values()].some(({context,scope})=>constantSchemaAssertion(context,scope)===false||new MigrationSchemaProofs(context).domains(scope).size===0))return impossible();
+        const output=new Map<string,Value>(),declared=constraints.get('type')??[];
         let type:string|undefined;
         for(const field of declared){
-            const next=field.source.doc.dataNode(field.pointer)!.value;
-            if(typeof next!=='string'||!types.has(next))fail(field,'migration.flat-items.type','Swagger flat item types exclude objects, null, files and type unions','target-representation');
-            if(type&&type!==next){
-                if([type,next].every(type=>type==='number'||type==='integer'))type='integer';
-                else return impossible();
-            }else type=next;
+            const next=scalar(field.value);
+            if(typeof next!=='string'||!types.has(next))fail(field.value,'migration.flat-items.type','Swagger flat item types exclude objects, null, files and type unions','target-representation');
+            if(type&&type!==next){if([type,next].every(type=>type==='number'||type==='integer'))type='integer';else return impossible();}
+            else type=next as string;
         }
-        const enumFields=constraints.get('enum')??[];
-        let literals:Field[]|undefined;
-        for(const enumeration of enumFields){
-            const candidates=[...enumeration.source.doc.dataNode(enumeration.pointer)!.children.values()].map(node=>({source:enumeration.source,pointer:node.pointer}));
-            literals=literals?literals.filter(a=>candidates.some(b=>migrationExactValueIdentity(a.source.doc,a.pointer)===migrationExactValueIdentity(b.source.doc,b.pointer))):candidates;
-        }
-        if(literals?.length===0)return impossible();
-        const domain=literals??inferred;
+        const enumFields=constraints.get('enum')??[];let enumeration:Value[]|undefined;
+        for(const field of enumFields){const candidates=members(field.value);enumeration=enumeration?enumeration.filter(a=>candidates.some(b=>identity(a)===identity(b))):[...candidates];}
+        if(enumeration?.length===0)return impossible();
+        const domain=enumeration??inferred;
         if(!type&&domain.length){
-            const kinds = domain.map(field => {
-                const node = field.source.doc.dataNode(field.pointer)!;
-                const type = valueType(node);
-                if (type !== 'number') return type;
-                const value = decimal(raw(field));
-                return value.coefficient === 0n || value.exponent >= 0n ? 'integer' : 'number';
+            const kinds=domain.map(field=>{
+                const name=kind(field);if(name!=='number')return name;
+                const number=decimal(raw(field));return number.coefficient===0n||number.exponent>=0n?'integer':'number';
             });
-            if (kinds.every(kind => kind === 'integer' || kind === 'number')) {
-                type = kinds.includes('number') ? 'number' : 'integer';
-            } else if (kinds.every(kind => kind === kinds[0])) {
-                type = kinds[0];
-            }
+            if(kinds.every(name=>name==='integer'||name==='number'))type=kinds.includes('number')?'number':'integer';
+            else if(kinds.every(name=>name===kinds[0]))type=kinds[0];
         }
         if(!type||!types.has(type))fail(evidence,'migration.flat-items.domain','No captured concrete primitive/array domain certificate establishes this flat Swagger declaration');
         for(const {field,atom}of unsupported){
-            // These native object applications never run for a concrete flat
-            // primitive/array. Their independent schemas remain in the neutral
-            // owner retained below, including any instance metadata inside.
             if(['properties','required','additionalProperties','minProperties','maxProperties'].includes(field))continue;
             fail(atom,'migration.flat-items.keyword','Swagger flat '+(root?'declarations':'Items Objects')+' cannot retain the applicable '+field+' field','target-representation');
         }
-        output.set('type',declared.find(field=>field.source.doc.dataNode(field.pointer)!.value===type)??{raw:JSON.stringify(type)});
-        for(const [field,values]of constraints){
+        output.set('type',declared.find(field=>scalar(field.value)===type)?.value??value(type));
+        for(const [field,atoms]of constraints){
             if(['type','items','enum','minimum','maximum','exclusiveMinimum','exclusiveMaximum'].includes(field))continue;
-            if(/^(min|max)(Length|Items)$/.test(field)){
-                output.set(field,values.reduce((a,b)=>compare(decimal(raw(a)),decimal(raw(b)))*(field.startsWith('min')?1:-1)>=0?a:b));
-            }else if(field==='uniqueItems')output.set(field,values.find(value=>value.source.doc.dataNode(value.pointer)!.value===true)??values[0]);
+            const values=atoms.map(atom=>atom.value);
+            if(/^(min|max)(Length|Items)$/.test(field))output.set(field,values.reduce((a,b)=>compare(decimal(raw(a)),decimal(raw(b)))*(field.startsWith('min')?1:-1)>=0?a:b));
+            else if(field==='uniqueItems')output.set(field,values.find(value=>scalar(value)===true)??values[0]);
             else if(field==='multipleOf'){
-                let value:Value=values[0];
+                let selected=values[0];
                 for(const next of values.slice(1)){
-                    if(multiple(decimal(raw(value)),decimal(raw(next))))continue;
-                    if(multiple(decimal(raw(next)),decimal(raw(value)))){value=next;continue;}
-                    const a=decimal(raw(value)),b=decimal(raw(next)),exponent=a.exponent<b.exponent?a.exponent:b.exponent;
+                    if(multiple(decimal(raw(selected)),decimal(raw(next))))continue;
+                    if(multiple(decimal(raw(next)),decimal(raw(selected)))){selected=next;continue;}
+                    const a=decimal(raw(selected)),b=decimal(raw(next)),exponent=a.exponent<b.exponent?a.exponent:b.exponent;
                     if(a.exponent-exponent>4096n||b.exponent-exponent>4096n)fail(next,'migration.flat-items.divisibility','Exact divisibility consolidation exceeds its exponent budget');
                     const x=a.coefficient*10n**(a.exponent-exponent),y=b.coefficient*10n**(b.exponent-exponent);
                     let c=x,d=y;while(d){const rest=c%d;c=d;d=rest;}
                     const coefficient=x/c*y;
                     if(coefficient.toString().length>4096)fail(next,'migration.flat-items.divisibility','Exact divisibility consolidation exceeds its coefficient budget');
-                    value={raw:coefficient+'e'+exponent};
+                    selected=exact(coefficient+'e'+exponent);
                 }
-                output.set(field,value);
+                output.set(field,selected);
             }else{
-                if(values.length>1&&['format','default','description'].includes(field))
-                    fail(values[1],'migration.flat-items.annotations','Multiple applicable '+field+' annotations have no single flat field preserving their collection','target-representation');
+                if(values.length>1&&['format','default','description'].includes(field))fail(values[1],'migration.flat-items.annotations','Multiple applicable '+field+' annotations have no single flat field preserving their collection','target-representation');
                 if(values.some(value=>raw(value)!==raw(values[0])))fail(values[1],'migration.flat-items.conjunction','Consolidating these '+field+' constraints requires further equivalence evidence');
                 output.set(field,values[0]);
             }
         }
         for(const field of ['minimum','maximum']){
-            const values=constraints.get(field)??[],exclusive=field==='minimum'?'exclusiveMinimum':'exclusiveMaximum';
-            if(!values.length)continue;
-            const strict=(value:Field)=>value.source.doc.dataNode(value.pointer.slice(0,value.pointer.lastIndexOf('/'))+'/'+exclusive)?.value===true;
-            const selected=values.reduce((a,b)=>{
-                const order=compare(decimal(raw(a)),decimal(raw(b)))*(field==='minimum'?1:-1);
-                return order>0||order===0&&strict(a)?a:b;
-            });
-            output.set(field,selected);
-            const at=selected.pointer.slice(0,selected.pointer.lastIndexOf('/'))+'/'+exclusive;
-            if(selected.source.doc.dataNode(at))output.set(exclusive,{source:selected.source,pointer:at});
+            const values=constraints.get(field)??[],exclusive=field==='minimum'?'exclusiveMinimum':'exclusiveMaximum';if(!values.length)continue;
+            const selected=values.reduce((a,b)=>{const order=compare(decimal(raw(a.value)),decimal(raw(b.value)))*(field==='minimum'?1:-1);return order>0||order===0&&scalar(a.exclusive)===true?a:b;});
+            output.set(field,selected.value);
+            if(selected.exclusive)output.set(exclusive,selected.exclusive);
         }
-        if(literals)output.set('enum',enumFields.length===1?enumFields[0]:{raw:'['+literals.map(raw).join(',')+']'});
-        const defaultValue = output.get('default');
-        if (defaultValue && 'source' in defaultValue) {
-            const node = defaultValue.source.doc.dataNode(defaultValue.pointer)!;
-            const actualType = valueType(node);
-            const number = actualType === 'number' ? decimal(raw(defaultValue)) : undefined;
-            const integral = number !== undefined && (number.coefficient === 0n || number.exponent >= 0n);
-            if (!(actualType === type || type === 'integer' && integral)) {
-                fail(defaultValue, 'migration.flat-items.default',
-                    'Swagger flat defaults must conform to their concrete declared type', 'target-representation');
-            }
+        if(enumeration)output.set('enum',enumFields.length===1?enumFields[0].value:exact('['+enumeration.map(raw).join(',')+']'));
+        const defaultValue=output.get('default');
+        if(defaultValue){
+            const actual=kind(defaultValue),number=actual==='number'?decimal(raw(defaultValue)):undefined;
+            const integral=number!==undefined&&(number.coefficient===0n||number.exponent>=0n);
+            if(!(actual===type||type==='integer'&&integral))fail(defaultValue,'migration.flat-items.default','Swagger flat defaults must conform to their concrete declared type','target-representation');
         }
-        let items:FlatPlan|undefined;
+        let items:Plan|undefined;
         if(type==='array'){
-            if(originals.some(scope=>new MigrationArrayBounds(owners.contextOf(scope)??graph).maximum(scope)===0))output.set('maxItems',{raw:'0'});
-            const members=domain.flatMap(field=>{
-                const node=field.source.doc.dataNode(field.pointer)!;
-                return node.kind==='array'?[...node.children.values()].map(child=>({source:field.source,pointer:child.pointer})):[];
-            });
-            if(output.has('maxItems')&&compare(decimal(raw(output.get('maxItems')!)),decimal('0'))===0||domain.length>0&&!members.length)
-                items={type:'string',fields:new Map([['type',{raw:'"string"'}]])};
+            if([...original.values()].some(({context,scope})=>new MigrationArrayBounds(context).maximum(scope)===0))output.set('maxItems',value(0));
+            const children=domain.flatMap(field=>kind(field)==='array'?[...members(field)]:[]);
+            if(output.has('maxItems')&&compare(decimal(raw(output.get('maxItems')!)),decimal('0'))===0||domain.length>0&&!children.length)
+                items={type:'string',fields:new Map([['type',value('string')]])};
             else{
-                if(positional.length&&output.has('maxItems')&&
-                    compare(decimal(raw(output.get('maxItems')!)),decimal('1'))<=0&&
-                    positional.every(field=>field.source.doc.dataNode(field.pointer)!.children.has('0'))){
-                    // With at most one reachable item, every tuple constrains
-                    // the same position. Its tail cannot affect any instance.
-                    for(const field of positional)itemInputs.push({source:field.source,pointer:field.pointer+'/0'});
-                    positional.length=0;
+                if(positional.length&&output.has('maxItems')&&compare(decimal(raw(output.get('maxItems')!)),decimal('1'))<=0&&positional.every(field=>members(field).length>0)){
+                    for(const field of positional)itemInputs.push(members(field)[0]);positional.length=0;
                 }
                 if(positional.length)fail(positional[0],'migration.flat-items.positional','Uniform or exhaustive finite item applicability has not been proved for these reachable positional constraints');
                 const next=new Set([...active,...walked]);
                 if(!itemInputs.length){
-                    if(!members.length)fail(evidence,'migration.flat-items.unrestricted','Swagger Items Objects cannot admit an unrestricted object/null item domain','target-representation');
-                    // An exhaustive whole-array enum proves the types of all
-                    // reachable members, including nested array members.
-                    items=build([],false,next,members);
-                }else {
-                    // A copied Header has no claim on its neutral schema's
-                    // identity, but a uniform items application still has
-                    // captured child bounds. Positional parents cannot supply
-                    // this certificate: their tail need not govern prefixes.
-                    const children=originals.flatMap(parent=>{
-                        const context=owners.contextOf(parent)??graph,proofs=new MigrationSchemaProofs(context);
-                        return proofs.conjuncts(parent).flatMap(part=>{
-                            const value=context.docs.get(part.resource)!.dataNode(part.pointer)?.value;
-                            if(Array.isArray(value?.prefixItems)||Array.isArray(value?.items))return [];
-                            const child=context.scopeAs(part.resource,part.pointer+'/items','schema');return child?[child]:[];
-                        });
-                    });
-                    items=build(itemInputs,false,next,members,children);
-                }
+                    if(!children.length)fail(evidence,'migration.flat-items.unrestricted','Swagger Items Objects cannot admit an unrestricted object/null item domain','target-representation');
+                    items=build([],false,next,children);
+                }else items=build(itemInputs,false,next,children);
             }
         }
-        return {type,fields:output,...(items?{items}:{})};
+        return {type:type!,fields:new Map([...output].map(([name,field])=>[name,copy(field)])),...(items?{items}:{})};
     };
-    try{
-        const plan=build(inputs.map(at=>({source:sources.get(at.resource)!,pointer:at.pointer})),true,new Set(),[],captured);
-        const capture=(plan:FlatPlan):MigrationFlatPlan=>({type:plan.type,fields:new Map<string,MigrationFlatValue>([...plan.fields].map(([name,value])=>{
-            if('raw' in value)return [name,value] as const;
-            return [name,{source:{resource:value.source.doc.id,pointer:value.pointer}}] as const;
-        })),...(plan.items?{items:capture(plan.items)}:{})});
-        return capture(plan);
-    }catch(error){if(error instanceof FlatRefusal)return;throw error;}
+    try{return build(inputs,true,new Set(),[],input.application?[]:originalScopes);}catch(error){if(error instanceof FlatRefusal)return;throw error;}
+}
+
+/** The immutable conversion path follows actual intended reference targets. */
+export function planFlatOccurrence(graph:ReferenceGraph,originalScopes:readonly GraphScope[],occurrence:MigrationOutputOccurrence,issue:MigrationIssue,
+    options:Readonly<{omitExamples?:boolean}>={}):MigrationFlatPlan<MigrationOutputOccurrence>|undefined {
+    return flatOccurrence(graph,originalScopes,[occurrence],issue,()=>undefined,at=>{
+        if(at.application)return [];
+        const sources=[...(at.kind==='captured'?[{context:at.context,scope:at.scope,pointer:at.pointer}]:[]),...at.origins??[],...(at.origin?[at.origin]:[])];
+        return sources.flatMap(source=>source.context&&source.scope?.kind==='schema'&&source.pointer===source.scope.pointer?
+            [{context:source.context,scope:source.scope}]:[]);
+    },options.omitExamples);
+}
+
+/** Transitional material-coordinate adapter; it shares all consolidation with
+ * planFlatOccurrence and disappears with the last staged caller. */
+export function planFlatSchema(graph:ReferenceGraph,sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,
+    inputs:readonly SourceLocation[],issue:MigrationIssue,captured:readonly GraphScope[]=[],omitExamples=false):MigrationFlatPlan|undefined {
+    const cache=new Map<string,MigrationOutputOccurrence>();
+    const capture=(at:SourceLocation):MigrationOutputOccurrence=>{
+        const id=key(at),known=cache.get(id);if(known)return known;
+        const occurrence=capturedMigrationOccurrence(sources.get(at.resource)!.doc,at.pointer);cache.set(id,occurrence);return occurrence;
+    };
+    const plan=flatOccurrence(graph,captured,inputs.map(capture),issue,(at)=>{
+        if(at.kind!=='captured')return;
+        const source=sources.get(at.document.id),target=source&&owners.materialReference(source,at.pointer,'2.0');return target?capture(target):undefined;
+    },at=>{
+        if(at.kind!=='captured')return [];
+        const scope=owners.capturedSchema({resource:at.document.id,pointer:at.pointer});return scope?[{scope,context:owners.contextOf(scope)??graph}]:[];
+    },omitExamples,at=>at.kind==='captured'?key({resource:at.document.id,pointer:at.pointer}):at);
+    const exportFields=(plan:MigrationFlatPlan<MigrationOutputOccurrence>):MigrationFlatPlan=>({type:plan.type,fields:new Map<string,MigrationFlatValue>([...plan.fields].map(([name,field])=>{
+        if(field.kind==='captured'&&!field.fields?.size&&!field.names?.size&&!field.omitted?.size&&!field.members)
+            return [name,{source:{resource:field.document.id,pointer:field.pointer}}] as const;
+        const json=(field:MigrationOutputOccurrence):string=>field.kind==='value'?(field.value instanceof RawJsonValue?field.value.text:JSON.stringify(field.value)):
+            field.kind==='array'?'['+field.members.map(json).join(',')+']':field.kind==='mapping'?'{'+[...field.fields].map(([name,child])=>JSON.stringify(name)+':'+json(child)).join(',')+'}':
+                field.kind==='captured'?field.document.dataJson(field.pointer):(()=>{throw new SourceError('migration.flat-items.literal','A flat field retained a semantic locator');})();
+        return [name,{raw:json(field)}] as const;
+    })),...(plan.items?{items:exportFields(plan.items)}:{})});
+    return plan?exportFields(plan):undefined;
 }
 
 class FlatRefusal extends Error {}

@@ -92,6 +92,12 @@ paths. It has not yet produced a jointly qualified release candidate. The
   the original methods makes both fail. Ten older independently referenced
   prefix cases still fail identically on both coherent cohorts and remain
   conversion cutover work. These are scoped controls, not full qualification.
+  Flat Header/Parameter/Form constraints now share one consolidation over the
+  existing intended occurrence tree. Its material-coordinate adapter passes
+  the unchanged 157 flat-item and 32 parameter metadata controls on a frozen
+  cohort; all 40 private helper hashes and captured source hashes match after
+  execution. The four production workers are a separate asset group. Direct
+  native-consumer integration and deletion of the adapter remain open.
 - Engine compatibility is admitted at transport protocol 2 against the actual
   loaded helper inventory. A separately receipted Core overlay passed 20 actual
   admission/session controls, including successful same-byte restart, coherent
