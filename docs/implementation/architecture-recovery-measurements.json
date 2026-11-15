@@ -393,5 +393,38 @@
     ],
     "remainingWork": "Line or wrap-count changes adjust later chunk positions. A width or fold-policy change recomputes affected rows.",
     "diagnostics": "build/diagnostics/architecture-20261115/viewport-prefix/"
+  },
+  "nativeEditing": {
+    "head": "486fa5172687fc4dfa4fc377fd5d6328c4b28a2d",
+    "scope": "Unchanged native editing journey on fresh committed486fa51 release assembly only. Converter WIP and full automated release qualification remain separate.",
+    "command": [
+      "/usr/bin/python3",
+      "tools/test_openapi_application.py",
+      "--version",
+      "3.0.4",
+      "--format",
+      "yaml",
+      "--edit",
+      "--evidence",
+      "/tmp/busyapi-native-486fa51-x6cygcuv/native-3.0.4-yaml"
+    ],
+    "exitCode": 1,
+    "elapsedSeconds": 37.79460370587185,
+    "sourceUnchanged": true,
+    "candidateUnchanged": true,
+    "sdkTrackedSourcesUnchanged": true,
+    "sourceIdentity": "cebea09740d292029a7af7a541ccab0c749895d105e00a6a7be78c92112b8ace",
+    "candidateIdentity": "234c1482ffd9a29fd9b61b9572a4b202e39d872f910673f5d99afd7a8c7992be",
+    "acceptedNativeJourney": false,
+    "evidence": "/tmp/busyapi-native-486fa51-x6cygcuv/native-3.0.4-yaml",
+    "assemblyCandidateIdentity": "234c1482ffd9a29fd9b61b9572a4b202e39d872f910673f5d99afd7a8c7992be",
+    "expectedTitle": "edited 3.0.4",
+    "actualTitle": "edited 3.",
+    "caret": 9,
+    "sourceFileBytes": 430,
+    "sourceFileUnchanged": true,
+    "completedSaveHistoryReopen": false,
+    "causeEstablished": false,
+    "diagnostics": "build/diagnostics/architecture-20261115/native-486fa51"
   }
 }

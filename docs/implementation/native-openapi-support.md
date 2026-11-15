@@ -368,7 +368,22 @@ conversion-subset ledger is in
 `build/diagnostics/simplification-review-20261114/runtime-line-ledger.json`.
 The complete current qualification still rejects the candidate as described above.
 
-## Current native input reproduction — 2026-11-14
+## Current native input reproduction — 2026-11-15
+
+A fresh private release assembly of committed `486fa51` ran the unchanged
+`--version 3.0.4 --format yaml --edit` journey on the same official Flutter
+3.47.5/native host. The fast Title burst retained `edited 3.` rather than
+`edited 3.0.4`. The driver failed before save, history and reopen. The 430-byte
+source file stayed unchanged. Tracked source, candidate and SDK guards pass;
+the actual four helpers and resource-package components match their inventory.
+This is a new reproduction on the committed editing/lifecycle/capture changes,
+including incremental viewport indexing. It does not identify the cause of
+input loss and excludes the concurrent conversion work. Native and release
+acceptance remain unqualified. Exact command, source/artifact identities,
+control tree, screenshots and memory evidence are retained under
+`build/diagnostics/architecture-20261115/native-486fa51/`.
+
+## Earlier native input reproduction — 2026-11-14
 
 The unchanged owned-window driver ran the ordinary release at `4210917` with
 `--version 3.0.4 --format yaml --edit`. Ctrl+A, `edited 3.0.4` and Tab left only
