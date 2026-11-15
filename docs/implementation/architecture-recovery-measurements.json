@@ -469,5 +469,17 @@
     "completeCurrentConversionQualified": false,
     "nativeOrReleaseQualified": false,
     "diagnostics": "build/diagnostics/architecture-20261115/conversion-publication"
+  },
+  "tupleFieldFactor": {
+    "scope": "Shared original tuple proof and temporary legacy adapter only; separately frozen c2da source plus three-file overlay. Later modern final-output compiler excluded.",
+    "newYamlJsonCasesPassed": 2,
+    "isolatedTypecheckExitCode": 0,
+    "coherentOriginalCounterfactualFailsBothNewCases": true,
+    "unchangedExistingIndependentPrefixFailures": 10,
+    "sameTenFailWithOriginalMethods": true,
+    "meaning": "Factoring a common properties map must preserve the named domain seen by a residual additionalProperties. Equal field subsets alone do not prove sibling-dependent conditional/item/count applicability.",
+    "allCapturedSourceAnd44HelperGuards": true,
+    "completeCurrentConversionQualified": false,
+    "diagnostics": "build/diagnostics/architecture-20261115/tuple-field-factor"
   }
 }

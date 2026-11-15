@@ -707,7 +707,7 @@ export class MigrationSchemaOwners {
      * select the neutral schemas; the caller explicitly selects the variant.
      * All fixed references use captured targets and current CST coordinates. */
     assertionVariant(context:ReferenceGraph,scope:GraphScope,source:SourcePlan,pointer:string,label:string,targetFamily:string,
-        removed:readonly string[]=[]):SourceLocation {
+        removed:readonly string[]=[],properties:readonly string[]=[]):SourceLocation {
         const captured=source.fork();
         const variant=this.separate({...scope,pointer},label,{captured,identity:JSON.stringify([scope.resource,scope.pointer,label])}).location;
         const output=this.sources.get(variant.resource)!;
@@ -784,6 +784,9 @@ export class MigrationSchemaOwners {
             const field=variant.pointer+suffix,parent=field.slice(0,field.lastIndexOf('/'));
             this.admit(output,2);output.remove(field,true,true,true);
             if(output.doc.dataNode(parent)?.kind==='array'&&!output.doc.dataNode(parent)!.children.size)output.remove(parent,true,true,true);
+        }
+        if(properties.length){
+            this.admit(output);output.set(variant.pointer+'/properties',Object.fromEntries(properties.map(name=>[name,{}])));
         }
         return variant;
     }

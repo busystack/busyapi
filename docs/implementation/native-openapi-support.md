@@ -84,6 +84,14 @@ paths. It has not yet produced a jointly qualified release candidate. The
   controls do not qualify them or native editing. The earlier work counts and
   current publication scope are in
   [the measurement record](architecture-recovery-measurements.json).
+  A focused old-route probe also found that common-field tuple factoring could
+  approve output that rejected valid objects: removing `properties` changed a
+  residual `additionalProperties` domain. The shared proof now retains that
+  named domain and declines unproved splits of sibling-dependent keywords.
+  Two new YAML/JSON relocated validation-and-annotation cases pass; restoring
+  the original methods makes both fail. Ten older independently referenced
+  prefix cases still fail identically on both coherent cohorts and remain
+  conversion cutover work. These are scoped controls, not full qualification.
 - Engine compatibility is admitted at transport protocol 2 against the actual
   loaded helper inventory. A separately receipted Core overlay passed 20 actual
   admission/session controls, including successful same-byte restart, coherent

@@ -107,6 +107,29 @@ test('uniform tuple proofs preserve annotations and exact nonintegral prefix val
 });
 
 const {evaluateMigrationAnnotations}=require('./dist/migration_annotations.cjs');
+for(const format of ['yaml','json'])test(`${format} a factored property map preserves its prefix additionalProperties domain`,async()=>{
+ const root='file:///tuple-domain/api.'+format;
+ const node={type:'object',properties:{id:{type:'integer',description:'Identifier'}},description:'Node item'};
+ const document={openapi:'3.2.1',info:{title:'Tuple domain',version:'1'},paths:{},components:{schemas:{
+  Tuple:{type:'array',prefixItems:[{...node,additionalProperties:false}],items:{$ref:'#/components/schemas/Node'}},Node:node,
+ }}};
+ const text=format==='yaml'?YAML.stringify(document):JSON.stringify(document);
+ const input={root,snapshot:'tuple-domain',targetVersion:'2.0',destination:'file:///tuple-domain-output/',resources:[{id:root,text,generation:1}]};
+ const values=['[]','[{"id":1}]','[{"id":"bad"}]','[{"id":1,"other":true}]','[{"id":1},{"id":2}]'];
+ const evaluate=async(packet,prefix)=>{
+  const result=await evaluateMigrationAnnotations({...packet,runtimeInstances:values.map(text=>({subject:'response-body',text,
+   location:'Tuple',schema:{resource:packet.root,pointer:prefix+'/Tuple'}}))});
+  assert.equal(result.checked.complete,true,JSON.stringify(result.checked.findings));
+  return {valid:result.checked.runtimeEvaluations.map(value=>value.valid),annotations:result.annotations};
+ };
+ const before=await evaluate(input,'/components/schemas');assert.deepEqual(before.valid,[true,true,false,false,true]);
+ const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
+ const moved='file:///tuple-domain-moved/';
+ const output={root:new URL(review.outputs.find(output=>output.id===review.outputRoot).path,moved).href,snapshot:'cold-tuple-domain',
+  resources:review.outputs.map(output=>({id:new URL(output.path,moved).href,text:output.text,generation:0}))};
+ assert.equal(analyse(output).status,'complete');assert.deepEqual(await evaluate(output,'/definitions'),before);
+ assert.equal(input.resources[0].text,text);
+});
 for(const version of ['3.1.0','3.1.1','3.1.2','3.2.0','3.2.1'])for(const format of ['yaml','json'])
 for(const mode of ['bounds','integer-lattice','finite-prefix','object','factored-metadata','keyword-factor'])
 test(`${version} ${format} unbounded ${mode} tail proof preserves exact assertions, annotations and independent owners`,async()=>{

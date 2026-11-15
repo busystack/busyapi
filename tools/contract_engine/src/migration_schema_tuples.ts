@@ -15,7 +15,11 @@ import {SourceDocument} from './document';
 
 type TupleField=Readonly<{source:Readonly<{resource:string;pointer:string}>;raw:string}>;
 type UniformTuple=Readonly<{selected:GraphScope|undefined;applications:readonly GraphScope[];aliases:readonly GraphScope[]}>;
-export type MigrationTupleTailFactor=Readonly<{scope:GraphScope;conjunct?:GraphScope;fields?:readonly string[]}>;
+export type MigrationTupleTailFactor=Readonly<{
+    scope:GraphScope;conjunct?:GraphScope;fields?:readonly string[];
+    /** The residual additionalProperties still excludes these authored names. */
+    properties?:readonly string[];
+}>;
 export type MigrationTuple=Readonly<{
     context:ReferenceGraph;scope:GraphScope;target:string;keyword:'items'|'prefixItems';prefixes:readonly GraphScope[];
     tail:Readonly<{kind:'open'|'closed'|'schema';scope?:GraphScope}>;
@@ -205,7 +209,22 @@ function tupleTailFactors(graph:ReferenceGraph,prefixes:readonly GraphScope[],ta
             if(!Object.hasOwn(value,field)||sourceValueIdentity(graph.docs.get(prefix.resource)!,original)!==
                 sourceValueIdentity(graph.docs.get(selected.resource)!,selected.pointer+'/'+escaped))return;
         }
-        factors.push(Object.freeze({scope:prefix,fields:Object.freeze(fields)}));
+        // Equal fields are a common conjunct only when their sibling-dependent
+        // applicability is unchanged. An if without its then, or items without
+        // its prefix, is not the assertion originally captured here.
+        const coupled=[['if','then','else'],['prefixItems','items'],['contains','minContains','maxContains']];
+        if(coupled.some(group=>group.some(name=>Object.hasOwn(tailValue,name))&&
+            group.some(name=>Object.hasOwn(value,name)!==Object.hasOwn(tailValue,name))))return;
+        if(Object.hasOwn(tailValue,'additionalProperties')&&['properties','patternProperties'].some(name=>
+            Object.hasOwn(value,name)!==Object.hasOwn(tailValue,name)))return;
+        if(Object.hasOwn(value,'additionalProperties')&&!Object.hasOwn(tailValue,'additionalProperties')&&Object.hasOwn(tailValue,'patternProperties'))return;
+        // Evaluated coverage is local to its original application. A common
+        // field subset alone cannot prove a split of that coverage context.
+        if(['unevaluatedProperties','unevaluatedItems'].some(name=>Object.hasOwn(value,name))&&
+            Object.keys(value).some(name=>!Object.hasOwn(tailValue,name)))return;
+        const properties=Object.hasOwn(value,'additionalProperties')&&!Object.hasOwn(tailValue,'additionalProperties')&&
+            Object.hasOwn(tailValue,'properties')?Object.freeze(Object.keys(tailValue.properties)):undefined;
+        factors.push(Object.freeze({scope:prefix,fields:Object.freeze(fields),...(properties?.length?{properties}:{})}));
     }
     return Object.freeze(factors);
 }
@@ -213,7 +232,7 @@ function tupleTailFactors(graph:ReferenceGraph,prefixes:readonly GraphScope[],ta
 function factorTupleTail(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan,pointer:string,prefixes:readonly GraphScope[],
     tail:GraphScope,owners:MigrationSchemaOwners,target:string):boolean {
     const facts=tupleTailFactors(graph,prefixes,tail);if(!facts)return false;
-    const factors:{scope:GraphScope;suffixes:string[]}[]=[];
+    const factors:{scope:GraphScope;suffixes:string[];properties?:readonly string[]}[]=[];
     for(const fact of facts){
         const current=source.current(fact.scope.pointer,fact.scope.resource);if(current===undefined)return false;
         const originals=fact.conjunct?[fact.conjunct.pointer]:fact.fields!.map(field=>fact.scope.pointer+'/'+field.replace(/~/g,'~0').replace(/\//g,'~1'));
@@ -222,7 +241,7 @@ function factorTupleTail(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan
             const at=source.current(original,fact.scope.resource);if(at===undefined||!at.startsWith(current+'/'))return false;
             suffixes.push(at.slice(current.length));
         }
-        factors.push({scope:fact.scope,suffixes});
+        factors.push({scope:fact.scope,suffixes,...(fact.properties?{properties:fact.properties}:{})});
     }
     const context=owners.contextOf(scope);if(!context)return false;
     const variants=[];
@@ -230,7 +249,7 @@ function factorTupleTail(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan
         const current=source.current(factor.scope.pointer,factor.scope.resource);if(current===undefined)return false;
         owners.move(factor.scope,source,current,'tuple_position',{layout:'array-item',context});
         const neutral=owners.uniqueLocation(factor.scope);
-        const variant=owners.assertionVariant(graph,factor.scope,neutral.source,neutral.location.pointer,'tuple_prefix',target,factor.suffixes);
+        const variant=owners.assertionVariant(graph,factor.scope,neutral.source,neutral.location.pointer,'tuple_prefix',target,factor.suffixes,factor.properties);
         variants.push({$ref:owners.reference(variant,target)});
     }
     source.set(pointer+'/prefixItems',variants);return true;
