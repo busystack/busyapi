@@ -3,8 +3,28 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:yaml/yaml.dart';
 import 'package:busyapi_core/busyapi_core.dart';
 import 'refactoring_command.dart';
+
+// The CLI retains the legacy structured JSON view only at its export edge.
+// Reviewed publication owns the exact text, including numbers outside JSON's
+// finite floating range; its digest never depends on this display projection.
+Object? _migrationManifestJson(String text) {
+  var work = 0;
+  Object? project(Object? value, int depth) {
+    if (++work > 2000000 || depth > 128) {
+      throw const FormatException('Configuration nesting or work limit');
+    }
+    if (value is Map) return {
+      for (final entry in value.entries) entry.key: project(entry.value, depth + 1),
+    };
+    if (value is List) return [for (final item in value) project(item, depth + 1)];
+    // The previous engine-side JSON serialization exported these as null.
+    return value is double && !value.isFinite ? null : value;
+  }
+  return project(loadYaml(text), 0);
+}
 
 int _migrationExitCode(MigrationOutput output) {
   if (output.publishable) return 0;
@@ -571,6 +591,8 @@ Future<void> runBusyApi(
           stdout.writeln(
             jsonEncode({
               ...output.result,
+              if (output.result['manifestText'] case final String text)
+                'manifest': _migrationManifestJson(text),
               'reviewIdentity': output.identity,
               'published': options['apply'] != null,
               'destination': output.destination,

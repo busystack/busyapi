@@ -20,5 +20,5 @@ function capture(version='3.0.4',format='yaml'){
 }
 const reopened=(plan,destination)=>({root:destination?new URL(plan.entry,destination).href:plan.outputRoot,snapshot:'cold-R2',
  resources:plan.outputs.map(output=>({id:destination?new URL(output.path,destination).href:output.id,text:output.text,generation:0,
-  aliases:Object.entries(plan.manifest.resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}))});
+  aliases:Object.entries(YAML.parse(plan.manifestText).resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}))});
 module.exports={capture,render,reopened,versions};

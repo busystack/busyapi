@@ -11,6 +11,8 @@ import {constantSchemaAssertion} from './schema_constant_assertions';
 type Field=Readonly<{source:SourcePlan;pointer:string}>;
 type Value=Field|Readonly<{raw:string}>;
 type FlatPlan=Readonly<{type:string;fields:ReadonlyMap<string,Value>;items?:FlatPlan}>;
+export type MigrationFlatValue=Readonly<{source:SourceLocation}>|Readonly<{raw:string}>;
+export type MigrationFlatPlan=Readonly<{type:string;fields:ReadonlyMap<string,MigrationFlatValue>;items?:MigrationFlatPlan}>;
 const fields=new Set(['type','format','items','collectionFormat','default','maximum','exclusiveMaximum','minimum','exclusiveMinimum',
     'maxLength','minLength','pattern','maxItems','minItems','uniqueItems','enum','multipleOf']);
 const types=new Set(['string','number','integer','boolean','array']);
@@ -46,10 +48,9 @@ export function flatSchemaScopes(graph:ReferenceGraph):ReadonlySet<string>{
 /** Swagger 2.0 6.4.10 has concrete recursive Items Objects, not Schema Objects.
  * This compiler consolidates already-lowered conjunctions. It never copies a
  * locator, applicator, object field or unsupported annotation into Items. */
-export function materializeFlatSchema(graph:ReferenceGraph,sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,
-    source:SourcePlan,pointer:string,scope:GraphScope,issue:MigrationIssue,schemaScope?:GraphScope):string|undefined {
+export function planFlatSchema(graph:ReferenceGraph,sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,
+    inputs:readonly SourceLocation[],issue:MigrationIssue,captured:readonly GraphScope[]=[],omitExamples=false):MigrationFlatPlan|undefined {
     let work=0;
-    const rootSchema=schemaScope??graph.scopeAs(scope.resource,scope.pointer+'/schema','schema');
     const impossible=():FlatPlan=>({type:'string',fields:new Map<string,Value>([['type',{raw:'"string"'}],['minLength',{raw:'1'}],['maxLength',{raw:'0'}]])});
     const fail=(at:Field,code:string,message:string,reason:'implementation'|'target-representation'|'source-incomplete'='implementation'):never=>{
         issue({resource:at.source.doc.id,pointer:at.pointer},code,message,reason);
@@ -80,6 +81,9 @@ export function materializeFlatSchema(graph:ReferenceGraph,sources:ReadonlyMap<s
                     for(const branch of child.children.values())collect({source:at.source,pointer:branch.pointer});
                 }else if(field==='items'){
                     if(child.kind==='array')positional.push(atom);else itemInputs.push(atom);
+                }else if(omitExamples&&root&&['example','examples'].includes(field)){
+                    // An explicit empty parameter override suppresses these
+                    // annotations; the neutral captured schema remains owned.
                 }else if(fields.has(field)||root&&field==='description'||field.startsWith('x-'))add(field,atom);
                 else unsupported.push({field,atom});
             }
@@ -226,24 +230,13 @@ export function materializeFlatSchema(graph:ReferenceGraph,sources:ReadonlyMap<s
         return {type,fields:output,...(items?{items}:{})};
     };
     try{
-        const plan=build([{source,pointer}],true,new Set(),[],rootSchema?[rootSchema]:[]),snapshots=new Map<SourcePlan,SourcePlan>();
-        const capture=(plan:FlatPlan):FlatPlan=>({type:plan.type,fields:new Map<string,Value>([...plan.fields].map(([name,value])=>{
+        const plan=build(inputs.map(at=>({source:sources.get(at.resource)!,pointer:at.pointer})),true,new Set(),[],captured);
+        const capture=(plan:FlatPlan):MigrationFlatPlan=>({type:plan.type,fields:new Map<string,MigrationFlatValue>([...plan.fields].map(([name,value])=>{
             if('raw' in value)return [name,value] as const;
-            let snapshot=snapshots.get(value.source);if(!snapshot){snapshot=value.source.fork();snapshots.set(value.source,snapshot);}
-            return [name,{source:snapshot,pointer:value.pointer}] as const;
+            return [name,{source:{resource:value.source.doc.id,pointer:value.pointer}}] as const;
         })),...(plan.items?{items:capture(plan.items)}:{})});
-        const captured=capture(plan),schema=rootSchema;
-        if(!schema)fail({source,pointer},'migration.flat-items.owner','The flat declaration has no captured Schema Object owner','source-incomplete');
-        owners.move(schema,source,pointer,'flat_schema',{context:graph,layout:'array-item'});
-        const render=(plan:FlatPlan,at:string)=>{
-            owners.admit(source,2);source.set(at,{});
-            for(const [field,value]of plan.fields){
-                if('raw' in value)source.exact(at+'/'+escape(field),value.raw);
-                else owners.copyAssertionField(source,at+'/'+escape(field),value.source,value.pointer);
-            }
-            if(plan.items)render(plan.items,at+'/items');
-        };
-        render(captured,pointer);return plan.type;
+        return capture(plan);
     }catch(error){if(error instanceof FlatRefusal)return;throw error;}
 }
+
 class FlatRefusal extends Error {}

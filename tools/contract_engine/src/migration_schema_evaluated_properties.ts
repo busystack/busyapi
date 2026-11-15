@@ -4,7 +4,8 @@ import type {GraphScope,GraphReference,ReferenceGraph} from './reference_graph';
 import type {MigrationSchemaOwners} from './migration_schema_owners';
 import type {SourcePlan} from './source_plan';
 import type {MigrationPropertyDomains} from './migration_schema_name_domains';
-import {annotationAny as any,annotationAll as all,annotationNot as negate,emitAnnotationGuard,type AnnotationGuard as Guard} from './migration_schema_annotation_guards';
+import {annotationAny as any,annotationAll as all,annotationNot as negate,emitAnnotationGuard,emitAnnotationGuardOutput,type AnnotationGuard as Guard} from './migration_schema_annotation_guards';
+import type {MigrationOutputOccurrence} from './migration_occurrences';
 import {universalNamePatterns,finiteRegexNameSuperset} from './migration_schema_regex';
 import {discardInactiveMigrationSchema} from './migration_schema_conditions';
 
@@ -21,8 +22,7 @@ export class MigrationEvaluatedProperties {
     private readonly proofs:MigrationSchemaProofs;
     private work=0;
     private matchWork=0;
-    constructor(private readonly graph:ReferenceGraph,private readonly owners:MigrationSchemaOwners,
-        private readonly domains:MigrationPropertyDomains){this.proofs=new MigrationSchemaProofs(graph);}
+    constructor(private readonly graph:ReferenceGraph,private readonly domains:MigrationPropertyDomains){this.proofs=new MigrationSchemaProofs(graph);}
     private guard(scope:GraphScope):Guard{return this.proofs.validationConstant(scope)??{schema:scope};}
     private merge(parts:readonly Coverage[]):Coverage {
         const names=new Set(parts.flatMap(part=>[...part.names.keys()]));
@@ -96,39 +96,58 @@ export class MigrationEvaluatedProperties {
         }
         return this.merge(parts);
     }
-    private emit(guard:Guard,target:string):unknown {
-        return emitAnnotationGuard(guard,this.owners,target);
+    output(scope:GraphScope,target:string,schema:(scope:GraphScope)=>MigrationOutputOccurrence):
+        Readonly<{omitted:ReadonlySet<string>;conjunctions:readonly MigrationOutputOccurrence[];preserved:readonly GraphScope[]}>|undefined {
+        if(target!=='2.0'&&target!=='3.0')return;
+        const original=this.graph.scopeAs(scope.resource,scope.pointer+'/unevaluatedProperties','schema');if(!original)return;
+        const coverage=this.coverage(scope,true);if(!coverage)return;
+        const names=[...coverage.names.keys()],guards=[coverage.all,...names.map(name=>selected(coverage,name))];
+        if(target==='2.0'&&guards.some(guard=>typeof guard!=='boolean'))return;
+        const conjunctions:MigrationOutputOccurrence[]=[];
+        const mapping=(fields:Iterable<readonly [string,MigrationOutputOccurrence]>):MigrationOutputOccurrence=>({kind:'mapping',fields:new Map(fields)});
+        const array=(members:readonly MigrationOutputOccurrence[]):MigrationOutputOccurrence=>({kind:'array',members});
+        const emit=(guard:Guard)=>emitAnnotationGuardOutput(guard,schema);
+        const apply=(guard:Guard,assertion:()=>MigrationOutputOccurrence)=>{
+            if(guard===true)return;
+            conjunctions.push(guard===false?assertion():mapping([['anyOf',array([
+                mapping([['not',mapping([['not',emit(guard)]])]]),
+                mapping([['allOf',array([mapping([['not',emit(guard)]]),assertion()])]]),
+            ])]]));
+        };
+        for(const name of names)apply(selected(coverage,name),()=>mapping([['properties',mapping([[name,schema(original)]])]]));
+        apply(coverage.all,()=>mapping([['properties',mapping(names.map(name=>[name,mapping([])] as const))],['additionalProperties',schema(original)]]));
+        return Object.freeze({omitted:new Set(['unevaluatedProperties']),conjunctions:Object.freeze(conjunctions),preserved:Object.freeze([original])});
     }
-    discardInactive(scope:GraphScope,source:SourcePlan,references:readonly GraphReference[]):void {
+    discardInactive(scope:GraphScope,source:SourcePlan,owners:MigrationSchemaOwners,references:readonly GraphReference[]):void {
         const original={resource:scope.resource,pointer:scope.pointer+'/unevaluatedProperties'};
         if(source.current(original.pointer,scope.resource)===undefined||this.graph.hasOverlappingScope(scope.resource,scope.pointer)||
             this.graph.literalContainer(scope.resource,scope.pointer)!==undefined||this.coverage(scope,true)?.all!==true)return;
-        discardInactiveMigrationSchema(this.graph,original,source,this.owners,references);
+        discardInactiveMigrationSchema(this.graph,original,source,owners,references);
         const at=source.current(original.pointer,scope.resource);
-        if(at!==undefined)this.owners.move(original,source,at,'covered_unevaluated_properties',{context:this.graph,layout:'array-item'});
+        if(at!==undefined)owners.move(original,source,at,'covered_unevaluated_properties',{context:this.graph,layout:'array-item'});
     }
     /** Retire the unsupported keyword now; materialize guard references only
      * after every captured owner has completed ordinary schema conversion. */
-    lower(scope:GraphScope,source:SourcePlan,pointer:string,target:string,defer:(apply:()=>void)=>void):boolean {
+    lower(scope:GraphScope,source:SourcePlan,pointer:string,target:string,owners:MigrationSchemaOwners,defer:(apply:()=>void)=>void):boolean {
         const original={resource:scope.resource,pointer:scope.pointer+'/unevaluatedProperties'},at=source.current(original.pointer,scope.resource);
         if(at!==pointer+'/unevaluatedProperties'||!source.doc.dataNode(at)||this.graph.hasOverlappingScope(scope.resource,scope.pointer)||
             this.graph.literalContainer(scope.resource,scope.pointer)!==undefined)return false;
         const coverage=this.coverage(scope,true);if(!coverage)return false;
         const names=[...coverage.names.keys()],guards=[coverage.all,...names.map(name=>selected(coverage,name))];
         if(target==='2.0'&&guards.some(guard=>typeof guard!=='boolean'))return false;
-        const owner=this.owners.move(original,source,at,'unevaluated_properties',{context:this.graph,layout:'array-item'});
+        const owner=owners.move(original,source,at,'unevaluated_properties',{context:this.graph,layout:'array-item'});
         defer(()=>{
-            const material=this.owners.uniqueLocation(scope),entry=material.source,base=material.location.pointer;
-            const reference={$ref:this.owners.reference(owner,target)};
+            const material=owners.uniqueLocation(scope),entry=material.source,base=material.location.pointer;
+            const reference={$ref:owners.reference(owner,target)};
             const apply=(guard:Guard,assertion:unknown)=>{
                 if(guard===true)return;
-                const collection=base+'/allOf';this.owners.admit(entry,3);
+                const collection=base+'/allOf';owners.admit(entry,3);
                 if(!entry.doc.dataNode(collection))entry.set(collection,[]);
                 const branch=collection+'/'+entry.doc.dataNode(collection)!.children.size;
                 // The two alternatives are disjoint, preserving U's successful
                 // metadata exactly where no successful applicator evaluated it.
-                entry.set(branch,guard===false?assertion:{anyOf:[{not:{not:this.emit(guard,target)}},
-                    {allOf:[{not:this.emit(guard,target)},assertion]}]});entry.presentationChanges.push(branch);
+                entry.set(branch,guard===false?assertion:{anyOf:[{not:{not:emitAnnotationGuard(guard,owners,target)}},
+                    {allOf:[{not:emitAnnotationGuard(guard,owners,target)},assertion]}]});entry.presentationChanges.push(branch);
             };
             for(const name of names)apply(selected(coverage,name),{properties:{[name]:reference}});
             apply(coverage.all,{properties:Object.fromEntries(names.map(name=>[name,{}])),additionalProperties:reference});

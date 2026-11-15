@@ -92,14 +92,16 @@ test(`${format} URI security downgrades to ${target} through native planning and
  assert.deepEqual(after.plan.requirements.map(requirement=>requirement.schemes.map(name=>requirement.scopes[name])),[[[],['read'],['write']],[],[['write','read']]]);
  const first=after.plan.requirements[0].schemes;
  assert.notEqual(first[1],first[2]);assert.notEqual(first[2],after.plan.requirements[2].schemes[0]);
- assert(first[1].endsWith('_1'),'The occupied deterministic component name must not be overwritten');
  const group=target==='2.0'?'/securityDefinitions/':'/components/securitySchemes/';
+ const sourceDoc=new SourceDocument(before[0],input.root);
+ const occupied=[...sourceDoc.dataNode('/components/securitySchemes').children.keys()].find(name=>name.startsWith('_migrated_security_binding_'));
+ assert(!first.includes(occupied),'Generated bindings must not adopt the occupied component');
+ assert.equal(entry.dataJson(group+occupied),sourceDoc.dataJson('/components/securitySchemes/'+occupied));
  for(const name of first.slice(1)){
   assert(entry.dataNode(group+name));
   assert.deepEqual(Object.entries(after.plan.schemes[name].flows.clientCredentials.scopes),Object.entries({read:'[Read](./read.md)',write:'Write'}));
   assert.equal(after.plan.schemes[name].flows.clientCredentials.tokenUrl,'https://auth.invalid/token');
  }
- const sourceDoc=new SourceDocument(before[0],input.root);
  for(const pointer of ['/x-literal','/x-data','/x-alias'])assert.equal(entry.dataJson(pointer),sourceDoc.dataJson(pointer));
  if(format==='yaml')assert(entry.text.includes('*'),'Unrelated YAML aliases survive');
  assert(review.manifestText.includes('9007199254740993.00'));
@@ -203,10 +205,13 @@ for(const target of ['3.1.2','3.0.4','2.0'])test(`${target} a generated componen
   text:'{"type":"apiKey","in":"header","name":"X-Independent"}'});
  const review=await planMigration(input);
  assert.equal(review.complete,true,JSON.stringify(review.problems));
- const after=security(reopen(review)),requirement=after.plan.requirements[0];
+ const cold=reopen(review),after=security(cold),requirement=after.plan.requirements[0];
  assert.equal(requirement.schemes.length,4);
  assert.equal(after.plan.schemes[requirement.schemes[3]].parameterName,'X-Independent');
- assert(requirement.schemes[1].endsWith('_2'));
+ assert.equal(new Set(requirement.schemes).size,4);
+ assert.notEqual(requirement.schemes[1],uri,'A generated binding cannot adopt an independent URI spelling');
+ const group=target==='2.0'?'/securityDefinitions/':'/components/securitySchemes/';
+ assert.equal(after.graph.docs.get(cold.root).dataNode(group+occupied+'/name').value,'X-Unrelated');
 });
 for(const target of ['3.1.2','3.0.4','2.0'])test(`${target} component-name precedence and the dot-segment URI escape select different exact schemes`,async()=>{
  const input=fixture('json',target),value=JSON.parse(input.resources[0].text);
@@ -343,14 +348,19 @@ for(const format of ['json','yaml'])test(`${format} legacy ignored security sibl
  const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
  assert.deepEqual(input.resources.map(source=>source.text),before);
  const cold=reopen(review),{graph}=createGraph(cold);
- let retained;
- for(const doc of graph.docs.values())for(const [name]of doc.root.children)
-  if(name.startsWith('_migrated_ignored_reference_'))retained={doc,pointer:'/'+escaped(name)};
- assert(retained,'Ignored author data has one ordinary material owner');
- assert.equal(retained.doc.format,otherFormat);
- if(otherFormat==='yaml')assert(retained.doc.text.includes('# Keep ignored reference comment 雪'));
- assert.equal(retained.doc.dataJson(retained.pointer),original.dataJson('/components/securitySchemes/Alias'));
- assert(!graph.references.some(reference=>reference.resource===retained.doc.id&&reference.pointer.startsWith(retained.pointer)));
+ const exact=original.dataJson('/components/securitySchemes/Alias'),retained=[];
+ for(const doc of graph.docs.values())for(const node of doc.nodes.values())
+  if(node.kind==='object'&&doc.dataJson(node.pointer)===exact)retained.push({doc,pointer:node.pointer});
+ assert(retained.length,'Ignored author data retains an exact opaque occurrence');
+ const originalFormat=retained.filter(({doc})=>doc.format===otherFormat);
+ assert(originalFormat.length,'An opaque occurrence preserves the original source format');
+ if(otherFormat==='yaml')assert(originalFormat.some(({doc})=>doc.text.includes('# Keep ignored reference comment 雪')));
+ for(const {doc,pointer}of retained){
+  assert.equal(doc.dataJson(pointer),exact);
+  const within=at=>at===pointer||at.startsWith(pointer+'/');
+  assert(!graph.references.some(reference=>reference.resource===doc.id&&within(reference.pointer)));
+  assert(![...graph.entryScopes()].some(scope=>scope.resource===doc.id&&within(scope.pointer)));
+ }
  const entry=JSON.parse(review.manifestText).roots.find(entry=>entry.name!=='migrated'),selected={...cold,root:new URL(entry.path,'file:///cold/security/').href};
  const after=security(selected);assert.equal(analyse(selected).status,'complete');
  assert.equal(after.plan.schemes.Alias.type,'apiKey');assert.equal(after.plan.schemes.Alias.parameterName,'X-Key');

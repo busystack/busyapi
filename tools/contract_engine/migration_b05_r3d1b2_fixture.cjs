@@ -1,3 +1,4 @@
+const YAML=require('yaml');
 const {createHash}=require('node:crypto');
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {planMigration}=require('./dist/migration.cjs'),{createGraph,analyse}=require('./dist/model.cjs');
@@ -102,8 +103,8 @@ module.exports=function register(group){
   input.configuration={id:'file:///named/busyapi.yaml',generation:8,text:'version: 1\nroots: [{name: api, path: api.json}]\nenvironments: {dev: {variables: {keep: original}}}\ntests:\n- name: ordered\n  operation: {entry: api, method: POST, path: /parts}\n  body: {mediaType: multipart/form-data, value: [{b: 雪}, {a: 9007199254740993.00}, {a: 9007199254740994e0}], partMediaTypes: {a: application/json, b: application/json}}\n- name: empty\n  operation: {entry: api, method: POST, path: /parts}\n  body: {mediaType: multipart/form-data, value: []}\n- name: omitted\n  operation: {entry: api, method: POST, path: /parts}\n- name: named\n  operation: {entry: api, method: POST, path: /parts}\n  body: {mediaType: multipart/form-data, value: {a: [], b: [雪]}}\n'};
   input.configuration.identity=createHash('sha256').update(input.configuration.text).digest('hex');
   const {result}=await review(input);assert.equal(result.configurationProjections.filter(record=>record.multipart).length,2);
-  assert(result.manifestText.includes('9007199254740993.00'));assert(result.manifestText.includes('9007199254740994e0'));assert.deepEqual(Object.keys(result.manifest.tests[0].body.value),['b','a']);
-  assert.deepEqual(result.manifest.tests[1].body.value,{a:[],b:[]});assert.equal(result.manifest.tests[2].body,undefined);assert.deepEqual(result.manifest.tests[3].body.value,{a:[],b:['雪']});
+  assert(result.manifestText.includes('9007199254740993.00'));assert(result.manifestText.includes('9007199254740994e0'));assert.deepEqual(Object.keys(YAML.parse(result.manifestText).tests[0].body.value),['b','a']);
+  assert.deepEqual(YAML.parse(result.manifestText).tests[1].body.value,{a:[],b:[]});assert.equal(YAML.parse(result.manifestText).tests[2].body,undefined);assert.deepEqual(YAML.parse(result.manifestText).tests[3].body.value,{a:[],b:['雪']});
   input.configuration.text=input.configuration.text.replace('[{b: 雪}, {a: 9007199254740993.00}, {a: 9007199254740994e0}]','[{a: 9007199254740993.00}, {b: 雪}, {a: 9007199254740994e0}]');
   input.configuration.identity=createHash('sha256').update(input.configuration.text).digest('hex');
   const refused=await planMigration(input);assert.equal(refused.complete,false);assert(refused.problems.some(problem=>problem.code==='migration.multipart.saved-proof'));assert.deepEqual(refused.outputs,[]);

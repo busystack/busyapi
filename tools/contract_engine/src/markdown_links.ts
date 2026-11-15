@@ -17,11 +17,6 @@ function* relativeDestinations(source:string):Generator<string> {
  }
 }
 
-export function hasRelativeMarkdownLinks(source:string):boolean {
- for(const _ of relativeDestinations(source))return true;
- return false;
-}
-
 export function relativeMarkdownDestinations(source:string):readonly string[] {
  return [...relativeDestinations(source)];
 }

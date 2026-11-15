@@ -1,23 +1,42 @@
 import {modernFamily} from './specification';
 import {finiteServerVariableValues,finiteServerUrls} from './server_semantics';
-import {resolveUri,type ReferenceGraph} from './reference_graph';
+import type {GraphScope,ReferenceGraph,OperationOccurrence} from './reference_graph';
 import type {SourcePlan} from './source_plan';
 import type {MigrationIssue} from './migration_schema';
 import type {MigrationSchemaOwners} from './migration_schema_owners';
-import {migrationOperationUses} from './migration_operation_contexts';
+import {migrationOperationUses,type MigrationOperationUse} from './migration_operation_contexts';
 import {serverTemplate} from './derived_bundle';
 import {migrationJoinedPath,type MigrationServerRoute} from './migration_server_routes';
+
+/** Meaning belongs to original captured uses; the final layout binds these
+ * facts to its Root, Operation and Server-variable occurrences. */
+export type MigrationServerVariableDefault=Readonly<{
+ graph:ReferenceGraph;scope:GraphScope;value:string;enumValues:readonly string[];
+}>;
+export type MigrationServerDomain=Readonly<{
+ graph:ReferenceGraph;root:string;host:string;basePath:string;schemes:readonly string[];
+ operations:readonly Readonly<{use:MigrationOperationUse;schemes:readonly string[]}>[];
+ routes:readonly MigrationServerRoute[];retainedServers:readonly GraphScope[];
+}>;
 
 /** 3.0 §4.7.6 sends the declared default even outside its recommended enum.
  * Modern families require membership. Appending only that already permitted
  * value retains every substitution while satisfying the target requirement. */
-export function migrateServerVariableDefaults(graph:ReferenceGraph,sources:Map<string,SourcePlan>,from:string,target:string,issue:MigrationIssue):void {
- if(from!=='3.0'||!modernFamily(target))return;
+export function migrationServerVariableDefaults(graph:ReferenceGraph,from:string,target:string):readonly MigrationServerVariableDefault[] {
+ if(from!=='3.0'||!modernFamily(target))return [];
+ const defaults:MigrationServerVariableDefault[]=[];
  for(const scope of graph.entryScopes()){
   if(scope.kind!=='server-variable'||scope.family!==from)continue;
   const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
   const choices=finiteServerVariableValues(value);
   if(!choices||!Array.isArray(value.enum)||value.enum.includes(value.default))continue;
+  defaults.push(Object.freeze({graph,scope,value:value.default,enumValues:Object.freeze([...value.enum])}));
+ }
+ return Object.freeze(defaults);
+}
+
+export function migrateServerVariableDefaults(graph:ReferenceGraph,sources:Map<string,SourcePlan>,from:string,target:string,issue:MigrationIssue):void {
+ for(const {scope,value}of migrationServerVariableDefaults(graph,from,target)){
   // A shared variable can have several material uses after common ownership.
   // Update only live Server-variable roles; historical/literal copies retain
   // the original authored enum. No second owner table is required.
@@ -27,7 +46,7 @@ export function migrateServerVariableDefaults(graph:ReferenceGraph,sources:Map<s
    for(const pointer of [...locations??[]]){
     if(!graph.scopeAs(resource,pointer.slice(0,-5),'server-variable'))continue;
     const node=source.doc.dataNode(pointer);if(node?.kind!=='array')continue;
-    retained=true;if(!node.value.includes(value.default))source.set(pointer+'/'+node.children.size,value.default);
+    retained=true;if(!node.value.includes(value))source.set(pointer+'/'+node.children.size,value);
    }
   }
   if(!retained)issue({...scope,pointer:original},'migration.server.variable-owner','No captured material Server-variable enum survives common ownership','unavailable-proof');
@@ -52,13 +71,13 @@ export function migrationServerSignature(servers:readonly {url:string;base:strin
 /** Swagger permits protocol alternatives and operation-level schemes, but
  * shares one host/basePath. Prove every substitution and inherited occurrence
  * before writing that representation. Descriptions keep standard doc owners. */
-export function downgradeServers(graph:ReferenceGraph,sources:Map<string,SourcePlan>,from:string,
- issue:MigrationIssue,owners:MigrationSchemaOwners,contexts:readonly ReferenceGraph[]):MigrationServerRoute[] {
- const routes:MigrationServerRoute[]=[];
- const retired=new Set<string>(),operations=new Map<string,string>();
+export function migrationServerDomains(graph:ReferenceGraph,from:string,issue:MigrationIssue,
+ contexts:readonly ReferenceGraph[]):readonly MigrationServerDomain[] {
+ const domains:MigrationServerDomain[]=[],operations=new Map<string,string>();
  for(const [resource,specification]of graph.specifications){
   if(specification.family!==from)continue;
-  const context=contexts.find(context=>context.root===resource)??graph,source=sources.get(resource)!;
+  const context=contexts.find(context=>context.root===resource)??graph;
+  const routes:MigrationServerRoute[]=[],operationChoices:MigrationServerDomain['operations'][number][]=[];
   type Field={resource:string;pointer:string};
   const choices=(field:Field|undefined):readonly URL[]|undefined=>{
    const declared=field?context.docs.get(field.resource)!.dataNode(field.pointer)?.value:undefined;
@@ -114,43 +133,51 @@ export function downgradeServers(graph:ReferenceGraph,sources:Map<string,SourceP
   // Retain the original shared base when possible. Otherwise '/' permits the
   // exact Server path to become a literal prefix of each target route.
   const basePath=all.every(url=>url.pathname===fixed.pathname)?fixed.pathname:'/';
-  const schemes=(urls:readonly URL[])=>[...new Set(urls.filter(url=>url.protocol!=='file:').map(url=>url.protocol.slice(0,-1)))];
-  source.set('/basePath',basePath);
-  if(schemes(defaults).length)source.set('/schemes',schemes(defaults));else source.remove('/schemes');
+  const schemes=(urls:readonly URL[])=>Object.freeze([...new Set(urls.filter(url=>url.protocol!=='file:').map(url=>url.protocol.slice(0,-1)))]);
+  const operationKey=(use:MigrationOperationUse|OperationOccurrence)=>JSON.stringify([use.source.resource,use.source.pointer,use.method,use.pathItem?.resource,use.pathItem?.pointer]);
+  const occurrences=new Map<string,OperationOccurrence[]>();
+  for(const operation of context.operations())if(operation.role==='operation'){
+   const key=operationKey(operation),values=occurrences.get(key)??[];values.push(operation);occurrences.set(key,values);
+  }
   for(const {use,field,urls}of effective){
    const scope=use.source;if(!urls?.length)continue;
    if(urls.some(url=>url.pathname!==urls[0].pathname)){
     issue(field??scope,'migration.server.operation-path','This operation has Server alternatives requiring different Swagger route keys','target-representation');continue;
    }
-   for(const operation of context.operations().filter(operation=>operation.role==='operation'&&operation.source.resource===scope.resource&&operation.source.pointer===scope.pointer&&
-    operation.method===use.method&&operation.pathItem.resource===use.pathItem?.resource&&operation.pathItem.pointer===use.pathItem?.pointer)){
+   for(const operation of occurrences.get(operationKey(use))??[]){
     const path=basePath===urls[0].pathname?operation.path:migrationJoinedPath(urls[0].pathname,operation.path);
     routes.push({context,operation,path});
    }
-   const signature=JSON.stringify(schemes(urls)),id=scope.resource+'#'+scope.pointer,previous=operations.get(id);
+   const selectedSchemes=schemes(urls),signature=JSON.stringify(selectedSchemes),id=scope.resource+'#'+scope.pointer,previous=operations.get(id);
    if(previous!==undefined&&previous!==signature){issue(scope,'migration.server.operation-context','Independent inherited Server choices still require separate operation owners','unavailable-proof');continue;}
    operations.set(id,signature);
-   const output=sources.get(scope.resource)!,pointer=output.current(scope.pointer);
-   if(pointer!==undefined){if(schemes(urls).length)output.set(pointer+'/schemes',schemes(urls));else output.remove(pointer+'/schemes');}
+   operationChoices.push(Object.freeze({use,schemes:selectedSchemes}));
   }
-  if(host)source.set('/host',host);else source.remove('/host');
-  for(const scope of context.entryScopes())if(scope.family===from&&scope.kind==='server-array'){
-   const id=scope.resource+'#'+scope.pointer;if(retired.has(id))continue;retired.add(id);
-   const output=sources.get(scope.resource)!,pointer=output.current(scope.pointer);
-   if(pointer!==undefined&&output.doc.dataNode(pointer))owners.retainNativeHistory(scope,output,pointer,'server_choices',context);
-  }
+  domains.push(Object.freeze({graph:context,root:resource,host,basePath,schemes:schemes(defaults),
+   operations:Object.freeze(operationChoices),routes:Object.freeze(routes),retainedServers:Object.freeze(
+    [...context.entryScopes()].filter(scope=>scope.family===from&&scope.kind==='server-array'))}));
  }
- return routes;
+ return Object.freeze(domains);
 }
 
-/** Omitted/empty root Servers mean '/' relative to the API retrieval URI.
- * Materialize that effective default only in the reviewed output copy; a
- * new retrieval directory must not silently choose a different API origin. */
-export function retainDefaultServers(graph:ReferenceGraph,sources:Map<string,SourcePlan>):void {
- for(const [resource,specification]of graph.specifications){
-  if(specification.family==='2.0')continue;
-  const root=graph.docs.get(resource)!.root;
-  if(!root.children.has('servers')||Array.isArray(root.value.servers)&&root.value.servers.length===0)
-   sources.get(resource)!.set('/servers',[{url:resolveUri('/',graph.retrievals.get(resource)!).href}]);
+export function downgradeServers(graph:ReferenceGraph,sources:Map<string,SourcePlan>,from:string,
+ issue:MigrationIssue,owners:MigrationSchemaOwners,contexts:readonly ReferenceGraph[]):MigrationServerRoute[] {
+ const routes:MigrationServerRoute[]=[],retired=new Set<string>();
+ for(const domain of migrationServerDomains(graph,from,issue,contexts)){
+  const source=sources.get(domain.root)!;
+  source.set('/basePath',domain.basePath);
+  if(domain.schemes.length)source.set('/schemes',domain.schemes);else source.remove('/schemes');
+  for(const {use,schemes}of domain.operations){
+   const output=sources.get(use.source.resource)!,pointer=output.current(use.source.pointer);
+   if(pointer!==undefined){if(schemes.length)output.set(pointer+'/schemes',schemes);else output.remove(pointer+'/schemes');}
+  }
+  if(domain.host)source.set('/host',domain.host);else source.remove('/host');
+  for(const scope of domain.retainedServers){
+   const id=scope.resource+'#'+scope.pointer;if(retired.has(id))continue;retired.add(id);
+   const output=sources.get(scope.resource)!,pointer=output.current(scope.pointer);
+   if(pointer!==undefined&&output.doc.dataNode(pointer))owners.retainNativeHistory(scope,output,pointer,'server_choices',domain.graph);
+  }
+  routes.push(...domain.routes);
  }
+ return routes;
 }

@@ -155,7 +155,7 @@ type GuardPolicy=Readonly<{domains?:ReadonlySet<string>;property?:string;conditi
 type GuardApplication=Readonly<{scope:GraphScope;kind:MigrationApplicationKind;parts:readonly GuardProjection[];
     literal?:Readonly<{value:Record<string,unknown>;exact?:Readonly<{field:string;raw:string}>}>}>;
 export type GuardProjection=Readonly<{scope:GraphScope;policy:GuardPolicy;removed:readonly string[];
-    applications:readonly GuardApplication[];inert:readonly string[];finite:readonly Readonly<{field:string;raw:string}>[];terminal?:Record<string,unknown>;
+    applications:readonly GuardApplication[];inert:readonly string[];finite:readonly Readonly<{field:string;raw:string;outsideObjects?:true}>[];terminal?:Record<string,unknown>;
     discarded:readonly Readonly<{scope:GraphScope;domain:string}>[];
     types:readonly Readonly<{field:string;value:readonly string[]}>[];
     forbidden:readonly Readonly<{scope:GraphScope;name:string}>[];
@@ -167,7 +167,7 @@ const nativeDomain=(field:string)=>
     ['items','prefixItems','minItems','maxItems','uniqueItems'].includes(field)?'array':
     ['minLength','maxLength','pattern'].includes(field)?'string':
     ['minimum','maximum','exclusiveMinimum','exclusiveMaximum','multipleOf'].includes(field)?'number':undefined;
-const domainFields:Readonly<Record<string,readonly string[]>>={
+export const schemaGuardDomainFields:Readonly<Record<string,readonly string[]>>={
     object:['required','properties','additionalProperties','minProperties','maxProperties','dependentRequired','dependentSchemas'],
     array:['items','prefixItems','minItems','maxItems','uniqueItems'],string:['minLength','maxLength','pattern'],
     number:['minimum','maximum','exclusiveMinimum','exclusiveMaximum','multipleOf'],
@@ -215,7 +215,13 @@ function projectedType(names:readonly string[],policy:GuardPolicy):readonly stri
     const result=atoms.filter(type=>accepted.has(type)&&type!=='fraction'&&!(type==='integer'&&accepted.has('fraction')));
     if(accepted.has('fraction'))result.push('number');return result;
 }
-function projectLiteral(value:Record<string,unknown>,policy:GuardPolicy):Record<string,unknown>|undefined {
+function literalFieldSelection(field:string,body:unknown,policy:GuardPolicy):boolean|undefined {
+    const domain=nativeDomain(field);if(!domain)return;
+    if(policy.domains)return policy.domains.has(domain);
+    if(domain!=='object')return false;
+    if(field==='properties'&&body!==null&&typeof body==='object'&&Object.keys(body).every(name=>name===policy.property))return true;
+}
+function projectLiteral(value:Record<string,unknown>,policy:GuardPolicy,exact?:Readonly<{field:string;raw:string}>):GuardApplication['literal']|undefined {
     const result:Record<string,unknown>={};
     if(Object.hasOwn(value,'allOf'))return;
     for(const [field,body]of Object.entries(value)){
@@ -223,23 +229,22 @@ function projectLiteral(value:Record<string,unknown>,policy:GuardPolicy):Record<
             const types=projectedType(typeof body==='string'?[body]:body as string[],policy);if(!types)return;
             result.type=types;
         }else{
-            const domain=nativeDomain(field);if(!domain)return;
-            if(policy.domains){if(policy.domains.has(domain))result[field]=body;}
-            else if(domain!=='object')continue;
-            else if(field==='properties'&&Object.keys(body as object).every(name=>name===policy.property))result[field]=body;
-            else return;
+            const selected=literalFieldSelection(field,body,policy);if(selected===undefined)return;
+            if(selected)result[field]=body;
         }
     }
-    return result;
+    if(!exact)return {value:result};
+    const selected=literalFieldSelection(exact.field,value[exact.field],policy);if(selected===undefined)return;
+    return {value:result,...(selected?{exact}:{})};
 }
 
 /** Exhaustive Cartesian factoring, not sampling: each distinct tuple of
  * exact property values/presence must occur in the captured enum. Correlated
  * finite object languages retain an unavailable-factorization refusal. */
-function finiteObjectAssertion(graph:ReferenceGraph,scope:GraphScope,field:string):string|undefined {
+function finiteObjectAssertion(graph:ReferenceGraph,scope:GraphScope,field:string):Readonly<{raw:string;outsideObjects?:true}>|undefined {
     const doc=graph.docs.get(scope.resource)!,node=doc.dataNode(scope.pointer+'/'+field)!;
     const objects=(field==='const'?[node]:[...node.children.values()]).filter(node=>node.kind==='object');
-    if(!objects.length)return JSON.stringify({type:['null','boolean','array','number','string']});
+    if(!objects.length)return {raw:JSON.stringify({type:['null','boolean','array','number','string']}),outsideObjects:true};
     const identity=(pointer:string)=>migrationExactValueIdentity(doc,pointer);
     const names=[...new Set(objects.flatMap(node=>[...node.children.keys()]))].sort(),domains=new Map<string,Map<string|undefined,string|undefined>>();
     let products=1;
@@ -251,7 +256,7 @@ function finiteObjectAssertion(graph:ReferenceGraph,scope:GraphScope,field:strin
     if(tuples.size!==products)return;
     const required=names.filter(name=>!domains.get(name)!.has(undefined));
     const properties=names.map(name=>JSON.stringify(name)+':{"enum":['+[...domains.get(name)!.values()].filter((value):value is string=>value!==undefined).join(',')+']}');
-    return '{"additionalProperties":false,"properties":{'+properties.join(',')+'}'+(required.length?',"required":'+JSON.stringify(required):'')+'}';
+    return {raw:'{"additionalProperties":false,"properties":{'+properties.join(',')+'}'+(required.length?',"required":'+JSON.stringify(required):'')+'}'};
 }
 
 /** Project a schema under a captured native-domain or property-presence guard.
@@ -263,7 +268,7 @@ export function schemaGuardProjection(graph:ReferenceGraph,scope:GraphScope,poli
     const id=JSON.stringify([scope.resource,scope.pointer]);if(seen.size>=128||seen.has(id)||!supportedSchemaDialect(scope))return;
     if(proofs.sameInstanceDiscriminator(scope))return;
     const next=new Set(seen).add(id),value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
-    const applications:GuardApplication[]=[],inert:string[]=[],finite:{field:string;raw:string}[]=[],removed:string[]=[],discarded:{scope:GraphScope;domain:string}[]=[],types:{field:string;value:string[]}[]=[],forbidden:{scope:GraphScope;name:string}[]=[],
+    const applications:GuardApplication[]=[],inert:string[]=[],finite:{field:string;raw:string;outsideObjects?:true}[]=[],removed:string[]=[],discarded:{scope:GraphScope;domain:string}[]=[],types:{field:string;value:string[]}[]=[],forbidden:{scope:GraphScope;name:string}[]=[],
         references:{field:string;target:GuardProjection}[]=[];
     const result=(terminal?:Record<string,unknown>):GuardProjection=>({scope,policy,applications,inert,finite,removed,discarded,types,forbidden,references,...(terminal?{terminal}:{})});
     if(policy.domains?.size===0||value===true)return result({});
@@ -319,8 +324,8 @@ export function schemaGuardProjection(graph:ReferenceGraph,scope:GraphScope,poli
             }
             if(!policy.domains)return;
             if(['enum','const'].includes(field)&&policy.domains.size===1&&policy.domains.has('object')){
-                const raw=finiteObjectAssertion(graph,scope,field);if(!raw)return;
-                finite.push({field:scope.pointer+'/'+field,raw});continue;
+                const assertion=finiteObjectAssertion(graph,scope,field);if(!assertion)return;
+                finite.push({field:scope.pointer+'/'+field,...assertion});continue;
             }
             const outside=new Set(atoms.filter(type=>!expand([...policy.domains!]).has(type)));
             if(!proofs.inertKeyword(scope,field,outside))return;
@@ -336,9 +341,9 @@ export function schemaGuardProjection(graph:ReferenceGraph,scope:GraphScope,poli
                 const policies=inner?intersectGuards(policy,inner.policy):[policy];if(!policies)return;
                 for(const joined of policies){const part=schemaGuardProjection(graph,child,joined,proofs,next);if(!part)return;parts.push(part);}
             }
-            const literal=selected.complement?projectLiteral(selected.complement,policy):undefined;
+            const literal=selected.complement?projectLiteral(selected.complement,policy,selected.exactComplement):undefined;
             if(selected.complement&&!literal)return;
-            applications.push({scope,kind:'condition',parts,...(literal?{literal:{value:literal,exact:selected.exactComplement}}:{})});
+            applications.push({scope,kind:'condition',parts,...(literal?{literal}:{})});
         }else if(field==='dependentSchemas'){
             const presence=new MigrationPropertyPresence(graph),parts:GuardProjection[]=[];
             for(const name of Object.keys(value.dependentSchemas)){
@@ -455,7 +460,7 @@ export function deferGuardProjection(graph:ReferenceGraph,plan:GuardProjection,t
                     const at=effect.location.pointer+'/allOf/'+parts.length;
                     effect.source.set(at,application.literal.value);
                     const exact=application.literal.exact;
-                    if(exact&&Object.hasOwn(application.literal.value,exact.field))effect.source.exact(at+'/'+exact.field,exact.raw);
+                    if(exact)effect.source.exact(at+'/'+exact.field,exact.raw);
                 }
                 if(!parts.length&&!application.literal)effect.source.set(effect.location.pointer,{});
                 return {origin,target:effect.location};
@@ -463,7 +468,7 @@ export function deferGuardProjection(graph:ReferenceGraph,plan:GuardProjection,t
             const variant=owners.assertionVariant(graph,plan.scope,input,current,'guard_projection',target,[...removed,...finite.map(value=>value.suffix)]),output=sources.get(variant.resource)!;
             for(const value of types){owners.admit(output);output.set(variant.pointer+value.suffix,value.value);}
             const strip=(pointer:string,domain:string)=>{
-                for(const field of domainFields[domain])if(output.doc.dataNode(pointer+'/'+field)){
+                for(const field of schemaGuardDomainFields[domain])if(output.doc.dataNode(pointer+'/'+field)){
                     owners.admit(output);output.remove(pointer+'/'+field,true,true,true);
                 }
                 for(const index of [...output.doc.dataNode(pointer+'/allOf')?.children.keys()??[]])strip(pointer+'/allOf/'+index,domain);

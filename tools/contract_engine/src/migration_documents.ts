@@ -182,7 +182,7 @@ export function sharedNativeSecurityDefinition(graph:ReferenceGraph,scope:GraphS
  * neither an OpenAPI Object nor a schema use. Distinct contexts require
  * specialization unless their actual use has a shared representation proof.
  * Named connections are proved separately against each entry's namespace. */
-export function migrationDocumentContexts(input:{root:string;resources:Resource[]},primary:Context,issue:MigrationIssue,deferSpecialization=false):readonly DocumentContext[] {
+export function migrationDocumentContexts(input:{root:string;resources:Resource[]},primary:Context,issue:MigrationIssue,deferSpecialization=false,intent:'ordinary'|'planner'='planner'):readonly DocumentContext[] {
     let useCount=0;
     const capture=(context:Context):DocumentContext=>{
         const uses=migrationUses(context.graph);
@@ -192,7 +192,7 @@ export function migrationDocumentContexts(input:{root:string;resources:Resource[
     const contexts=[capture(primary)];
     for(const root of [...primary.graph.specifications.keys()].sort()){
         if(root===input.root)continue;
-        contexts.push(capture(createGraph({...input,root})));
+        contexts.push(capture(createGraph({...input,root},intent)));
     }
     if(!deferSpecialization)for(const [root,scopes]of migrationContextDifferences(contexts))for(const scope of scopes.values())
         issue({...scope,decisionKey:root},'migration.documents.context','This shared source has different captured contexts; independent entry owners are required','implementation');
@@ -285,7 +285,7 @@ export function migrationContextDifferences(contexts:readonly Pick<DocumentConte
  * selects the original definition. Prove its relocated physical owner for
  * every source entry, including names that intentionally vary by entry. Before
  * a family conversion/omission, ownership separation also proves static edges. */
-export function proveMigrationConnections(source:ReferenceGraph,target:ReferenceGraph,mapped:(location:SourceLocation,scope:GraphScope|undefined)=>readonly SourceLocation[],issue:MigrationIssue,includeStatic=false):void {
+export function proveMigrationConnections(source:ReferenceGraph,target:ReferenceGraph,mapped:(location:SourceLocation,scope:GraphScope|undefined)=>readonly SourceLocation[],issue:MigrationIssue,includeStatic=false,conversion?:Readonly<{family:string;kind:(reference:GraphReference)=>string}>):void {
     let work=0;
     const inspect=()=>{if(++work>2000000)throw new SourceError('limit.migration.owners','Connection ownership proof exceeds 2000000 captured states');};
     const identity=(field:SourceLocation,kind:string,connection:string|undefined)=>JSON.stringify([
@@ -300,7 +300,8 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
         inspect();
         if((!reference.connection&&reference.keyword!=='$dynamicRef'&&!(includeStatic&&reference.keyword==='$ref'))||reference.resolution!=='resolved')continue;
         const field={resource:reference.resource,pointer:reference.pointer+'/'+escape(reference.keyword)};
-        const connectionAt=(field:SourceLocation)=>connections.get(identity(field,reference.kind,reference.connection));
+        const targetKind=conversion?.kind(reference)??reference.kind;
+        const connectionAt=(field:SourceLocation)=>connections.get(identity(field,targetKind,reference.connection));
         const captured=source.scopeAs(reference.targetResource!,reference.targetPointer!,reference.kind);
         const canonical=(at:SourceLocation)=>reference.connection==='security'?securityConnectionTarget(target,at,inspect):at;
         const original=reference.connection==='security'&&captured?securityConnectionTarget(source,captured,inspect):captured;
@@ -309,8 +310,12 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
             .map(canonical)
             .filter(location=>{
                 if(!includeStatic)return true;
-                const scope=target.scopeAs(location.resource,location.pointer,reference.kind);
-                return scope!==undefined&&scope.family===expected?.family&&sameSchemaDialect(scope.dialect,expected?.dialect);
+                const scope=target.scopeAs(location.resource,location.pointer,targetKind);
+                // Ownership preparation preserves the exact interpretation. A
+                // completed family compiler instead proves the same captured
+                // target's explicit final occurrence in its declared family.
+                return scope!==undefined&&target.isEntryUse(scope)&&(conversion!==undefined?scope.family===conversion.family:
+                    scope.family===expected?.family&&sameSchemaDialect(scope.dialect,expected?.dialect));
             });
         if(!fields.length||fields.some(field=>{
             const connection=connectionAt(field);

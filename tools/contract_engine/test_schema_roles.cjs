@@ -109,22 +109,22 @@ for(const version of ['2.0','3.0.4'])test(`${version} retaining a Schema role do
  const checked=await evaluateSchemas(input);assert(checked.findings.some(finding=>finding.code==='schema.keyword.invalid'),JSON.stringify(checked.findings));
 });
 
-for(const version of ['3.1.2','3.2.1'])test(`${version} a native reference into a primary identified schema retains document URI and dialect context`,async()=>{
+for(const version of ['3.1.2','3.2.1'])for(const identityKind of ['distinct','retrieval'])test(`${version} a native reference into a primary identified schema retains document URI and dialect context identity=${identityKind}`,async()=>{
  const {requestOperation}=require('./dist/execution.cjs'),{referencePage}=require('./dist/reference_projection.cjs');
- const root='file:///approved/primary-schema.json',native='file:///approved/target.json',schema='https://schemas.invalid/base/target.json';
+ const root='file:///approved/primary-schema.json',native='file:///approved/target.json',identity=identityKind==='retrieval'?root:'https://schemas.invalid/base/shared',schema=identityKind==='retrieval'?native:'https://schemas.invalid/base/target.json';
  const pointer='/components/schemas/Shared';
  const value={openapi:version,info:{title:'Independent native URI context',version:'1'},
   paths:{'/p':{get:{responses:{200:{$ref:'#/components/responses/Use'}}}}},
-  components:{schemas:{Shared:{$schema:'https://json-schema.org/draft/2020-12/schema',$id:'https://schemas.invalid/base/shared',$ref:'target.json#/Thing'}},
+  components:{schemas:{Shared:{$schema:'https://json-schema.org/draft/2020-12/schema',$id:identity,$ref:'target.json#/Thing'}},
    responses:{Use:{$ref:'#/components/schemas/Shared'}}}};
  const input={root,snapshot:'primary-schema-native-role',resources:[{id:root,text:JSON.stringify(value),generation:1},
-  {id:native,text:JSON.stringify({Thing:{description:'Native response URI'}}),generation:2},
-  {id:schema,text:'{"Thing":{"type":"integer","enum":[9007199254740993.00]}}',generation:3}]};
+  {id:native,text:identityKind==='retrieval'?'{"Thing":{"$ref":"#/Native","type":"integer","enum":[9007199254740993.00]},"Native":{"description":"Native response URI"}}':JSON.stringify({Thing:{description:'Native response URI'}}),generation:2},
+  ...(schema===native?[]:[{id:schema,text:'{"Thing":{"type":"integer","enum":[9007199254740993.00]}}',generation:3}])]};
  const graph=createGraph(input).graph,source=input.resources.map(resource=>resource.text);
  assert.equal(graph.scope(root,pointer).kind,'schema');
  const nativeScope=graph.scopeAs(root,pointer,'response');
  assert.equal(nativeScope.base,root);assert.equal(nativeScope.dialect,graph.scope(root,'').dialect);
- assert.equal(graph.scopeAs(root,pointer,'schema').base,'https://schemas.invalid/base/shared');
+ assert.equal(graph.scopeAs(root,pointer,'schema').base,identity);
  const edges=graph.references.filter(reference=>reference.resource===root&&reference.pointer===pointer&&reference.keyword==='$ref');
  assert.deepEqual(new Set(edges.map(edge=>edge.targetResource)),new Set([native,schema]));
  assert.equal(analyse(input).status,'complete',JSON.stringify(analyse(input).findings));
@@ -135,11 +135,11 @@ for(const version of ['3.1.2','3.2.1'])test(`${version} a native reference into 
  const review=await planMigration({...input,targetVersion:'3.2.1',destination:'file:///delivered/native-context/'});
  assert.equal(review.complete,true,JSON.stringify(review.problems));
  const cold={root:review.outputRoot,snapshot:'cold-native-context',resources:review.outputs.map(output=>({id:output.id,text:output.text,generation:0,
-  aliases:Object.entries(review.manifest.resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}))};
+  aliases:Object.entries(JSON.parse(review.manifestText).resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}))};
  const checkCold=async(packet)=>{
   const graph=createGraph(packet).graph,scope=graph.scopeAs(packet.root,pointer,'schema');
   assert.equal(analyse(packet).status,'complete',JSON.stringify(analyse(packet).findings));
-  assert.equal(scope.base,'https://schemas.invalid/base/shared');
+  assert.equal(scope.base,identity);
   assert.equal(scope.dialect,'https://json-schema.org/draft/2020-12/schema');
   const target=graph.referenceAs(packet.root,pointer,'$ref','schema');assert.equal(target.resolution,'resolved');
   const document=graph.docs.get(target.targetResource),number=document.dataNode(target.targetPointer+'/enum/0');
@@ -151,7 +151,7 @@ for(const version of ['3.1.2','3.2.1'])test(`${version} a native reference into 
  await checkCold(cold);
  const moved='file:///moved-native-context/';
  await checkCold({root:new URL(review.entry,moved).href,snapshot:'moved-native-context',resources:review.outputs.map(output=>({id:new URL(output.path,moved).href,text:output.text,generation:0,
-  aliases:Object.entries(review.manifest.resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}))});
+  aliases:Object.entries(JSON.parse(review.manifestText).resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}))});
  assert.deepEqual(input.resources.map(resource=>resource.text),source);
  // Different meanings of the original authored field still require a split
  // before refactoring; the graph must not waive this guard because both roles
@@ -184,7 +184,7 @@ for(const version of ['3.1.2','3.2.1'])test(`${version} native media under a sch
  const review=await planMigration({...input,targetVersion:'3.2.1',destination:'file:///delivered/native-media/'});
  assert.equal(review.complete,true,JSON.stringify(review.problems));
  const cold={root:review.outputRoot,snapshot:'cold-nested-native',resources:review.outputs.map(output=>({id:output.id,text:output.text,generation:0,
-  aliases:Object.entries(review.manifest.resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}))};
+  aliases:Object.entries(JSON.parse(review.manifestText).resourceMappings).filter(([,path])=>path===output.path).map(([uri])=>uri)}))};
  assert.equal(analyse(cold).status,'complete',JSON.stringify(analyse(cold).findings));
  await check(cold,requestOperation({...cold,resource:cold.root,pointer:'/paths/~1p/get'}));
  const after=createGraph(cold).graph,reference=after.referenceAs(cold.root,'/paths/~1p/get/responses/200','$ref','response');

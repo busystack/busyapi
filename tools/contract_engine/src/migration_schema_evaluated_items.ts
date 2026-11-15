@@ -1,11 +1,12 @@
 import {MigrationSchemaProofs} from './migration_schema_proofs';
-import {annotationAll,annotationNot,emitAnnotationGuard,type AnnotationGuard} from './migration_schema_annotation_guards';
+import {annotationAll,annotationNot,emitAnnotationGuard,emitAnnotationGuardOutput,type AnnotationGuard} from './migration_schema_annotation_guards';
 import type {GraphScope,GraphReference,ReferenceGraph} from './reference_graph';
 import type {MigrationSchemaOwners} from './migration_schema_owners';
 import type {SourcePlan} from './source_plan';
 import type {MigrationArrayBounds} from './migration_schema_arrays';
 import {discardInactiveMigrationSchema} from './migration_schema_conditions';
 import {compare,decimal} from './exact_numbers';
+import type {MigrationOutputOccurrence} from './migration_occurrences';
 
 type Term=Readonly<{guard:AnnotationGuard;item:true|GraphScope}>;
 
@@ -16,8 +17,7 @@ type Term=Readonly<{guard:AnnotationGuard;item:true|GraphScope}>;
 export class MigrationEvaluatedItems {
     private readonly proofs:MigrationSchemaProofs;
     private work=0;
-    constructor(private readonly graph:ReferenceGraph,private readonly owners:MigrationSchemaOwners,
-        private readonly bounds:MigrationArrayBounds){this.proofs=new MigrationSchemaProofs(graph);}
+    constructor(private readonly graph:ReferenceGraph,private readonly bounds:MigrationArrayBounds){this.proofs=new MigrationSchemaProofs(graph);}
     private guard(scope:GraphScope):AnnotationGuard{return this.proofs.validationConstant(scope)??{schema:scope};}
     /** Exact positional coverage certificates, independent of the selected
      * value schemas. Infinity means every present position on success. */
@@ -63,10 +63,11 @@ export class MigrationEvaluatedItems {
         }
         return prefix===Infinity?Infinity:unknown?undefined:prefix;
     }
-    private lowerPrefix(scope:GraphScope,source:SourcePlan,pointer:string,target:string,prefix:number,defer:(apply:()=>void)=>void):boolean {
-        if(prefix!==Infinity&&prefix>2048)return false;
+    private prefixApplication(scope:GraphScope,target:string,prefix:number):
+        Readonly<{selected:GraphScope;covered:boolean;uniform:boolean;maximum?:number}>|undefined {
+        if(prefix!==Infinity&&prefix>2048)return;
         const maximum=this.bounds.maximum(scope),original={resource:scope.resource,pointer:scope.pointer+'/unevaluatedItems'};
-        const selected=this.graph.scopeAs(scope.resource,original.pointer,'schema');if(!selected)return false;
+        const selected=this.graph.scopeAs(scope.resource,original.pointer,'schema');if(!selected)return;
         const covered=prefix===Infinity||maximum!==undefined&&prefix>=maximum;
         let uniform=prefix===0;
         if(!covered&&!uniform&&(target!=='2.0'||maximum===undefined)&&this.proofs.annotationFree(selected)){
@@ -77,12 +78,17 @@ export class MigrationEvaluatedItems {
                 return at&&this.proofs.implies(at,selected);
             }));
         }
-        if(!covered&&!uniform&&(target!=='2.0'||maximum===undefined))return false;
-        const owner=this.owners.move(original,source,pointer+'/unevaluatedItems','unevaluated_positional_items',{context:this.graph,layout:'array-item'});
+        if(!covered&&!uniform&&(target!=='2.0'||maximum===undefined))return;
+        return Object.freeze({selected,covered,uniform,maximum});
+    }
+    private lowerPrefix(scope:GraphScope,source:SourcePlan,pointer:string,target:string,prefix:number,owners:MigrationSchemaOwners,defer:(apply:()=>void)=>void):boolean {
+        const application=this.prefixApplication(scope,target,prefix);if(!application)return false;
+        const {covered,uniform,maximum}=application,original={resource:scope.resource,pointer:scope.pointer+'/unevaluatedItems'};
+        const owner=owners.move(original,source,pointer+'/unevaluatedItems','unevaluated_positional_items',{context:this.graph,layout:'array-item'});
         defer(()=>{
             if(covered)return;
-            const material=this.owners.uniqueLocation(scope),entry=material.source,collection=material.location.pointer+'/allOf';
-            const reference={$ref:this.owners.reference(owner,target)};this.owners.admit(entry,3);
+            const material=owners.uniqueLocation(scope),entry=material.source,collection=material.location.pointer+'/allOf';
+            const reference={$ref:owners.reference(owner,target)};owners.admit(entry,3);
             if(!entry.doc.dataNode(collection))entry.set(collection,[]);
             const branch=collection+'/'+entry.doc.dataNode(collection)!.children.size;
             entry.set(branch,{items:uniform?reference:Array.from({length:maximum!},(_,index)=>index<prefix?{}:reference)});
@@ -131,42 +137,83 @@ export class MigrationEvaluatedItems {
         }
         return parts;
     }
-    discardInactive(scope:GraphScope,source:SourcePlan,references:readonly GraphReference[]):void {
+    output(scope:GraphScope,target:string,schema:(scope:GraphScope)=>MigrationOutputOccurrence):
+        Readonly<{omitted:ReadonlySet<string>;conjunctions:readonly MigrationOutputOccurrence[];preserved:readonly GraphScope[]}>|undefined {
+        if(target!=='2.0'&&target!=='3.0')return;
+        const original=this.graph.scopeAs(scope.resource,scope.pointer+'/unevaluatedItems','schema');if(!original)return;
+        const mapping=(fields:Iterable<readonly [string,MigrationOutputOccurrence]>):MigrationOutputOccurrence=>({kind:'mapping',fields:new Map(fields)});
+        const array=(members:readonly MigrationOutputOccurrence[]):MigrationOutputOccurrence=>({kind:'array',members});
+        const conjunctions:MigrationOutputOccurrence[]=[];
+        const result=()=>Object.freeze({omitted:new Set(['unevaluatedItems']),conjunctions:Object.freeze(conjunctions),preserved:Object.freeze([original])});
+        const prefix=this.prefix(scope,true),application=prefix===undefined?undefined:this.prefixApplication(scope,target,prefix);
+        if(application){
+            if(!application.covered)conjunctions.push(mapping([['items',application.uniform?schema(original):
+                array(Array.from({length:application.maximum!},(_,index)=>index<prefix!?mapping([]):schema(original)))]]));
+            return result();
+        }
+        const terms=this.terms(scope,true);if(!terms||terms.length>128)return;
+        const covered=terms.some(term=>term.guard===true&&term.item===true);
+        if(target==='2.0'&&!covered&&terms.some(term=>term.guard!==false))return;
+        const optional=[...new Map(terms.filter(term=>typeof term.guard!=='boolean').map(term=>[JSON.stringify(term.guard),term.guard])).values()];
+        if(optional.length>8)return;
+        if(covered)return result();
+        for(let mask=0;mask<2**optional.length;mask++){
+            const selected=new Map(optional.map((guard,index)=>[JSON.stringify(guard),(mask&(1<<index))!==0]));
+            const active=terms.filter(term=>term.guard===true||typeof term.guard!=='boolean'&&selected.get(JSON.stringify(term.guard)));
+            if(active.some(term=>term.item===true))continue;
+            const predicates=()=>mapping([['anyOf',array(active.map(term=>schema(term.item as GraphScope)))]]);
+            const item=active.length?mapping([['anyOf',array([
+                mapping([['not',mapping([['not',predicates()]])]]),
+                mapping([['allOf',array([mapping([['not',predicates()]]),schema(original)])]]),
+            ])]]):schema(original);
+            const guards=()=>optional.map(guard=>{
+                const emitted=emitAnnotationGuardOutput(guard,schema);
+                return selected.get(JSON.stringify(guard))?mapping([['not',mapping([['not',emitted]])]]):mapping([['not',emitted]]);
+            });
+            const assertion=mapping([['items',item]]);
+            conjunctions.push(optional.length?mapping([['anyOf',array([
+                mapping([['not',mapping([['allOf',array(guards())]])]]),
+                mapping([['allOf',array([...guards(),assertion])]]),
+            ])]]):assertion);
+        }
+        return result();
+    }
+    discardInactive(scope:GraphScope,source:SourcePlan,owners:MigrationSchemaOwners,references:readonly GraphReference[]):void {
         const original={resource:scope.resource,pointer:scope.pointer+'/unevaluatedItems'};
         if(source.current(original.pointer,scope.resource)===undefined||this.graph.hasOverlappingScope(scope.resource,scope.pointer)||
             this.graph.literalContainer(scope.resource,scope.pointer)!==undefined)return;
         const prefix=this.prefix(scope,true),maximum=this.bounds.maximum(scope);
         if(prefix!==Infinity&&!(prefix!==undefined&&maximum!==undefined&&prefix>=maximum)&&
             !this.terms(scope,true)?.some(term=>term.guard===true&&term.item===true))return;
-        discardInactiveMigrationSchema(this.graph,original,source,this.owners,references);
+        discardInactiveMigrationSchema(this.graph,original,source,owners,references);
         const at=source.current(original.pointer,scope.resource);
-        if(at!==undefined)this.owners.move(original,source,at,'covered_unevaluated_items',{context:this.graph,layout:'array-item'});
+        if(at!==undefined)owners.move(original,source,at,'covered_unevaluated_items',{context:this.graph,layout:'array-item'});
     }
-    lower(scope:GraphScope,source:SourcePlan,pointer:string,target:string,defer:(apply:()=>void)=>void):boolean {
+    lower(scope:GraphScope,source:SourcePlan,pointer:string,target:string,owners:MigrationSchemaOwners,defer:(apply:()=>void)=>void):boolean {
         const original={resource:scope.resource,pointer:scope.pointer+'/unevaluatedItems'},at=source.current(original.pointer,scope.resource);
         if(at!==pointer+'/unevaluatedItems'||!source.doc.dataNode(at)||this.graph.hasOverlappingScope(scope.resource,scope.pointer)||
             this.graph.literalContainer(scope.resource,scope.pointer)!==undefined)return false;
         const prefix=this.prefix(scope,true);
-        if(prefix!==undefined&&this.lowerPrefix(scope,source,pointer,target,prefix,defer))return true;
+        if(prefix!==undefined&&this.lowerPrefix(scope,source,pointer,target,prefix,owners,defer))return true;
         const terms=this.terms(scope,true);if(!terms||terms.length>128)return false;
         const covered=terms.some(term=>term.guard===true&&term.item===true);
         if(target==='2.0'&&!covered&&terms.some(term=>term.guard!==false))return false;
         const optional=[...new Map(terms.filter(term=>typeof term.guard!=='boolean').map(term=>[JSON.stringify(term.guard),term.guard])).values()];
         if(optional.length>8)return false;
-        const owner=this.owners.move(original,source,at,'unevaluated_items',{context:this.graph,layout:'array-item'});
+        const owner=owners.move(original,source,at,'unevaluated_items',{context:this.graph,layout:'array-item'});
         defer(()=>{
             if(covered)return;
-            const material=this.owners.uniqueLocation(scope),entry=material.source,base=material.location.pointer;
-            const reference={$ref:this.owners.reference(owner,target)};
+            const material=owners.uniqueLocation(scope),entry=material.source,base=material.location.pointer;
+            const reference={$ref:owners.reference(owner,target)};
             for(let mask=0;mask<2**optional.length;mask++){
                 const selected=new Map(optional.map((guard,index)=>[JSON.stringify(guard),(mask&(1<<index))!==0]));
                 const active=terms.filter(term=>term.guard===true||typeof term.guard!=='boolean'&&selected.get(JSON.stringify(term.guard)));
                 if(active.some(term=>term.item===true))continue;
-                const predicates=active.map(term=>({$ref:this.owners.reference(this.owners.uniqueLocation(term.item as GraphScope).location,target)}));
+                const predicates=active.map(term=>({$ref:owners.reference(owners.uniqueLocation(term.item as GraphScope).location,target)}));
                 const item=predicates.length?{anyOf:[{not:{not:{anyOf:predicates}}},{allOf:[{not:{anyOf:predicates}},reference]}]}:reference;
-                const guards=optional.map(guard=>selected.get(JSON.stringify(guard))?{not:{not:emitAnnotationGuard(guard,this.owners,target)}}:
-                    {not:emitAnnotationGuard(guard,this.owners,target)});
-                const assertion={items:item},collection=base+'/allOf';this.owners.admit(entry,3);
+                const guards=optional.map(guard=>selected.get(JSON.stringify(guard))?{not:{not:emitAnnotationGuard(guard,owners,target)}}:
+                    {not:emitAnnotationGuard(guard,owners,target)});
+                const assertion={items:item},collection=base+'/allOf';owners.admit(entry,3);
                 if(!entry.doc.dataNode(collection))entry.set(collection,[]);
                 const branch=collection+'/'+entry.doc.dataNode(collection)!.children.size;
                 entry.set(branch,guards.length?{anyOf:[{not:{allOf:guards}},{allOf:[...guards,assertion]}]}:assertion);

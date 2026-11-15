@@ -1,217 +1,183 @@
 import {createHash} from 'node:crypto';
 import {componentNamePolicy,permitsMemberName} from './member_names';
-import {pointerFragment,type ReferenceGraph,type GraphScope} from './reference_graph';
+import type {ReferenceGraph,GraphScope} from './reference_graph';
 import {escape,SourceError} from './document';
-import {SourcePlan} from './source_plan';
+import type {SourceLocation} from './source_plan';
 import {documentUriValidity} from './document_uris';
-import type {MigrationIssue} from './migration_schema';
-import {ParameterSemantics} from './parameter_semantics';
+import {migrationPrimitiveSchema,type MigrationIssue,type MigrationPrimitiveSchema} from './migration_schema';
+import {ParameterSemantics,type ParameterOccurrence} from './parameter_semantics';
 import {swaggerMedia,swaggerServers} from './swagger_operation';
-import {swaggerMediaMigration} from './migration_swagger_media';
+import {planSwaggerMedia,type MigrationSwaggerMedia,type MigrationSwaggerMediaUse} from './migration_swagger_media';
 import {modernFamily} from './specification';
-import {MigrationSchemaOwners} from './migration_schema_owners';
 import {migrationOperationUses} from './migration_operation_contexts';
-import {migrationScopes} from './migration_documents';
+import {migrationScopeUses} from './migration_documents';
+import type {MigrationFieldPlan} from './migration_emission';
 
 const schemaFields=['type','format','items','default','maximum','exclusiveMaximum','minimum','exclusiveMinimum','maxLength','minLength','pattern','maxItems','minItems','uniqueItems','enum','multipleOf'];
+type Serialization=Readonly<{style:string;explode:boolean}>;
+export type MigrationSwaggerFlat=Readonly<{
+    context:ReferenceGraph;scope:GraphScope;fields:readonly SourceLocation[];
+    primitive:readonly MigrationPrimitiveSchema[];serialization?:Serialization;
+}>;
+export type MigrationSwaggerFormMember=Readonly<{
+    parameter:Readonly<ParameterOccurrence>;fields:readonly SourceLocation[];
+    primitive:readonly MigrationPrimitiveSchema[];overrides:readonly MigrationFieldPlan[];
+    retained:readonly SourceLocation[];required:boolean;
+    encoding?:Readonly<{contentType?:string;style?:string;explode?:boolean}>;
+}>;
+export type MigrationSwaggerFormContent=Readonly<{mediaType:string;members:readonly MigrationSwaggerFormMember[]}>;
+export type MigrationSwaggerOperation=MigrationSwaggerMediaUse&Readonly<{
+    forms:readonly Readonly<ParameterOccurrence>[];formContent:readonly MigrationSwaggerFormContent[];
+    servers?:readonly Readonly<{url:string}>[];
+}>;
+export type MigrationSwaggerUpgradePlan=Readonly<{
+    contexts:readonly ReferenceGraph[];
+    models:readonly Readonly<{context:ReferenceGraph;scope:GraphScope;name:string}>[];
+    flat:readonly MigrationSwaggerFlat[];operations:readonly MigrationSwaggerOperation[];
+    roots:readonly Readonly<{context:ReferenceGraph;root:GraphScope;servers:readonly Readonly<{url:string}>[]}>[];
+    security:readonly Readonly<{context:ReferenceGraph;scope:GraphScope;type:string;flow?:string;fieldSources:readonly SourceLocation[]}>[];
+    parameterArrays:readonly Readonly<{context:ReferenceGraph;scope:GraphScope;members:readonly Readonly<ParameterOccurrence>[]}>[];
+    parameterMaps:readonly Readonly<{context:ReferenceGraph;scope:GraphScope;members:readonly Readonly<{name:string;parameter:Readonly<ParameterOccurrence>}>[]}>[];
+    media:MigrationSwaggerMedia;
+}>;
+const at=(scope:SourceLocation,name:string):SourceLocation=>Object.freeze({resource:scope.resource,pointer:scope.pointer+'/'+escape(name)});
+const capturedParameter=(parameter:ParameterOccurrence):Readonly<ParameterOccurrence>=>Object.freeze({...parameter,
+    source:Object.freeze({...parameter.source}),...(parameter.definition?{definition:Object.freeze({...parameter.definition})}:{})});
 
-/** Structural mappings use native graph occurrences and effective parameters,
- * including inherited body/form parameters. No guessed traversal of payloads. */
-export function upgradeSwagger(graph:ReferenceGraph,sources:Map<string,SourcePlan>,issue:MigrationIssue,contexts:readonly ReferenceGraph[],targetFamily:string,owners:MigrationSchemaOwners) {
-    const scopes=[...migrationScopes(contexts)].sort((a,b)=>a.resource.localeCompare(b.resource)||a.pointer.localeCompare(b.pointer));
-    // Swagger Info text becomes a URL in 3.0 (§4.7.2). A URI-looking
-    // string does not itself establish the author's intent to activate a link.
-    for(const scope of scopes)if(scope.kind==='info'&&scope.family==='2.0'){
-        const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value?.termsOfService;
+/** Capture native topology and qualified fields without creating any modern
+ * source tree. Final schema/property/body/member placement belongs to the
+ * common occurrence compiler, including every inherited operation use. */
+export function planSwaggerUpgrade(graph:ReferenceGraph,issue:MigrationIssue,contexts:readonly ReferenceGraph[],targetFamily:string):MigrationSwaggerUpgradePlan {
+    const scopes=[...migrationScopeUses(contexts)].filter(({scope})=>scope.family==='2.0')
+        .sort((a,b)=>a.scope.resource.localeCompare(b.scope.resource)||a.scope.pointer.localeCompare(b.scope.pointer));
+    const fields=(context:ReferenceGraph,scope:SourceLocation,names:readonly string[])=>Object.freeze(names
+        .filter(name=>context.docs.get(scope.resource)!.dataNode(at(scope,name).pointer)).map(name=>at(scope,name)));
+    const primitives=(context:ReferenceGraph,scope:GraphScope)=>{
+        const result:MigrationPrimitiveSchema[]=[];
+        for(let current:GraphScope|undefined=scope,depth=0;current;current=context.scopeAs(current.resource,current.pointer+'/items','items'),depth++){
+            if(depth>=128)throw new SourceError('limit.migration.items','Swagger Items conversion exceeds 128 nested schemas');
+            result.push(migrationPrimitiveSchema(context,current,targetFamily,'swagger-flat'));
+        }
+        return Object.freeze(result);
+    };
+    const serialization=(scope:SourceLocation,value:any):Serialization|undefined=>{
+        if(value.type!=='array')return;
+        const format=value.collectionFormat??'csv';
+        if(value.items?.type==='array'){
+            issue(at(scope,'items'),'migration.parameter.nested-collection','RFC6570 parameter styles do not define nested Swagger collection serialization','target-representation');return;
+        }
+        if(format==='tsv'||['path','header'].includes(value.in)&&format!=='csv'){
+            issue(at(scope,'collectionFormat'),'migration.parameter.collection','This Swagger collection encoding has no equivalent OpenAPI 3.0 parameter style','target-representation');return;
+        }
+        return Object.freeze({style:format==='ssv'?'spaceDelimited':format==='pipes'?'pipeDelimited':['query','formData'].includes(value.in)?'form':'simple',explode:format==='multi'});
+    };
+    for(const {graph:context,scope}of scopes)if(scope.kind==='info'){
+        const value=context.docs.get(scope.resource)!.dataNode(scope.pointer)?.value?.termsOfService;
         if(typeof value!=='string')continue;
-        const location={...scope,pointer:scope.pointer+'/termsOfService'},validity=documentUriValidity(value);
+        const location=at(scope,'termsOfService'),validity=documentUriValidity(value);
         if(validity!=='valid')issue(location,'migration.info.terms-uri',validity==='unsupported'
             ?'The Terms of Service text uses URI syntax that cannot be evaluated; migration cannot establish a target URL'
             :'Swagger Terms of Service text is not a URI reference; provide an intentional target URL before migration',validity==='unsupported'?'implementation':'target-representation');
         else issue(location,'migration.info.terms-uri-activation','Swagger Terms of Service is text; confirm that this exact value is intended to become a URL','decision',['interpret-terms-as-uri']);
     }
-    // Reserve authored schema names before adding shared media schema owners.
+    const models:MigrationSwaggerUpgradePlan['models'][number][]=[],roots:MigrationSwaggerUpgradePlan['roots'][number][]=[];
     for(const [resource,specification]of graph.specifications)if(specification.family==='2.0'){
-        const source=sources.get(resource)!;
-        if(source.doc.nodes.has('/definitions'))source.move('/definitions','/components/schemas');
-        // Swagger's friendly model names exceed 3.0 component key syntax.
-        // Preserve the old provenance for reference and discriminator mapping;
-        // only the separately reviewed target key acquires a legal spelling.
-        for(const name of graph.docs.get(resource)!.dataNode('/definitions')?.children.keys()??[]){
-            if(permitsMemberName(componentNamePolicy('3.0'),name))continue;
-            const original='/definitions/'+escape(name),pointer=source.current(original);
-            if(pointer===undefined)throw new SourceError('migration.schema.name-owner','A named Swagger schema has no surviving converted owner');
-            const stem='_migrated_model_'+createHash('sha256').update(JSON.stringify([resource,original])).digest('hex').slice(0,24);
-            let next=stem,index=0;
-            while(source.doc.nodes.has('/components/schemas/'+next))next=stem+'_'+(++index);
-            source.rename(pointer,next);
-        }
-    }
-    const media=swaggerMediaMigration(graph,sources,issue,contexts,owners);
-    const path=(scope:GraphScope)=>sources.get(scope.resource)!.current(scope.pointer);
-    const style=(scope:Pick<GraphScope,'resource'|'pointer'>,value:any)=>{
-        const format=value.collectionFormat??'csv';
-        if(value.type!=='array')return;
-        if(value.items?.type==='array'){
-            issue({...scope,pointer:scope.pointer+'/items'},'migration.parameter.nested-collection','RFC6570 parameter styles do not define nested Swagger collection serialization','target-representation');return;
-        }
-        if(format==='tsv'||['path','header'].includes(value.in)&&format!=='csv'){
-            issue({...scope,pointer:scope.pointer+'/collectionFormat'},'migration.parameter.collection','This Swagger collection encoding has no equivalent OpenAPI 3.0 parameter style','target-representation');return;
-        }
-        return {style:format==='ssv'?'spaceDelimited':format==='pipes'?'pipeDelimited':['query','formData'].includes(value.in)?'form':'simple',explode:format==='multi'};
-    };
-    const modernFlatSchema=(source:SourcePlan,pointer:string,depth=0):void=>{
-        if(!modernFamily(targetFamily))return;
-        if(depth>=128)throw new SourceError('limit.migration.items','Swagger Items conversion exceeds 128 nested schemas');
-        const value=source.doc.dataNode(pointer)?.value;
-        if(!value||typeof value!=='object')return;
-        for(const [exclusive,bound]of [['exclusiveMinimum','minimum'],['exclusiveMaximum','maximum']]){
-            if(value[exclusive]===true){
-                source.exact(pointer+'/'+exclusive,source.doc.dataJson(pointer+'/'+bound));
-                source.remove(pointer+'/'+bound);
-            }else if(Object.hasOwn(value,exclusive))source.remove(pointer+'/'+exclusive);
-        }
-        if(value.format==='byte'){
-            source.remove(pointer+'/format');source.set(pointer+'/contentEncoding','base64');
-        }
-        if(source.doc.dataNode(pointer+'/items'))modernFlatSchema(source,pointer+'/items',depth+1);
-    };
-    const flatSchema=(source:SourcePlan,pointer:string,value:any)=>{
-        source.ensure(pointer+'/schema');
-        for(const name of schemaFields)if(source.doc.nodes.has(pointer+'/'+name))source.move(pointer+'/'+name,pointer+'/schema/'+name);
-        modernFlatSchema(source,pointer+'/schema');
-    };
-    for(const scope of scopes)if(scope.family==='2.0'&&scope.kind==='parameter'){
-        const source=sources.get(scope.resource)!,pointer=path(scope);if(pointer===undefined)continue;
-        const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)!.value;
-        if(typeof value?.$ref==='string')continue;
-        if(!['body','formData'].includes(value.in)){
-            const serialization=style(scope,value);flatSchema(source,pointer,value);
-            if(source.doc.nodes.has(pointer+'/collectionFormat'))source.remove(pointer+'/collectionFormat');
-            if(serialization)for(const [field,item]of Object.entries(serialization))source.set(pointer+'/'+field,item);
-        }
-    }
-    const represented=new Map<string,string>();
-    const contextParameters=new Map(contexts.map(context=>[context,new ParameterSemantics(context)]));
-    for(const context of [...contexts].sort((a,b)=>a.root.localeCompare(b.root)))for(const operation of migrationOperationUses(context)){
-        const graph=context;
-        if(operation.source.family!=='2.0')continue;
-        const parameters=contextParameters.get(graph)!;
-        const identity=operation.source.resource+'#'+operation.source.pointer;
-        const signature=JSON.stringify([swaggerMedia(graph,operation.source.resource,operation.source.pointer,'consumes'),swaggerMedia(graph,operation.source.resource,operation.source.pointer,'produces')]);
-        if(represented.has(identity)){
-            if(represented.get(identity)!==signature)issue(operation.source,'migration.operation.multiple-contexts','This shared Swagger operation has different inherited media in captured descriptions; it needs distinct target operation owners','implementation');
-            continue;
-        }
-        represented.set(identity,signature);
-        const source=sources.get(operation.source.resource)!,pointer=source.current(operation.source.pointer);if(pointer===undefined)continue;
-        const effective=parameters.operation(operation.source.resource,operation.source.pointer,operation.pathItem),consumes=swaggerMedia(graph,operation.source.resource,operation.source.pointer,'consumes');
-        const body=effective.visible.find(parameter=>parameter.location==='body'),form=effective.visible.filter(parameter=>parameter.location==='formData');
-        if(body?.definition){
-            const target=media.body(body.definition,consumes);
-            if(target){
-                source.set(pointer+'/requestBody',{$ref:target.resource+pointerFragment(target.pointer)});
+        const context=contexts.find(context=>context.root===resource)??graph,doc=context.docs.get(resource)!;
+        const root=context.scopeAs(resource,'','root')!;
+        const names=new Set(doc.dataNode('/definitions')?.children.keys());
+        for(const original of doc.dataNode('/definitions')?.children.keys()??[]){
+            const pointer='/definitions/'+escape(original),scope=context.scopeAs(resource,pointer,'schema');
+            if(!scope)continue;
+            let name=original;
+            if(!permitsMemberName(componentNamePolicy('3.0'),name)){
+                const stem='_migrated_model_'+createHash('sha256').update(JSON.stringify([resource,pointer])).digest('hex').slice(0,24);
+                name=stem;let index=0;while(names.has(name))name=stem+'_'+(++index);names.add(name);
             }
-        }else if(form.length){
-            source.set(pointer+'/requestBody',{required:form.some(parameter=>graph.docs.get(parameter.definition!.resource)!.dataNode(parameter.definition!.pointer)!.value.required===true),content:{}});
-            for(const media of consumes){
-                const at=pointer+'/requestBody/content/'+escape(media);
-                const essence=media.split(';')[0].trim().toLowerCase();
-                if(!['application/x-www-form-urlencoded','multipart/form-data'].includes(essence))issue(operation.source,'migration.form.media','Native formData requires a concrete form media representation for migration','source-incomplete');
-                source.set(at,{schema:{type:'object',properties:{}}});const required:string[]=[];
-                for(const parameter of form){
-                    const definition=parameter.definition!,owner=sources.get(definition.resource)!,from=owner.current(definition.pointer);if(from===undefined)continue;
-                    const value=graph.docs.get(definition.resource)!.dataNode(definition.pointer)!.value,target=at+'/schema/properties/'+escape(parameter.name!);
-                    source.set(target,{});
-                    for(const field of [...schemaFields,'description'])if(owner.doc.nodes.has(from+'/'+field))source.copy(owner,from+'/'+field,target+'/'+field);
-                    for(const field of Object.keys(value).filter(name=>name.startsWith('x-')))source.copy(owner,from+'/'+escape(field),target+'/'+escape(field));
-                    if(value.type==='file'){
-                        if(essence!=='multipart/form-data')issue(definition,'migration.form.file-media','Swagger file formData requires multipart/form-data','source-incomplete');
-                        // File parameters have no internal primitive/array
-                        // model. Inactive flat fields must not become active
-                        // raw maxLength, equality or transfer annotations.
-                        for(const field of schemaFields.filter(field=>field!=='type'))if(source.doc.dataNode(target+'/'+field))
-                            owners.retainLiteralValue({...definition,pointer:definition.pointer+'/'+field},source,target+'/'+field,'file_parameter_field',true);
-                        if(modernFamily(targetFamily)){
-                            source.remove(target+'/type');
-                            source.set(at+'/encoding/'+escape(parameter.name!)+'/contentType','application/octet-stream');
-                        }else {source.set(target+'/type','string');source.set(target+'/format','binary');}
-                    }else modernFlatSchema(source,target);
-                    if(value.required===true)required.push(parameter.name!);
-                    // A present empty form value is an ordinary empty string
-                    // (or repeated field) in 3.x. Omitting a field remains
-                    // distinct and is governed by the required property list.
-                    if(value.allowEmptyValue!==true&&value.type==='string'&&(!Object.hasOwn(value,'minLength')||value.minLength===0))source.set(target+'/minLength',1);
-                    if(value.type==='array'){
-                        if(value.items?.type==='array')issue({...definition,pointer:definition.pointer+'/items'},'migration.form.nested-collection','This nested Swagger form collection cannot retain its delimiter hierarchy in OpenAPI 3.0','target-representation');
-                        const format=value.collectionFormat??'csv';
-                        if(essence==='multipart/form-data'&&targetFamily==='3.0'){
-                            if(format!=='multi')issue({...definition,pointer:definition.pointer+'/collectionFormat'},'migration.form.collection','OpenAPI 3.0 multipart arrays use repeated parts and cannot preserve this Swagger collection separator','target-representation');
-                        }else if(format==='tsv')issue({...definition,pointer:definition.pointer+'/collectionFormat'},'migration.form.collection','OpenAPI has no tabDelimited form encoding','target-representation');
-                        else source.set(at+'/encoding/'+escape(parameter.name!),style(definition,value));
-                        if(format!=='multi'&&value.items?.type==='string'){
-                            const separator=format==='ssv'?' ':format==='pipes'?'|':',';
-                            if(!Array.isArray(value.items.enum)||value.items.enum.some((item:unknown)=>typeof item!=='string'||item.includes(separator)))
-                                issue({...definition,pointer:definition.pointer+'/items'},'migration.form.collection-boundary','Separated string items need an exhaustive separator-free language certificate before RFC6570 expansion can preserve Swagger split boundaries','unavailable-proof');
-                        }
-                        if(value.allowEmptyValue!==true&&value.items?.type==='string'){
-                            if(format==='multi'){
-                                if(!Object.hasOwn(value.items,'minLength')||value.items.minLength===0)source.set(target+'/items/minLength',1);
-                            }else source.set(target+'/not',{minItems:1,maxItems:1,items:{type:'string',enum:['']}});
-                        }
+            models.push(Object.freeze({context,scope,name}));
+        }
+        roots.push(Object.freeze({context,root,servers:Object.freeze(swaggerServers(context,resource,'',()=>({resource,pointer:'',generation:0,range:[0,0]}),resource).map(({url})=>Object.freeze({url})))}));
+    }
+    const flat:MigrationSwaggerFlat[]=[],security:MigrationSwaggerUpgradePlan['security'][number][]=[],parameterArrays:MigrationSwaggerUpgradePlan['parameterArrays'][number][]=[],parameterMaps:MigrationSwaggerUpgradePlan['parameterMaps'][number][]=[];
+    const parameters=new Map(contexts.map(context=>[context,new ParameterSemantics(context)]));
+    for(const {graph:context,scope}of scopes){
+        const value=context.docs.get(scope.resource)!.dataNode(scope.pointer)!.value;
+        if(scope.kind==='parameter-array')parameterArrays.push(Object.freeze({context,scope,members:Object.freeze(
+            [...context.docs.get(scope.resource)!.dataNode(scope.pointer)!.children.keys()].map(index=>capturedParameter(parameters.get(context)!.occurrence({...scope,pointer:scope.pointer+'/'+index,kind:'parameter'}))))}));
+        if(scope.kind==='parameter-map')parameterMaps.push(Object.freeze({context,scope,members:Object.freeze(
+            [...context.docs.get(scope.resource)!.dataNode(scope.pointer)!.children.keys()].map(name=>Object.freeze({name,
+                parameter:capturedParameter(parameters.get(context)!.occurrence({...scope,pointer:scope.pointer+'/'+escape(name),kind:'parameter'}))})))}));
+        if(scope.kind==='parameter'&&typeof value?.$ref!=='string'&&!['body','formData'].includes(value.in))
+            flat.push(Object.freeze({context,scope,fields:fields(context,scope,schemaFields),primitive:primitives(context,scope),serialization:serialization(scope,value)}));
+        if(scope.kind==='header'){
+            if(value.items?.type==='array')issue(at(scope,'items'),'migration.header.nested-collection','OpenAPI 3.0 Header Objects cannot retain a nested Swagger delimiter hierarchy','target-representation');
+            if(value.collectionFormat&&value.collectionFormat!=='csv')issue(at(scope,'collectionFormat'),'migration.header.collection','OpenAPI 3.0 Header Objects cannot express this Swagger collection separator','target-representation');
+            flat.push(Object.freeze({context,scope,fields:fields(context,scope,schemaFields),primitive:primitives(context,scope)}));
+        }
+        if(scope.kind==='security'&&['basic','oauth2'].includes(value.type)){
+            const flow=value.type==='oauth2'?({implicit:'implicit',password:'password',application:'clientCredentials',accessCode:'authorizationCode'} as Record<string,string>)[value.flow]:undefined;
+            security.push(Object.freeze({context,scope,type:value.type,flow,fieldSources:fields(context,scope,['authorizationUrl','tokenUrl','scopes'])}));
+        }
+    }
+    const operations:MigrationSwaggerOperation[]=[];
+    for(const context of [...contexts].sort((a,b)=>a.root.localeCompare(b.root)))for(const use of migrationOperationUses(context)){
+        if(use.source.family!=='2.0')continue;
+        const consumes=Object.freeze([...swaggerMedia(context,use.source.resource,use.source.pointer,'consumes')]);
+        const produces=Object.freeze([...swaggerMedia(context,use.source.resource,use.source.pointer,'produces')]);
+        const effective=parameters.get(context)!.operation(use.source.resource,use.source.pointer,use.pathItem);
+        const body=effective.visible.find(parameter=>parameter.location==='body'),forms=Object.freeze(effective.visible.filter(parameter=>parameter.location==='formData').map(capturedParameter));
+        const formSchemas=body?.definition?[]:forms.map(parameter=>{
+            const definition=parameter.definition!,value=context.docs.get(definition.resource)!.dataNode(definition.pointer)!.value;
+            const scope=context.scopeAs(definition.resource,definition.pointer,'parameter')!;
+            return {parameter,definition,value,fields:fields(context,definition,[...schemaFields,'description',...Object.keys(value).filter(name=>name.startsWith('x-'))]),
+                primitive:value.type==='file'?Object.freeze([]):primitives(context,scope)};
+        });
+        const formContent:MigrationSwaggerFormContent[]=[];
+        if(!body?.definition&&forms.length)for(const mediaType of consumes){
+            const essence=mediaType.split(';')[0].trim().toLowerCase();
+            if(!['application/x-www-form-urlencoded','multipart/form-data'].includes(essence))issue(use.source,'migration.form.media','Native formData requires a concrete form media representation for migration','source-incomplete');
+            const members:MigrationSwaggerFormMember[]=[];
+            for(const captured of formSchemas){
+                const {parameter,definition,value}=captured;
+                const overrides:MigrationFieldPlan[]=[],retained:SourceLocation[]=[];
+                let encoding:MigrationSwaggerFormMember['encoding'];
+                if(value.type==='file'){
+                    if(essence!=='multipart/form-data')issue(definition,'migration.form.file-media','Swagger file formData requires multipart/form-data','source-incomplete');
+                    retained.push(...fields(context,definition,schemaFields.filter(field=>field!=='type')));
+                    if(modernFamily(targetFamily)){
+                        overrides.push({kind:'omit',source:at(definition,'type')});
+                        encoding=Object.freeze({contentType:'application/octet-stream'});
+                    }
+                    else overrides.push({kind:'value',source:at(definition,'type'),value:'string'},{kind:'value',source:at(definition,'format'),value:'binary'});
+                }
+                if(value.allowEmptyValue!==true&&value.type==='string'&&(!Object.hasOwn(value,'minLength')||value.minLength===0))
+                    overrides.push({kind:'value',source:at(definition,'minLength'),value:1});
+                if(value.type==='array'){
+                    if(value.items?.type==='array')issue(at(definition,'items'),'migration.form.nested-collection','This nested Swagger form collection cannot retain its delimiter hierarchy in OpenAPI 3.0','target-representation');
+                    const format=value.collectionFormat??'csv';
+                    if(essence==='multipart/form-data'&&targetFamily==='3.0'){
+                        if(format!=='multi')issue(at(definition,'collectionFormat'),'migration.form.collection','OpenAPI 3.0 multipart arrays use repeated parts and cannot preserve this Swagger collection separator','target-representation');
+                    }else if(format==='tsv')issue(at(definition,'collectionFormat'),'migration.form.collection','OpenAPI has no tabDelimited form encoding','target-representation');
+                    else encoding=serialization(definition,value);
+                    if(format!=='multi'&&value.items?.type==='string'){
+                        const separator=format==='ssv'?' ':format==='pipes'?'|':',';
+                        if(!Array.isArray(value.items.enum)||value.items.enum.some((item:unknown)=>typeof item!=='string'||item.includes(separator)))
+                            issue(at(definition,'items'),'migration.form.collection-boundary','Separated string items need an exhaustive separator-free language certificate before RFC6570 expansion can preserve Swagger split boundaries','unavailable-proof');
+                    }
+                    if(value.allowEmptyValue!==true&&value.items?.type==='string'){
+                        if(format==='multi'){
+                            if(!Object.hasOwn(value.items,'minLength')||value.items.minLength===0)overrides.push({kind:'value',source:at(at(definition,'items'),'minLength'),value:1});
+                        }else overrides.push({kind:'value',source:at(definition,'not'),value:{minItems:1,maxItems:1,items:{type:'string',enum:['']}}});
                     }
                 }
-                if(required.length)source.set(at+'/schema/required',required);
+                members.push(Object.freeze({parameter,fields:captured.fields,primitive:captured.primitive,
+                    overrides:Object.freeze(overrides),retained:Object.freeze(retained),required:value.required===true,encoding}));
             }
+            formContent.push(Object.freeze({mediaType,members:Object.freeze(members)}));
         }
-        const declared=graph.docs.get(operation.source.resource)!.dataNode(operation.source.pointer)!;
-        for(const field of ['schemes','consumes','produces'])if(declared.children.has(field))source.remove(pointer+'/'+field);
-        if(declared.children.has('schemes')){
-            const servers=swaggerServers(graph,operation.source.resource,operation.source.pointer,()=>({resource:graph.root,pointer:'',generation:0,range:[0,0]}));
-            source.set(pointer+'/servers',servers.map(({url})=>({url})));
-        }
+        const declared=context.docs.get(use.source.resource)!.dataNode(use.source.pointer)!;
+        const servers=declared.children.has('schemes')?Object.freeze(swaggerServers(context,use.source.resource,use.source.pointer,()=>({resource:context.root,pointer:'',generation:0,range:[0,0]})).map(({url})=>Object.freeze({url}))):undefined;
+        operations.push(Object.freeze({context,use,body:body?capturedParameter(body):undefined,forms,consumes,produces,servers,formContent:Object.freeze(formContent)}));
     }
-    media.unusedBodies();
-    // Remove body/form declarations from Parameters arrays only after effective
-    // inheritance has been captured for every physical operation occurrence.
-    const parameters=new ParameterSemantics(graph);
-    for(const scope of scopes.filter(scope=>scope.family==='2.0'&&scope.kind==='parameter-array')){
-        const source=sources.get(scope.resource)!,pointer=path(scope);if(pointer===undefined)continue;
-        const original=graph.docs.get(scope.resource)!.dataNode(scope.pointer)!;
-        for(const index of [...original.children.keys()].reverse()){
-            const occurrence=parameters.occurrence({resource:scope.resource,pointer:scope.pointer+'/'+index,kind:'parameter'});
-            if(['body','formData'].includes(occurrence.location??'')){
-                const current=source.current(scope.pointer+'/'+index);if(current!==undefined&&current.startsWith(pointer+'/'))source.remove(current);
-            }
-        }
-    }
-    for(const scope of scopes)if(scope.family==='2.0'&&scope.kind==='header'){
-        const source=sources.get(scope.resource)!,pointer=path(scope);if(pointer===undefined)continue;
-        const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)!.value;
-        if(value.items?.type==='array')issue({...scope,pointer:scope.pointer+'/items'},'migration.header.nested-collection','OpenAPI 3.0 Header Objects cannot retain a nested Swagger delimiter hierarchy','target-representation');
-        if(value.collectionFormat&&value.collectionFormat!=='csv')issue({...scope,pointer:scope.pointer+'/collectionFormat'},'migration.header.collection','OpenAPI 3.0 Header Objects cannot express this Swagger collection separator','target-representation');
-        flatSchema(source,pointer,value);source.remove(pointer+'/collectionFormat');
-    }
-    for(const scope of scopes)if(scope.family==='2.0'&&scope.kind==='security'){
-        const source=sources.get(scope.resource)!,pointer=path(scope);if(pointer===undefined)continue;
-        const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)!.value;
-        if(value.type==='basic'){source.set(pointer+'/type','http');source.set(pointer+'/scheme','basic');}
-        if(value.type==='oauth2'){
-            const flow=({implicit:'implicit',password:'password',application:'clientCredentials',accessCode:'authorizationCode'} as Record<string,string>)[value.flow];
-            for(const name of ['authorizationUrl','tokenUrl','scopes'])if(source.doc.nodes.has(pointer+'/'+name))source.move(pointer+'/'+name,pointer+'/flows/'+flow+'/'+name);
-            source.remove(pointer+'/flow');
-        }
-    }
-    for(const [resource,specification]of graph.specifications)if(specification.family==='2.0'){
-        const source=sources.get(resource)!;
-        for(const name of source.doc.dataNode('/parameters')?.children.keys()??[]){
-            const node=source.doc.node('/parameters/'+escape(name));if(node.value?.in==='formData')source.remove(node.pointer);
-        }
-        for(const [from,to]of [['parameters','parameters'],['responses','responses'],['securityDefinitions','securitySchemes']])if(source.doc.nodes.has('/'+from))source.move('/'+from,'/components/'+to);
-        const servers=swaggerServers(graph,resource,'',()=>({resource,pointer:'',generation:0,range:[0,0]}),resource);
-        source.set('/servers',servers.map(({url})=>({url})));
-        for(const name of ['swagger','host','basePath','schemes','consumes','produces'])source.remove('/'+name);
-        source.set('/openapi',modernFamily(targetFamily)?targetFamily+'.0':'3.0.4');
-    }
-    return media.responses();
+    return Object.freeze({contexts:Object.freeze([...contexts]),models:Object.freeze(models),flat:Object.freeze(flat),operations:Object.freeze(operations),roots:Object.freeze(roots),
+        security:Object.freeze(security),parameterArrays:Object.freeze(parameterArrays),parameterMaps:Object.freeze(parameterMaps),media:planSwaggerMedia(contexts,operations,issue)});
 }

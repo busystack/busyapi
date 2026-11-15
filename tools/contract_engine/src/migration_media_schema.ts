@@ -1,7 +1,8 @@
 import {escape,SourceError} from './document';
 import type {MigrationSchemaOwners} from './migration_schema_owners';
-import type {SourcePlan} from './source_plan';
+import type {SourceLocation,SourcePlan} from './source_plan';
 import type {MigrationIssue} from './migration_schema';
+import type {MigrationFieldPlan} from './migration_emission';
 import type {GraphScope,ReferenceGraph} from './reference_graph';
 import {BinaryUses,rawBinaryUse} from './migration_binary';
 import {runtimeMediaKind} from './runtime_media';
@@ -42,10 +43,10 @@ export function inactiveMigrationHeader(graph:ReferenceGraph,header:GraphScope):
     return inactiveEncodingHeader(graph,header);
 }
 
-/** Ignored part Headers need no flat Header representation. Retain their
- * independent schemas directly; a separately referenced native Header instead
- * keeps a standard Response.headers owner and the existing B02 flat-item path. */
-export function retainFormHeaderOwners(graph:ReferenceGraph,owners:MigrationSchemaOwners,source:SourcePlan,scope:GraphScope,pointer:string):void {
+type FormHeaderCapture=Readonly<{header:GraphScope;pointer:string;native:boolean;schemas:readonly GraphScope[]}>;
+
+/** Select the captured typed owners independently of their final placement. */
+function* formHeaderCaptures(graph:ReferenceGraph,owners:MigrationSchemaOwners,source:SourcePlan,scope:GraphScope,pointer:string):IterableIterator<FormHeaderCapture> {
     const selected:GraphScope[]=[];let work=0;
     const inspect=()=>{if(++work>50000)throw new SourceError('limit.migration.form-headers','Ignored Header ownership exceeds 50000 captured states');};
     for(const header of graph.scopes.values()){
@@ -59,19 +60,40 @@ export function retainFormHeaderOwners(graph:ReferenceGraph,owners:MigrationSche
         const at=pointer+header.pointer.slice(scope.pointer.length);
         if(!source.doc.dataNode(at)||!owners.materialLocations(header).some(value=>value.source===source&&value.location.pointer===at))continue;
         const native=graph.references.some(reference=>{inspect();return reference.kind==='header'&&reference.resolution==='resolved'&&reference.targetResource===header.resource&&reference.targetPointer===header.pointer;});
+        const schemas=native?[]:[...graph.scopesFor('schema')].filter(schema=>{inspect();return schema.resource===header.resource&&schema.pointer.startsWith(header.pointer+'/');});
+        yield {header,pointer:at,native,schemas:schemas.filter(schema=>!schemas.some(parent=>{inspect();return parent!==schema&&schema.pointer.startsWith(parent.pointer+'/');}))};
+    }
+}
+
+/** Actual consumers keep a final standard Header/Schema occurrence; the
+ * inactive Encoding itself is retained as opaque, unchanged source history. */
+export function planRetainFormHeaderOwners(graph:ReferenceGraph,owners:MigrationSchemaOwners,source:SourcePlan,scope:GraphScope,pointer:string):readonly MigrationFieldPlan[] {
+    const plans:MigrationFieldPlan[]=[];
+    for(const {header,pointer:at,native,schemas}of formHeaderCaptures(graph,owners,source,scope,pointer)){
+        if(native)plans.push({kind:'preserve',source:{resource:source.doc.id,pointer:at},scope:header,
+            context:owners.contextOf(header)??graph,layout:'response-header',label:'form_ignored_header'});
+        else for(const schema of schemas){
+            const child=at+schema.pointer.slice(header.pointer.length);
+            if(source.doc.dataNode(child))plans.push({kind:'preserve',source:{resource:source.doc.id,pointer:child},scope:schema,
+                context:owners.contextOf(schema)??graph,layout:'array-item',label:'form_ignored_header_schema'});
+        }
+    }
+    return Object.freeze(plans);
+}
+
+/** Remaining flat Swagger consumers still use the shared captured selection. */
+export function retainFormHeaderOwners(graph:ReferenceGraph,owners:MigrationSchemaOwners,source:SourcePlan,scope:GraphScope,pointer:string):void {
+    for(const {header,pointer:at,native,schemas}of formHeaderCaptures(graph,owners,source,scope,pointer)){
         if(native){
             const location=owners.move(header,source,at,'form_ignored_header',{context:owners.contextOf(header)??graph,layout:'response-header'});
             source.set(at,{$ref:location.resource+pointerFragment(location.pointer)});
         }else{
-            const schemas=[...graph.scopesFor('schema')].filter(schema=>{inspect();return schema.resource===header.resource&&schema.pointer.startsWith(header.pointer+'/');});
-            for(const schema of schemas)if(!schemas.some(parent=>{inspect();return parent!==schema&&schema.pointer.startsWith(parent.pointer+'/');})){
+            for(const schema of schemas){
                 const child=at+schema.pointer.slice(header.pointer.length);
                 if(!source.doc.dataNode(child))continue;
                 const retained=owners.move(schema,source,child,'form_ignored_header_schema',{context:owners.contextOf(schema)??graph,layout:'array-item'});
                 source.set(child,{$ref:owners.reference(retained,'2.0')});
             }
-            // The retained Encoding is data. It must not be processed again as
-            // a Header, or have a reference-looking literal repaired as a use.
             for(const suffix of ['', '/$ref']){
                 const key=header.pointer+suffix,locations=header.resource===source.original.id?source.origins.get(key):source.foreignOrigins.get(header.resource+'#'+key);
                 locations?.delete(at+suffix);
@@ -83,7 +105,7 @@ export function retainFormHeaderOwners(graph:ReferenceGraph,owners:MigrationSche
 /** Compare converted schemas through captured fixed references. Only Schema
  * Object connections are followed; extension/default/enum payloads remain exact
  * data. Recursive schemas keep their fixed physical target identity. */
-export function mediaSchemaIdentity(source:SourcePlan,pointer:string,sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,rawInstance=false):string|undefined {
+export function mediaSchemaIdentity(source:SourcePlan,pointer:string,sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,rawInstance=false,omitBodyExamples=false):string|undefined {
     let work=0;
     const value=(at:Field):string=>{
         if(++work>50000)throw new SourceError('limit.migration.media-schema','Media schema comparison exceeds 50000 captured states');
@@ -101,7 +123,7 @@ export function mediaSchemaIdentity(source:SourcePlan,pointer:string,sources:Rea
         // original operands remain untouched in their captured CST owners.
         return JSON.stringify(node.value);
     };
-    const visit=(at:Field,active:ReadonlySet<string>,raw=false):string[]|undefined=>{
+    const visit=(at:Field,active:ReadonlySet<string>,raw=false,omitExamples=false):string[]|undefined=>{
         if(++work>50000)throw new SourceError('limit.migration.media-schema','Media schema comparison exceeds 50000 captured states');
         const node=at.source.doc.dataNode(at.pointer);if(!node)return;
         if(node.kind!=='object')return [value(at)];
@@ -109,17 +131,18 @@ export function mediaSchemaIdentity(source:SourcePlan,pointer:string,sources:Rea
         if(raw&&!node.children.has('$ref')&&node.children.has('type')&&!(Array.isArray(node.value.type)?node.value.type:[node.value.type]).includes('string'))return ['raw:false'];
         for(const [name,child]of node.children){
             if(node.children.has('$ref')&&name!=='$ref')continue;
+            if(omitExamples&&(name==='example'||name==='examples'))continue;
             if(raw&&(name==='type'||name==='format'&&child.value==='binary'))continue;
             if(name==='$ref'){
                 const target=owners.materialReference(at.source,at.pointer,'2.0');if(!target)return;
                 const next=JSON.stringify([target.resource,target.pointer]);
                 if(active.has(next)){members.push('recursive:'+next);continue;}
-                const fields=visit({source:sources.get(target.resource)!,pointer:target.pointer},new Set(active).add(next),raw);
+                const fields=visit({source:sources.get(target.resource)!,pointer:target.pointer},new Set(active).add(next),raw,omitExamples);
                 if(!fields)return;members.push(...fields);continue;
             }
             if(name==='allOf'){
                 for(const member of child.children.values()){
-                    const fields=visit({source:at.source,pointer:member.pointer},new Set(active).add(id),raw);
+                    const fields=visit({source:at.source,pointer:member.pointer},new Set(active).add(id),raw,omitExamples);
                     if(!fields)return;members.push(...fields);
                 }
                 continue;
@@ -135,7 +158,7 @@ export function mediaSchemaIdentity(source:SourcePlan,pointer:string,sources:Rea
             }else if(['anyOf','oneOf'].includes(name)||name==='items'&&child.kind==='array'){
                 const fields:string[]=[];
                 for(const member of child.children.values()){
-                    const rules=visit({source:at.source,pointer:member.pointer},new Set(active).add(id),name==='items'?false:raw);if(!rules)return;
+                    const rules=visit({source:at.source,pointer:member.pointer},new Set(active).add(id),name==='items'?false:raw,name==='items'?false:omitExamples);if(!rules)return;
                     fields.push(normalize(rules));
                 }
                 part='['+fields.join(',')+']';
@@ -150,7 +173,7 @@ export function mediaSchemaIdentity(source:SourcePlan,pointer:string,sources:Rea
         return members.includes('raw:false')?['raw:false']:members;
     };
     const normalize=(fields:readonly string[])=>'schema('+[...new Set(fields)].sort().join(',')+')';
-    const fields=visit({source,pointer},new Set(),rawInstance);
+    const fields=visit({source,pointer},new Set(),rawInstance,omitBodyExamples);
     return fields&&normalize(fields);
 }
 
@@ -184,11 +207,16 @@ export function commonMediaSchema(graph:ReferenceGraph,sources:ReadonlyMap<strin
     }
 }
 
-/** Materialize a finite object conjunction before its fields become flat
- * Parameters. The original whole Schema Object survives under the common
- * allocator, including independent root/property/item consumers. */
-export function materializeFormObject(graph:ReferenceGraph,sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,
-    source:SourcePlan,pointer:string,scope:GraphScope,issue:MigrationIssue,schemaScope?:GraphScope):ReadonlyMap<string,GraphScope>|undefined {
+export type MigrationFormObject=Readonly<{
+    scope:GraphScope;
+    required:ReadonlySet<string>;
+    fields:ReadonlyMap<string,Readonly<{scope:GraphScope;inputs:readonly SourceLocation[]}>>;
+}>;
+
+/** Qualify a finite object conjunction without constructing another schema.
+ * Every field keeps its captured conjunction inputs and typed owner. */
+export function planFormObject(graph:ReferenceGraph,sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,
+    source:SourcePlan,pointer:string,scope:GraphScope,issue:MigrationIssue,schemaScope?:GraphScope,omitBodyExamples=false):MigrationFormObject|undefined {
     const original=owners.capturedSchema({resource:source.doc.id,pointer})??schemaScope;
     if(!original){issue(scope,'migration.form.schema-owner','The form object has no captured Schema Object binding','source-incomplete');return;}
     const properties=new Map<string,Field[]>(),required=new Set<string>(),active=new Set<string>();let work=0,valid=true;
@@ -210,6 +238,7 @@ export function materializeFormObject(graph:ReferenceGraph,sources:ReadonlyMap<s
                 if(!target){valid=false;issue(original,'migration.form.reference','The form schema has no captured fixed target','source-incomplete');}
                 else collect({source:sources.get(target.resource)!,pointer:target.pointer});
             }else if(name==='allOf')for(const member of child.children.values())collect({source:at.source,pointer:member.pointer});
+            else if(omitBodyExamples&&(name==='example'||name==='examples'))continue;
             else if(name==='properties')for(const [key,member]of child.children){const values=properties.get(key)??[];values.push({source:at.source,pointer:member.pointer});properties.set(key,values);}
             else if(name==='required')for(const member of child.children.values())required.add(member.value);
             else if(name==='type'&&child.value==='object'||name==='additionalProperties'&&child.value===true)continue;
@@ -218,7 +247,7 @@ export function materializeFormObject(graph:ReferenceGraph,sources:ReadonlyMap<s
         active.delete(id);
     };
     collect({source,pointer});if(!valid)return;
-    const schemas=new Map<string,GraphScope>();
+    const fields=new Map<string,Readonly<{scope:GraphScope;inputs:readonly SourceLocation[]}>>();
     for(const [name,values]of properties){
         const first=values[0];
         let captured=owners.capturedSchema({resource:first.source.doc.id,pointer:first.pointer})??graph.scopeAs(first.source.doc.id,first.pointer,'schema');
@@ -227,18 +256,7 @@ export function materializeFormObject(graph:ReferenceGraph,sources:ReadonlyMap<s
             if(fixed)captured=owners.capturedSchema(fixed)??graph.scopeAs(fixed.resource,fixed.pointer,'schema');
         }
         if(!captured){issue(original,'migration.form.field-owner','The form field has no captured Schema Object owner','source-incomplete');return;}
-        schemas.set(name,captured);
+        fields.set(name,{scope:captured,inputs:values.map(at=>({resource:at.source.doc.id,pointer:at.pointer}))});
     }
-    // Snapshot before moving an inline root; properties can refer back into it.
-    const captured=new Map<SourcePlan,SourcePlan>();
-    const snapshot=(at:Field):Field=>{let copy=captured.get(at.source);if(!copy){copy=at.source.fork();captured.set(at.source,copy);}return {source:copy,pointer:at.pointer};};
-    const fields=new Map([...properties].map(([name,values])=>[name,values.map(snapshot)]));
-    owners.move(original,source,pointer,'form_object',{context:owners.contextOf(original)??graph,layout:'array-item'});
-    source.set(pointer,{type:'object',properties:{}});if(required.size)source.set(pointer+'/required',[...required]);
-    for(const [name,values]of fields){
-        const at=pointer+'/properties/'+escape(name);
-        if(values.length===1)owners.copyAssertionField(source,at,values[0].source,values[0].pointer);
-        else {source.set(at,{allOf:[]});for(const [index,value]of values.entries())owners.copyAssertionField(source,at+'/allOf/'+index,value.source,value.pointer);}
-    }
-    return schemas;
+    return {scope:original,required,fields};
 }

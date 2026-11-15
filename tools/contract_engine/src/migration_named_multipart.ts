@@ -1,5 +1,5 @@
 import {graphInput} from './source_capture';
-import {escape,SourceDocument,SourceError,valueType} from './document';
+import {escape,SourceDocument,SourceError,RawJsonValue,valueType} from './document';
 import {proveFiniteNamedLanguage,multipartFieldName,type FiniteNamedLanguage,type NamedPart} from './migration_multipart_language';
 import {proveFiniteNamedTuples} from './migration_multipart_tuples';
 import {evaluateSchemas} from './schema_evaluation';
@@ -18,6 +18,8 @@ import {migrationMediaTypes,migrationMediaDefinition,migrationMediaOccurrence,mi
 import type {MigrationSchemaOwners} from './migration_schema_owners';
 import type {SourceLocation,SourcePlan} from './source_plan';
 import type {MigrationIssue} from './migration_schema';
+import {migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
+import {migrationValueJson} from './migration_emission';
 
 type Part=NamedPart;
 export type NamedMultipartField=Readonly<{name:string;parts:readonly Part[];required:boolean;
@@ -445,67 +447,94 @@ export class NamedMultipartEquivalence {
   }
   return JSON.stringify([...new Set(terms)].sort());
  }
- /** Pure exact schema projection used by planning and final publication.
-  * References must select neutral value schemas, never copied identifiers. */
- schema(certificate:NamedMultipartCertificate,reference:(scope:GraphScope)=>string,target:string):string {
-  const c=certificate,clauses:string[]=[];
+ /** Exact schema expression over actual neutral reference applications.
+  * Final layout alone chooses their addresses; literal values stay raw. */
+ schemaOutput(certificate:NamedMultipartCertificate,reference:(scope:GraphScope)=>MigrationOutputOccurrence,target:string):MigrationOutputOccurrence {
+  type Output=MigrationOutputOccurrence;
+  const c=certificate,clauses:Output[]=[],v=migrationValueOccurrence;
+  const object=(...fields:readonly (readonly [string,Output])[]):Output=>Object.freeze({kind:'mapping',fields:new Map(fields)});
+  const array=(members:readonly Output[]):Output=>Object.freeze({kind:'array',members:Object.freeze([...members])});
+  const raw=(text:string)=>v(new RawJsonValue(text));
+  const part=(part:Part,literal=false)=>literal&&part.literalType
+   ?target==='3.0'&&part.literalType==='null'
+    ?object(['anyOf',array([object(['type',v('string')],['nullable',v(true)],['enum',array([v(null)])])])])
+    :object(['type',v(part.literalType)])
+   :object(['allOf',array(part.values.map(reference))]);
+  // Original application lists determine duplicate branches. Output URI
+  // spelling and generated working text have no role in this expression.
+  const application=(part:Part)=>JSON.stringify([part.literalType,part.values.map(scope=>[scope.resource,scope.pointer,scope.family,scope.base,scope.dialect])]);
   if(c.language){
-   const properties=namedMultipartFields(c).map(field=>{
-    const parts=field.parts,first=parts[0];
-    const schema=(part:Part)=>part.literalType?(target==='3.0'&&part.literalType==='null'?'{"anyOf":[{"type":"string","nullable":true,"enum":[null]}]}':'{"type":'+JSON.stringify(part.literalType)+'}'):'{"allOf":['+part.values.map(scope=>'{"$ref":'+JSON.stringify(reference(scope))+'}').join(',')+']}';
-    // Identical transfer/default hints are proved separately. Exact enums
-    // retain correlations; these neutral uses keep schema annotations alive.
-    const tuple=c.language!.tuples?.find(tuple=>tuple.name===field.name);
-    const alternatives=tuple?tuple.alternatives.map(branch=>'{"allOf":[{"enum":['+branch.values.join(',')+']},'+schema(branch.part)+']}'):
-     parts.every(part=>this.valueIdentity(part)===this.valueIdentity(first))?[schema(first)]:[...new Set(parts.map(schema))];
-    const shapes=parts.flatMap(part=>part.literalType?[{types:[part.literalType]}]:part.values.map(scope=>new FormSemantics(this.graph).shape(scope.resource,scope.pointer)));
-    const partTypes=parts.map(part=>part.literalType?[part.literalType]:[...new Set(part.values.flatMap(scope=>new FormSemantics(this.graph).shape(scope.resource,scope.pointer).types??[]))]);
+   const properties:(readonly [string,Output])[]=[],forms=new FormSemantics(this.graph);
+   for(const field of namedMultipartFields(c)){
+    const parts=field.parts,first=parts[0],tuple=c.language.tuples?.find(tuple=>tuple.name===field.name);
+    const seen=new Set<string>();
+    const alternatives=tuple?tuple.alternatives.map(branch=>object(['allOf',array([
+     object(['enum',array(branch.values.map(raw))]),part(branch.part,true),
+    ])])):parts.every(part=>this.valueIdentity(part)===this.valueIdentity(first))?[part(first,true)]:
+     parts.filter(part=>{const key=application(part);if(seen.has(key))return false;seen.add(key);return true;}).map(item=>part(item,true));
+    const partShapes=parts.map(part=>part.literalType?[{types:[part.literalType]}]:part.values.map(scope=>forms.shape(scope.resource,scope.pointer)));
+    const shapes=partShapes.flat(),partTypes=partShapes.map(shapes=>[...new Set(shapes.flatMap(shape=>shape.types??[]))]);
     const types=partTypes.every(types=>types.length===1&&types[0]===partTypes[0][0])?partTypes[0]:[];
     const encoded=shapes.find(shape=>'contentEncoding' in shape&&shape.contentEncoding),legacy=shapes.find(shape=>'format' in shape&&shape.format);
-    const hints=JSON.stringify({...(types.length===1&&!(target==='3.0'&&types[0]==='null')?{type:types[0]}:{}),
-     ...(!tuple&&encoded&&'contentEncoding' in encoded?{contentEncoding:encoded.contentEncoding}:{}),
-     ...(!tuple&&legacy&&'format' in legacy?{format:legacy.format}:{})});
-    const items=alternatives.length===1&&!tuple?alternatives[0]:hints.slice(0,-1)+(hints==='{}'?'':',')+'"anyOf":['+alternatives.join(',')+']}';
-    return JSON.stringify(field.name)+':{"type":"array","items":'+items+(c.language!.unique?',"uniqueItems":true':'')+'}';
-   });
-   const assertions=c.language.counts?',"anyOf":['+c.language.counts.map(count=>'{"properties":{'+c.language!.names.map((name,index)=>JSON.stringify(name)+':{"minItems":'+count[index]+',"maxItems":'+count[index]+'}').join(',')+'}'+(count.some(Boolean)?',"required":'+JSON.stringify(c.language!.names.filter((_,index)=>count[index]>0)):'')+'}').join(',')+']':',"enum":['+c.language.projected.join(',')+']';
-   return '{"type":"object","properties":{'+properties.join(',')+'},"additionalProperties":false'+assertions+
-    (c.fields!.some(field=>field.required)?',"required":'+JSON.stringify(c.fields!.filter(field=>field.required).map(field=>field.name)):'')+'}';
+    const hints:(readonly [string,Output])[]=[];
+    if(types.length===1&&!(target==='3.0'&&types[0]==='null'))hints.push(['type',v(types[0])]);
+    if(!tuple&&encoded&&'contentEncoding' in encoded)hints.push(['contentEncoding',v(encoded.contentEncoding)]);
+    if(!tuple&&legacy&&'format' in legacy)hints.push(['format',v(legacy.format)]);
+    const items=alternatives.length===1&&!tuple?alternatives[0]:object(...hints,['anyOf',array(alternatives)]);
+    properties.push([field.name,object(['type',v('array')],['items',items],...(c.language.unique?[['uniqueItems',v(true)] as const]:[]))]);
+   }
+   const fields:(readonly [string,Output])[]=[['type',v('object')],['properties',object(...properties)],['additionalProperties',v(false)]];
+   if(c.language.counts)fields.push(['anyOf',array(c.language.counts.map(count=>{
+    const required=c.language!.names.filter((_,index)=>count[index]>0);
+    return object(['properties',object(...c.language!.names.map((name,index)=>[name,object(['minItems',v(count[index])],['maxItems',v(count[index])])] as const))],
+     ...(count.some(Boolean)?[['required',v(required)] as const]:[]));
+   }))]);
+   else fields.push(['enum',array(c.language.projected.map(raw))]);
+   if(c.fields!.some(field=>field.required))fields.push(['required',v(c.fields!.filter(field=>field.required).map(field=>field.name))]);
+   return object(...fields);
   }
   for(const root of c.roots){
    const doc=this.graph.docs.get(root.resource)!;
-   for(const field of ['minItems','maxItems','uniqueItems'])if(doc.dataNode(root.pointer+'/'+field))clauses.push('{'+JSON.stringify(field)+':'+doc.dataJson(root.pointer+'/'+field)+'}');
+   for(const field of ['minItems','maxItems','uniqueItems'])if(doc.dataNode(root.pointer+'/'+field))clauses.push(object([field,raw(doc.dataJson(root.pointer+'/'+field))]));
    for(const field of ['enum','const']){
     const node=doc.dataNode(root.pointer+'/'+field);if(!node)continue;
     const values=field==='enum'?[...node.children.values()].map(child=>child.pointer):[node.pointer];
-    const mapped=values.flatMap(pointer=>{const value=projectNamedMultipartValue(doc,pointer,c.name);return value===undefined?[]:[new SourceDocument(value,'named-value',true,'json').dataJson('/'+escape(c.name))];});
-    clauses.push(mapped.length?'{"enum":['+mapped.join(',')+']}':target==='3.0'?'{"not":{}}':'false');
+    const mapped=values.flatMap(pointer=>{
+     const fields=projectNamedMultipartParts(doc,pointer,c.name);return fields?[array(fields.get(c.name)!.map(raw))]:[];
+    });
+    clauses.push(mapped.length?object(['enum',array(mapped)]):target==='3.0'?object(['not',object()]):v(false));
    }
   }
-  const part=(part:Part)=>'{"allOf":['+part.values.map(scope=>'{"$ref":'+JSON.stringify(reference(scope))+'}').join(',')+']}';
-  if(c.maximum!==undefined)clauses.push('{"maxItems":'+c.maximum+'}');
-  let items='';
-  if(target==='3.0')items=',"items":'+part(c.positions[0]??c.tail!);
+  if(c.maximum!==undefined)clauses.push(object(['maxItems',v(c.maximum)]));
+  const fields:(readonly [string,Output])[]=[['type',v('array')]];
+  if(target==='3.0')fields.push(['items',part(c.positions[0]??c.tail!)]);
   else {
-   const tail=part(c.tail??c.positions[0]),prefixes=c.positions.map(part);
-   // The same captured neutral owners apply at every position. Ordinary
-   // items preserves those applications without an intermediate tuple.
-   if(prefixes.some(prefix=>prefix!==tail))items+=',"prefixItems":['+prefixes.join(',')+']';
-   // A finite bound makes this tail unreachable. Retain the first value
-   // shape there so the older named MIME codec has its uniform item hint.
-   items+=',"items":'+tail;
+   const tail=c.tail??c.positions[0],prefixes=c.positions.map(item=>part(item));
+   if(c.positions.some(prefix=>application(prefix)!==application(tail)))fields.push(['prefixItems',array(prefixes)]);
+   fields.push(['items',part(tail)]);
   }
-  const array='{"type":"array"'+items+(clauses.length?',"allOf":['+clauses.join(',')+']':'')+'}';
-  // Absent field and selected empty array both mean no wire parts. Required
-  // field presence follows a positive source lower bound; empty arrays do
-  // not acquire a part. Body selection itself remains independent.
-  return '{"type":"object","properties":{'+JSON.stringify(c.name)+':'+array+'},"additionalProperties":false'+(c.required?',"required":['+JSON.stringify(c.name)+']':'')+'}';
+  if(clauses.length)fields.push(['allOf',array(clauses)]);
+  return object(['type',v('object')],['properties',object([c.name,object(...fields)])],['additionalProperties',v(false)],
+   ...(c.required?[['required',v([c.name])] as const]:[]));
  }
+ /** Legacy writer and independent delivered-output proof serialize exactly
+  * the same expression, supplying already-resolved URI reference values. */
+ schema(certificate:NamedMultipartCertificate,reference:(scope:GraphScope)=>string,target:string):string {
+  const output=this.schemaOutput(certificate,scope=>migrationValueOccurrence({$ref:reference(scope)}),target);
+  const json=(value:MigrationOutputOccurrence):string=>{
+   if(value.kind==='value')return migrationValueJson(value.value);
+   if(value.kind==='array')return '['+value.members.map(json).join(',')+']';
+   if(value.kind==='mapping')return '{'+[...value.fields].map(([name,value])=>JSON.stringify(name)+':'+json(value)).join(',')+'}';
+   throw new SourceError('migration.named.expression','The legacy schema expression requires serialized reference applications');
+  };
+  return json(output);
+ }
+
 }
 
 /** Literal inverse preserves number spelling, null, empty strings and binary
  * reference objects. An empty array remains an explicit empty selection. */
-export function projectNamedMultipartValue(doc:SourceDocument,pointer:string,name:string|readonly string[]):string|undefined {
+function projectNamedMultipartParts(doc:SourceDocument,pointer:string,name:string|readonly string[]):ReadonlyMap<string,readonly string[]>|undefined {
  const names=typeof name==='string'?[name]:name,node=doc.dataNode(pointer);if(node?.kind!=='array')return;
  const values=new Map<string,string[]>();
  const allowed=new Set(names);let previous:string|undefined;
@@ -517,7 +546,11 @@ export function projectNamedMultipartValue(doc:SourceDocument,pointer:string,nam
   values.get(field)!.push(doc.dataJson(part.pointer+'/'+escape(field)));
  }
  if(!node.children.size)for(const name of names)values.set(name,[]);
- return '{'+[...values].filter(([,items])=>items.length||!node.children.size||typeof name==='string').map(([name,items])=>JSON.stringify(name)+':['+items.join(',')+']').join(',')+'}';
+ return values;
+}
+export function projectNamedMultipartValue(doc:SourceDocument,pointer:string,name:string|readonly string[]):string|undefined {
+ const values=projectNamedMultipartParts(doc,pointer,name);if(!values)return;
+ return '{'+[...values].map(([name,items])=>JSON.stringify(name)+':['+items.join(',')+']').join(',')+'}';
 }
 
 /** Captured graph instances own their proof cache; no global text/resource

@@ -13,6 +13,70 @@ import type {GraphReference} from './reference_graph';
 import {discardInactiveMigrationSchema} from './migration_schema_conditions';
 import {SourceDocument} from './document';
 
+type TupleField=Readonly<{source:Readonly<{resource:string;pointer:string}>;raw:string}>;
+type UniformTuple=Readonly<{selected:GraphScope|undefined;applications:readonly GraphScope[];aliases:readonly GraphScope[]}>;
+export type MigrationTupleTailFactor=Readonly<{scope:GraphScope;conjunct?:GraphScope;fields?:readonly string[]}>;
+export type MigrationTuple=Readonly<{
+    context:ReferenceGraph;scope:GraphScope;target:string;keyword:'items'|'prefixItems';prefixes:readonly GraphScope[];
+    tail:Readonly<{kind:'open'|'closed'|'schema';scope?:GraphScope}>;
+    minimum?:TupleField;maximum?:TupleField;provedMaximum?:number;
+    uniform?:UniformTuple;tailApplication?:'finite'|'uniform'|'factored';factors?:readonly MigrationTupleTailFactor[];
+}>;
+
+/** Qualify positional applications in their captured interpretation. These
+ * facts have no output coordinates: a final occurrence chooses membership
+ * and spelling after the assertion and annotation obligations are proved. */
+export function migrationSchemaTuple(graph:ReferenceGraph,scope:GraphScope,target:string,bounds:MigrationArrayBounds,
+    issue:MigrationIssue,tailOrigin=scope.pointer+'/items'):MigrationTuple|undefined {
+    const doc=graph.docs.get(scope.resource)!,value=doc.dataNode(scope.pointer)?.value;
+    if(graph.referenceObject(value,scope))return;
+    const keyword=Array.isArray(value?.prefixItems)?'prefixItems':scope.family==='2.0'&&Array.isArray(value?.items)?'items':undefined;
+    if(!keyword||keyword==='items'&&target==='2.0')return;
+    const prefixes:GraphScope[]=[];
+    for(let index=0;index<value[keyword].length;index++){
+        const child=graph.scopeAs(scope.resource,scope.pointer+'/'+keyword+'/'+index,'schema');
+        if(!child){issue({...scope,pointer:scope.pointer+'/'+keyword+'/'+index},'migration.schema.tuple',
+            'A positional Schema has no captured interpretation','source-incomplete');return;}
+        prefixes.push(child);
+    }
+    // Swagger's positional items has an unconstrained tail. additionalItems
+    // is outside its supported vocabulary, not a second interpreted tail.
+    const tail=keyword==='items'?undefined:graph.scopeAs(scope.resource,tailOrigin,'schema');
+    const closed=tail!==undefined&&constantSchemaAssertion(graph,tail)===false;
+    const tailValue=tail?graph.docs.get(tail.resource)!.dataNode(tail.pointer)?.value:undefined;
+    const constrained=tailValue!==undefined&&typeof tailValue!=='boolean';
+    const maximum=target==='3.0'||target==='2.0'?bounds.maximum(scope):undefined;
+    const uniform=target==='3.0'||target==='2.0'&&constrained?
+        homogeneousTupleProof(graph,prefixes,tail,closed,maximum):undefined;
+    let tailApplication:MigrationTuple['tailApplication'],factors:readonly MigrationTupleTailFactor[]|undefined;
+    if(target==='3.0'&&!uniform){tupleFailure(graph,scope,keyword,issue);return;}
+    if(target==='2.0'&&constrained&&!uniform){
+        if(maximum!==undefined)tailApplication='finite';
+        else if(uniformTupleTail(graph,tail!,prefixes))tailApplication='uniform';
+        else if((factors=tupleTailFactors(graph,prefixes,tail!)))tailApplication='factored';
+        else {tupleFailure(graph,scope,keyword,issue,tailOrigin);return;}
+    }
+    const field=(name:string):TupleField|undefined=>{
+        const source=Object.freeze({resource:scope.resource,pointer:scope.pointer+'/'+name});
+        return doc.dataNode(source.pointer)?Object.freeze({source,raw:doc.dataJson(source.pointer)}):undefined;
+    };
+    return Object.freeze({context:graph,scope,target,keyword,prefixes:Object.freeze(prefixes),
+        tail:Object.freeze({kind:closed?'closed':tailValue!==undefined&&tailValue!==true?'schema':'open',...(tail?{scope:tail}:{})}),
+        minimum:field('minItems'),maximum:field('maxItems'),provedMaximum:maximum,
+        ...(uniform?{uniform}:{}),...(tailApplication?{tailApplication}:{}),...(factors?{factors}:{})});
+}
+
+function tupleFailure(graph:ReferenceGraph,scope:GraphScope,keyword:string,issue:MigrationIssue,tail?:string):void {
+    const limitation=simpleUnboundedTuple(graph,scope,keyword);
+    issue({...scope,pointer:tail??scope.pointer+'/'+keyword},tail?'migration.schema.tuple-tail':'migration.schema.tuple',
+        tail?(limitation?
+            'Swagger 2.0 has no constrained additionalItems; this unbounded tail accepts different item types from its positional prefix':
+            'The bounded finite-domain, homogeneous, implication and common-conjunct proofs did not establish a faithful Swagger mapping; this is not a proof of target impossibility'):
+            (limitation?'OpenAPI 3.0 uniform items and finite whole-array literals cannot express this unbounded order-sensitive type tuple':
+            'OpenAPI 3.0 has no positional items keyword; uniformity or a finite literal representation has not been established for these reachable positions'),
+        limitation?'target-representation':tail?'implementation':'unavailable-proof');
+}
+
 /** Preserve annotated finite positional applications at neutral array owners.
  * Membership has already been exhaustively checked by FiniteMigrationDomain's
  * caller. An exact value guard retains the original schema reference only
@@ -106,8 +170,7 @@ function simpleUnboundedTuple(graph:ReferenceGraph,scope:GraphScope,keyword:stri
 /** Factor an already-applied tail conjunct out of each prefix. The tail then
  * applies once uniformly, retaining its metadata once at each item location.
  * Independent prefix targets keep their full neutral schema. */
-function factorTupleTail(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan,pointer:string,prefixes:readonly GraphScope[],
-    tail:GraphScope,owners:MigrationSchemaOwners,target:string):boolean {
+function tupleTailFactors(graph:ReferenceGraph,prefixes:readonly GraphScope[],tail:GraphScope):readonly MigrationTupleTailFactor[]|undefined {
     const proofs=new MigrationSchemaProofs(graph);
     const resolve=(initial:GraphScope):GraphScope|undefined=>{
         let current=initial;const seen=new Set<string>();
@@ -119,12 +182,11 @@ function factorTupleTail(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan
             const next=proofs.fixed(current,'$ref');if(!next)return;current=next;
         }
     };
-    const selected=resolve(tail);if(!selected)return false;
-    if(proofs.sameInstanceDiscriminator(selected))return false;
-    const factors:{scope:GraphScope;suffixes:readonly string[]}[]=[];
+    const selected=resolve(tail);if(!selected||proofs.sameInstanceDiscriminator(selected))return;
+    const factors:MigrationTupleTailFactor[]=[];
     for(const prefix of prefixes){
-        const value=graph.docs.get(prefix.resource)!.dataNode(prefix.pointer)?.value,current=source.current(prefix.pointer,prefix.resource);
-        if(current===undefined||proofs.sameInstanceDiscriminator(prefix))return false;
+        const value=graph.docs.get(prefix.resource)!.dataNode(prefix.pointer)?.value;
+        if(proofs.sameInstanceDiscriminator(prefix))return;
         let factor:GraphScope|undefined;
         for(let index=0;index<(value?.allOf?.length??0);index++){
             const child=graph.scopeAs(prefix.resource,prefix.pointer+'/allOf/'+index,'schema');
@@ -132,23 +194,35 @@ function factorTupleTail(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan
             if(reached&&reached.resource===selected.resource&&reached.pointer===selected.pointer){factor=child;break;}
         }
         if(factor){
-            const at=source.current(factor.pointer,factor.resource);
-            if(at===undefined||!at.startsWith(current+'/'))return false;
-            factors.push({scope:prefix,suffixes:[at.slice(current.length)]});continue;
+            factors.push(Object.freeze({scope:prefix,conjunct:factor}));continue;
         }
         const tailValue=graph.docs.get(selected.resource)!.dataNode(selected.pointer)?.value,fields=Object.keys(tailValue??{});
-        if(proofs.contextualDiscriminator(selected)||proofs.contextualDiscriminator(prefix))return false;
+        if(proofs.contextualDiscriminator(selected)||proofs.contextualDiscriminator(prefix))return;
         if(!value||typeof value!=='object'||!fields.length||fields.some(field=>['$id','$schema','$anchor','$dynamicAnchor','$ref','$dynamicRef','discriminator'].includes(field))||
-            schemaResourceContextIdentity(prefix)!==schemaResourceContextIdentity(selected))return false;
-        const suffixes:string[]=[];
+            schemaResourceContextIdentity(prefix)!==schemaResourceContextIdentity(selected))return;
         for(const field of fields){
             const escaped=field.replace(/~/g,'~0').replace(/\//g,'~1'),original=prefix.pointer+'/'+escaped;
             if(!Object.hasOwn(value,field)||sourceValueIdentity(graph.docs.get(prefix.resource)!,original)!==
-                sourceValueIdentity(graph.docs.get(selected.resource)!,selected.pointer+'/'+escaped))return false;
-            const at=source.current(original,prefix.resource);if(at===undefined||!at.startsWith(current+'/'))return false;
+                sourceValueIdentity(graph.docs.get(selected.resource)!,selected.pointer+'/'+escaped))return;
+        }
+        factors.push(Object.freeze({scope:prefix,fields:Object.freeze(fields)}));
+    }
+    return Object.freeze(factors);
+}
+
+function factorTupleTail(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan,pointer:string,prefixes:readonly GraphScope[],
+    tail:GraphScope,owners:MigrationSchemaOwners,target:string):boolean {
+    const facts=tupleTailFactors(graph,prefixes,tail);if(!facts)return false;
+    const factors:{scope:GraphScope;suffixes:string[]}[]=[];
+    for(const fact of facts){
+        const current=source.current(fact.scope.pointer,fact.scope.resource);if(current===undefined)return false;
+        const originals=fact.conjunct?[fact.conjunct.pointer]:fact.fields!.map(field=>fact.scope.pointer+'/'+field.replace(/~/g,'~0').replace(/\//g,'~1'));
+        const suffixes:string[]=[];
+        for(const original of originals){
+            const at=source.current(original,fact.scope.resource);if(at===undefined||!at.startsWith(current+'/'))return false;
             suffixes.push(at.slice(current.length));
         }
-        factors.push({scope:prefix,suffixes});
+        factors.push({scope:fact.scope,suffixes});
     }
     const context=owners.contextOf(scope);if(!context)return false;
     const variants=[];
@@ -166,7 +240,7 @@ function factorTupleTail(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan
  * position has the same assertions and annotations. A closed tail remains a
  * length bound; unreachable positions keep independent material owners. */
 function homogeneousTupleProof(graph:ReferenceGraph,prefixes:readonly GraphScope[],tail:GraphScope|undefined,closed:boolean,maximum:number|undefined):
-    Readonly<{selected:GraphScope|undefined;aliases:readonly GraphScope[]}>|undefined {
+    UniformTuple|undefined {
     const count=maximum===undefined?prefixes.length:Math.min(prefixes.length,maximum);
     const tailReachable=!closed&&(maximum===undefined||maximum>prefixes.length),proofs=new MigrationSchemaProofs(graph);
     const schemas=prefixes.slice(0,count),selected=schemas[0]??(tailReachable?tail:undefined);
@@ -191,13 +265,13 @@ function homogeneousTupleProof(graph:ReferenceGraph,prefixes:readonly GraphScope
             sourceValueIdentity(graph.docs.get(schema.resource)!,schema.pointer)!==sourceValueIdentity(graph.docs.get(selected.resource)!,selected.pointer))return false;
         const target=bareAlias(schema);return target?.resource===fixed.resource&&target.pointer===fixed.pointer;
     }):[];
-    return {selected,aliases};
+    return Object.freeze({selected,applications:Object.freeze([...schemas,...(tailReachable&&tail?[tail]:[])]),aliases:Object.freeze(aliases)});
 }
 
 function homogeneousTuple(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan,pointer:string,
     keyword:string,prefixes:readonly GraphScope[],tail:GraphScope|undefined,closed:boolean,maximum:number|undefined,
-    owners:MigrationSchemaOwners,target:string):boolean {
-    const proof=homogeneousTupleProof(graph,prefixes,tail,closed,maximum);if(!proof)return false;
+    owners:MigrationSchemaOwners,target:string,proof=homogeneousTupleProof(graph,prefixes,tail,closed,maximum)):boolean {
+    if(!proof)return false;
     const {selected}=proof;
     const context=owners.contextOf(scope);
     if(selected&&proof.aliases.length){
@@ -270,11 +344,12 @@ export function migrateComposedUnevaluatedTuple(graph:ReferenceGraph,scope:Graph
     const prefixes=child.prefixItems.map((_:unknown,index:number)=>graph.scopeAs(selected!.resource,selected!.pointer+'/prefixItems/'+index,'schema'));
     const tail=graph.scopeAs(scope.resource,scope.pointer+'/unevaluatedItems','schema');
     const maximum=bounds.maximum(scope),closed=tail&&constantSchemaAssertion(graph,tail)===false;
-    if(!tail||prefixes.some(scope=>!scope)||!homogeneousTupleProof(graph,prefixes,tail,!!closed,maximum))return false;
+    if(!tail||prefixes.some(scope=>!scope))return false;
+    const uniform=homogeneousTupleProof(graph,prefixes,tail,!!closed,maximum);if(!uniform)return false;
     const prefixAt=source.current(selected.pointer+'/prefixItems',selected.resource),tailAt=source.current(tail.pointer,tail.resource);
     if(prefixAt===undefined||tailAt!==pointer+'/unevaluatedItems')return false;
     owners.admit(source,8);source.move(prefixAt,pointer+'/prefixItems',true);source.move(tailAt,pointer+'/items',true);
-    homogeneousTuple(graph,scope,source,pointer,'prefixItems',prefixes,tail,!!closed,maximum,owners,target);
+    homogeneousTuple(graph,scope,source,pointer,'prefixItems',prefixes,tail,!!closed,maximum,owners,target,uniform);
     if(source.doc.dataNode(pointer+'/prefixItems')){owners.admit(source,4);source.remove(pointer+'/prefixItems',true,true,true);}
     return true;
 }
@@ -302,11 +377,7 @@ export function migrateSchemaTuple(graph:ReferenceGraph,scope:GraphScope,source:
     if(target!=='2.0'){
         if(prefixScopes.every(scope=>scope!==undefined)&&homogeneousTuple(graph,scope,source,pointer,keyword,prefixScopes,tailScope,
             !!closed,bounds.maximum(scope),owners,target))return;
-        const limitation=simpleUnboundedTuple(graph,scope,keyword);
-        issue({...scope,pointer:scope.pointer+'/'+keyword},'migration.schema.tuple',limitation?
-            'OpenAPI 3.0 uniform items and finite whole-array literals cannot express this unbounded order-sensitive type tuple':
-            'OpenAPI 3.0 has no positional items keyword; uniformity or a finite literal representation has not been established for these reachable positions',
-            limitation?'target-representation':'unavailable-proof');return;
+        tupleFailure(graph,scope,keyword,issue);return;
     }
     const constrained=tailValue!==undefined&&typeof tailValue!=='boolean';
     const maximum=constrained?bounds.maximum(scope):undefined;
@@ -316,11 +387,7 @@ export function migrateSchemaTuple(graph:ReferenceGraph,scope:GraphScope,source:
     const uniform=constrained&&maximum===undefined&&tailScope!==undefined&&prefixes.every(scope=>scope!==undefined)&&(
         uniformTupleTail(graph,tailScope,prefixes)||factorTupleTail(graph,scope,source,pointer,prefixes,tailScope,owners,target));
     if(constrained&&maximum===undefined&&!uniform){
-        const limitation=simpleUnboundedTuple(graph,scope,keyword);
-        issue({...scope,pointer:originalTail},'migration.schema.tuple-tail',limitation?
-            'Swagger 2.0 has no constrained additionalItems; this unbounded tail accepts different item types from its positional prefix':
-            'The bounded finite-domain, homogeneous, implication and common-conjunct proofs did not establish a faithful Swagger mapping; this is not a proof of target impossibility',
-            limitation?'target-representation':'implementation');return;
+        tupleFailure(graph,scope,keyword,issue,originalTail);return;
     }
     const tail=pointer+'/items';
     const referenced=graph.references.some(reference=>reference.kind==='schema'&&reference.resolution==='resolved'&&

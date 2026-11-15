@@ -27,7 +27,7 @@ function capture(format='json',version='3.2.1',{external=false,scalarContexts=fa
   resources:[entry,objects].map((value,index)=>({id:[root,library][index],text:render(value,format),generation:index+4})),exampleResources}};
 }
 function reopened(review,destination='file:///cold/r3b/'){
- const aliases=path=>Object.entries(review.manifest.resourceMappings).filter(([,mapped])=>mapped===path).map(([uri])=>uri);
+ const aliases=path=>Object.entries(YAML.parse(review.manifestText).resourceMappings).filter(([,mapped])=>mapped===path).map(([uri])=>uri);
  return {root:new URL(review.entry,destination).href,snapshot:'cold-r3b',resources:review.outputs.map(output=>({
   id:new URL(output.path,destination).href,text:output.text,generation:0,aliases:aliases(output.path)})),
   exampleResources:review.exampleOutputs.map(output=>({version:1,id:new URL(output.path,destination).href,generation:0,state:'available',

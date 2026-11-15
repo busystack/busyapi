@@ -69,8 +69,6 @@ void _verifyMigrationReview(
   );
   if (result['version'] != 1 ||
       result['snapshot'] != input.snapshot.identity ||
-      result['producer'] != 'busyapi-native-migration' ||
-      result['producerVersion'] != '107' ||
       result['problems'] is! List ||
       result['outputs'] is! List ||
       result['exampleOutputs'] is! List ||
@@ -205,7 +203,7 @@ void _verifyMigrationReview(
     return;
   }
   if ((result['problems'] as List).isNotEmpty ||
-      (result['outputs'] as List).isEmpty || result['manifest'] is! Map)
+      (result['outputs'] as List).isEmpty)
     invalid();
   final manifestText = result['manifestText'];
   if (manifestText is! String || utf8.encode(manifestText).length > 65536 ||
@@ -216,16 +214,15 @@ void _verifyMigrationReview(
       (result['configurationAlternatives'] as List).length > 2048) invalid();
   Object? manifest;
   try {
-    manifest = jsonDecode(manifestText);
+    manifest = loadYaml(manifestText);
   } on Object {
     invalid();
   }
   if (manifest is! Map || manifest['version'] != 1) invalid();
-  for (final key in ['version', 'roots', 'resourceMappings']) {
-    if (jsonEncode(manifest[key]) !=
-        jsonEncode((result['manifest'] as Map)[key]))
-      invalid();
-  }
+  if (manifest['roots'] is! List ||
+      (manifest['roots'] as List).length != entryResources.length ||
+      manifest['resourceMappings'] is! Map ||
+      (manifest['resourceMappings'] as Map).length > 256) invalid();
   // These are presentation records from the semantic owner. Core bounds and
   // decodes them; it does not replay configuration transformations or parse
   // emitted OpenAPI to independently reconstruct the engine's interpretation.
@@ -310,7 +307,6 @@ void _verifyMigrationReview(
   if (!paths.contains(result['entry']) ||
       paths.contains('busyapi.yaml') ||
       paths.contains('migration.json') ||
-      result['manifest'] is! Map ||
       result['identity'] is! String)
     invalid();
   final reviewed = <String>{};
@@ -353,6 +349,26 @@ void _verifyMigrationReview(
       outputTexts.length != reviewed.length)
     invalid();
   _verifyMigrationExampleCopies(result, input, paths, outputTexts);
+  final rootNames = <String>{}, rootPaths = <String>{};
+  for (final value in manifest['roots'] as List) {
+    if (value case {'name': String name, 'path': String path}) {
+      if (name.isEmpty || !rootNames.add(name) || !rootPaths.add(path) ||
+          !_migrationOutputPath(path) || !paths.contains(path)) invalid();
+    } else {invalid();}
+  }
+  final expectedRoots = (result['changes'] as List).cast<Map>()
+      .where((change) => entryResources.contains(change['resource']))
+      .map((change) => change['destination'] as String).toSet();
+  if (!rootPaths.contains(result['entry']) ||
+      rootPaths.map((path) => Uri.directory(input.target).resolve(path).toString())
+          .toSet().difference(expectedRoots).isNotEmpty) invalid();
+  for (final value in (manifest['resourceMappings'] as Map).entries) {
+    if (value.key is! String || value.value is! String ||
+        Uri.tryParse(value.key as String)?.isAbsolute != true ||
+        !_migrationOutputPath(value.value as String) ||
+        !paths.contains(value.value)) invalid();
+  }
+
 }
 
 /// One captured API description's explicit source and target specifications.

@@ -7,9 +7,13 @@ import type {SourceLocation,SourcePlan} from './source_plan';
 import {logicalSourcePointers} from './source_yaml_ownership';
 import {modernFamily} from './specification';
 import {projectSchemaReference} from './schema_reference_projection';
+import {capturedMigrationSyntax,migrationMappingSyntax,type MigrationPlannedHistory} from './migration_emission';
 import {capturedSchemaResources} from './migration_schema_resource_contexts';
 
-type SemanticOwner={readonly source:GraphScope;readonly owner:GraphScope;readonly location:SourceLocation;context?:Readonly<{base?:string;frame?:Readonly<{location:SourceLocation;scope:GraphScope}>}>};
+const inside=(pointer:string,root:string)=>pointer===root||pointer.startsWith(root+'/');
+
+export type MigrationCapturedFieldEffect=Readonly<{kind:'omit'}|{kind:'value';value:unknown}|{kind:'rename';name:string}>;
+type SemanticOwner={readonly source:GraphScope;readonly owner:GraphScope;readonly location:SourceLocation;fields?:ReadonlyMap<string,MigrationCapturedFieldEffect>;context?:Readonly<{base?:string;frame?:Readonly<{location:SourceLocation;scope:GraphScope}>}>};
 export type MigrationOwnerLayout='array-item'|'response-header';
 export type MigrationApplicationKind='condition'|'dependency'|'allOf'|'anyOf'|'oneOf';
 export type MigrationOperationSlot=Readonly<{
@@ -22,10 +26,10 @@ export type MigrationOperationSlot=Readonly<{
  * never from payload keys or whichever entry happened to be visited first. */
 export class MigrationSchemaOwners {
     private readonly reserved=new Set<string>();
-    private readonly resourceIdentities=new Set<string>();
     private readonly externalIdentities:ReadonlySet<string>;
     private edits=0;
     private work=0;
+    private readonly resourceIdentities=new Set<string>();
     private readonly entryUses=new Map<string,SemanticOwner[]>();
     private readonly additionalUses=new Map<string,{location:SourceLocation;excludedFields:ReadonlySet<string>}[]>();
     private readonly copiedOperationIds=new Set<string>();
@@ -41,6 +45,30 @@ export class MigrationSchemaOwners {
         readonly authoredDialect:(scope:GraphScope)=>string|undefined){
         this.contexts=[...contexts].sort((a,b)=>a.root.localeCompare(b.root));
         this.externalIdentities=new Set([...reservedIdentities].map(uri=>new URL(uri).href));
+    }
+
+    /** Qualified field effects belong to the captured semantic occurrence.
+     * All its final copies consume the same immutable effect map; a later
+     * family never reconstructs a retired field from copied source text. */
+    recordFieldEffect(context:ReferenceGraph,scope:GraphScope,relative:string,effect:MigrationCapturedFieldEffect):void {
+        const id=this.useKey(context.root,scope,scope.kind);
+        const uses=this.entryUses.get(id)??[];
+        const same=uses.filter(use=>schemaResourceContextIdentity(use.source)===schemaResourceContextIdentity(scope)&&use.source.schemaParent===scope.schemaParent);
+        if(!same.length)same.push(this.remember(id,scope,{resource:scope.resource,pointer:scope.pointer},scope));
+        const fields=new Map(same.find(use=>use.fields)?.fields??[]),previous=fields.get(relative);
+        if(previous&&JSON.stringify(previous)!==JSON.stringify(effect))throw new SourceError('migration.emission','Captured field effects require conflicting final meanings');
+        fields.set(relative,effect);for(const use of same)use.fields=fields;
+    }
+    fieldEffects(context:ReferenceGraph,scope:GraphScope):ReadonlyMap<string,MigrationCapturedFieldEffect> {
+        return this.entryUses.get(this.useKey(context.root,scope,scope.kind))?.find(use=>
+            schemaResourceContextIdentity(use.source)===schemaResourceContextIdentity(scope)&&use.source.schemaParent===scope.schemaParent&&use.fields)?.fields??new Map();
+    }
+    /** Reserve final output membership without inserting an empty CST slot. */
+    reserveOutputOccurrence(context:ReferenceGraph,scope:GraphScope,label:string,layout:MigrationOwnerLayout,identity:string,targetFamily:string=context.family):SourceLocation {
+        const schema=layout==='array-item',source=schema?this.generatedResource(context.docs.get(scope.resource)!.format,true):this.sources.get(context.root)!;
+        const container=schema?'/allOf':componentLocation('responses',targetFamily)!;
+        const root=this.reserveLocation(source,container,label,identity);
+        return schema?root:{...root,pointer:root.pointer+'/headers/Header'};
     }
 
     /** Structural edits acquire a new immutable interpretation, while final
@@ -75,7 +103,10 @@ export class MigrationSchemaOwners {
                 schemaResourceContextIdentity(use.owner)===schemaResourceContextIdentity(owner)&&
                 schemaResourceContextIdentity(use.source)===schemaResourceContextIdentity(origin)&&use.source.schemaParent===origin.schemaParent;
         });
-        if(index<0)uses.push({source:origin,owner,location:destination});
+        if(index<0){
+            const fields=uses.find(use=>schemaResourceContextIdentity(use.source)===schemaResourceContextIdentity(origin)&&use.source.schemaParent===origin.schemaParent)?.fields;
+            uses.push({source:origin,owner,location:destination,...(fields?{fields}:{})});
+        }
         this.entryUses.set(id,uses);
         return uses[index<0?uses.length-1:index];
     }
@@ -316,8 +347,8 @@ export class MigrationSchemaOwners {
         }
     }
 
-    admit(source:SourcePlan,edits=1):void {
-        this.edits+=edits;this.work+=source.doc.text.length*edits*2;
+    admit(source:SourcePlan,edits=1,outputLength=source.doc.text.length):void {
+        this.edits+=edits;this.work+=(source.doc.text.length+outputLength)*edits;
         if(this.edits>4096||this.work>128*1024*1024)
             throw new SourceError('limit.migration.owners','Schema specialization exceeds its bounded CST edit work');
     }
@@ -394,6 +425,14 @@ export class MigrationSchemaOwners {
      * finite request/response and discriminator states. The caller supplies
      * the captured semantic state; payload member names never choose identity. */
     allocate(source:SourcePlan,container:string,label:string,identity:string,excludedNames:ReadonlySet<string>=new Set()):SourceLocation {
+        const location=this.reserveLocation(source,container,label,identity,excludedNames);
+        if(source.doc.dataNode(container)?.kind==='array'){
+            this.admit(source);source.set(location.pointer,{});
+            source.origins.set(location.pointer,new Set([location.pointer]));
+        }
+        return location;
+    }
+    private reserveLocation(source:SourcePlan,container:string,label:string,identity:string,excludedNames:ReadonlySet<string>=new Set()):SourceLocation {
         if(source.doc.dataNode(container)?.kind==='array'){
             if(this.reserved.size>=2048)throw new SourceError('limit.migration.owners','Schema specialization exceeds 2048 generated owners');
             let index=source.doc.dataNode(container)!.children.size;
@@ -401,8 +440,7 @@ export class MigrationSchemaOwners {
             if(index>=4096)throw new SourceError('limit.migration.owners','Anonymous schema reservations exceed 4096 slots');
             const location={resource:source.doc.id,pointer:container+'/'+index};
             this.reserved.add(JSON.stringify([location.resource,location.pointer]));
-            this.admit(source);source.set(location.pointer,{});
-            source.origins.set(location.pointer,new Set([location.pointer]));return location;
+            return location;
         }
         const stem='_migrated_'+label+'_'+createHash('sha256')
             .update(identity).digest('hex').slice(0,24);
@@ -567,10 +605,62 @@ export class MigrationSchemaOwners {
 
     /** Retired native syntax needs an output only for an actual independent
      * Schema use. YAML aliases keep their values through SourcePlan ownership. */
-    retireNativeField(origin:SourceLocation,source:SourcePlan,pointer:string,context:ReferenceGraph):void {
+    retireNativeField(origin:GraphScope,source:SourcePlan,pointer:string,context:ReferenceGraph):void {
+        const parent=origin.pointer.slice(0,origin.pointer.lastIndexOf('/')),owner=context.scopeAs(origin.resource,parent,origin.kind);
+        if(!owner)throw new SourceError('migration.owners.field-context','A retired field requires its captured native owner');
+        this.recordFieldEffect(context,owner,origin.pointer.slice(parent.length),{kind:'omit'});
         const schema=context.scopeAs(origin.resource,origin.pointer,'schema');
         if(schema&&context.isEntryUse(schema))this.move(schema,source,pointer,'native_field',{context});
         else source.remove(pointer);
+    }
+
+    /** Reserve the actual final historical/documentation occurrences. The
+     * emitter publishes them together; no empty array slot or copied working
+     * document is materialized merely to discover its coordinates. */
+    planNativeHistory(origin:SourceLocation,captured:SourceDocument,pointer:string,label:string,context?:ReferenceGraph):MigrationPlannedHistory {
+        const writes:{source:SourceLocation;value:unknown}[]=[],copies:MigrationPlannedHistory['copies'][number][]=[];
+        const output=this.generatedResource(captured.format,false),retained=this.reserveLocation(output,'',label,JSON.stringify([origin.resource,origin.pointer]));
+        writes.push({source:retained,value:capturedMigrationSyntax(captured,pointer)});
+        const contexts=context?[...this.contexts,context]:this.contexts,excluded=new Set<string>();
+        for(const entry of contexts)for(const edge of entry.entryReferences()){
+            this.inspectUse();if(edge.resource!==origin.resource||!inside(edge.pointer,origin.pointer))continue;
+            excluded.add(retained.pointer+edge.pointer.slice(origin.pointer.length)+'/'+escape(edge.keyword));
+        }
+        copies.push({source:{resource:captured.id,pointer},output:retained,excluded,captured});
+        const descriptions=new Set<string>();
+        for(const entry of contexts)for(const scope of entry.entryScopes()){
+            this.inspectUse();if(scope.resource!==origin.resource||!inside(scope.pointer,origin.pointer))continue;
+            const value=entry.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
+            if(typeof value?.description!=='string'||!richTextField(scope.kind,scope.family,value,'description',segments(scope.pointer).at(-1)??'',entry.allowsReference(scope)))continue;
+            const id=JSON.stringify([entry.root,scope.resource,scope.pointer]);if(descriptions.has(id))continue;descriptions.add(id);
+            const root=pointer+scope.pointer.slice(origin.pointer.length),from=root+'/description';if(!captured.dataNode(from))continue;
+            const target=this.sources.get(entry.root)!,family=target.doc.dataNode('/swagger')?.value==='2.0'?'2.0':entry.family;
+            const location=this.reserveLocation(target,componentLocation('schemas',family)!,label+'_documentation',id);
+            writes.push({source:location,value:migrationMappingSyntax(new Map([['description',capturedMigrationSyntax(captured,from)]]),target.doc.format,target.doc.newline)});
+            copies.push({source:{resource:captured.id,pointer:from},output:{...location,pointer:location.pointer+'/description'},captured},
+                {source:{resource:captured.id,pointer:root},output:location,shallow:true,captured});
+        }
+        return {writes,copies};
+    }
+    planPreservedOccurrence(scope:GraphScope,captured:SourceDocument,pointer:string,label:string,layout:MigrationOwnerLayout,context:ReferenceGraph):MigrationPlannedHistory {
+        const schema=layout==='array-item',output=schema?this.generatedResource(captured.format,true):this.sources.get(context.root)!;
+        if(schema&&output.doc.id===captured.id&&/^\/allOf\/\d+$/.test(pointer))return {writes:[],copies:[]};
+        const container=schema?'/allOf':componentLocation('responses',output.doc.dataNode('/swagger')?.value==='2.0'?'2.0':context.family)!;
+        const root=this.reserveLocation(output,container,label,JSON.stringify([scope.resource,scope.pointer]));
+        const location=schema?root:{...root,pointer:root.pointer+'/headers/Header'};
+        return {writes:schema?[]:[{source:{...root,pointer:root.pointer+'/description'},value:''}],copies:[{
+            source:{resource:captured.id,pointer},output:location,emit:true,scope,context,
+        }]};
+    }
+    bindEmittedOccurrence(scope:GraphScope,context:ReferenceGraph,source:SourceLocation,output:SourceLocation,additional=false):void {
+        if(source.resource===scope.resource&&source.pointer!==scope.pointer&&source.pointer.startsWith(scope.pointer+'/')){
+            this.rememberFieldUse(context.root,scope,source,output);return;
+        }
+        if(additional)this.rememberAdditionalUse(context.root,scope,output);
+        else {this.rememberEntry(context.root,scope,output);this.rememberContext(context.root,scope,output,false);}
+    }
+    emittedCoordinates(source:SourcePlan,pointers:Iterable<string>):void {
+        for(const pointer of pointers)this.rememberMaterialCoordinates(source,pointer);
     }
 
     /** A retired native object is history, so its former typed locators must

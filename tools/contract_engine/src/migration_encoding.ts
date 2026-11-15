@@ -2,15 +2,18 @@ import {escape} from './document';
 import {FormSemantics} from './form_semantics';
 import type {ReferenceGraph} from './reference_graph';
 import type {MigrationIssue} from './migration_schema';
-import {SourcePlan} from './source_plan';
+import type {SourcePlan} from './source_plan';
+import type {MigrationFieldPlan} from './migration_emission';
 import {migrationScopeUses} from './migration_documents';
 import type {MigrationSchemaOwners} from './migration_schema_owners';
-import {retainFormHeaderOwners} from './migration_media_schema';
+import {planRetainFormHeaderOwners} from './migration_media_schema';
 
 /** OAS 3.0 §4.7.15 ignores multipart style fields. OAS 3.1 §4.8.15
  * activates them and ignores contentType instead. A declaration-only upgrade
  * would change request bytes even though both documents validate. */
-export function migrateEncodings(graph:ReferenceGraph,sources:Map<string,SourcePlan>,from:string,to:string,issue:MigrationIssue,contexts:readonly ReferenceGraph[]=[graph],owners?:MigrationSchemaOwners):void {
+export function planMigrationEncodings(contexts:readonly ReferenceGraph[],sources:ReadonlyMap<string,SourcePlan>,from:string,to:string,
+ owners:MigrationSchemaOwners,issue:MigrationIssue):readonly MigrationFieldPlan[] {
+    const plans:MigrationFieldPlan[]=[];
     const forms=new Map<ReferenceGraph,FormSemantics>();
     const form=(context:ReferenceGraph)=>{
         let captured=forms.get(context);if(!captured){captured=new FormSemantics(context);forms.set(context,captured);}return captured;
@@ -26,10 +29,9 @@ export function migrateEncodings(graph:ReferenceGraph,sources:Map<string,SourceP
         if(!value?.encoding||typeof value.encoding!=='object')continue;
         const source=sources.get(scope.resource)!,pointer=source.current(scope.pointer+'/encoding');if(pointer===undefined)continue;
         if(to==='3.2'){
-            if(!owners){issue(scope,'migration.response.encoding-owner','Inactive response encoding needs its captured owner before activation','implementation');continue;}
             const parent=source.current(response.pointer);
-            if(parent!==undefined)retainFormHeaderOwners(context,owners,source,response,parent);
-            owners.retainNativeHistory({...scope,pointer:scope.pointer+'/encoding'},source,pointer,'inactive_response_encoding',context);
+            if(parent!==undefined)plans.push(...planRetainFormHeaderOwners(context,owners,source,response,parent));
+            plans.push({kind:'retain',source:{resource:source.doc.id,pointer},origin:{...scope,pointer:scope.pointer+'/encoding'},label:'inactive_response_encoding',context,captured:source.doc});
             continue;
         }
         const properties=form(context).shape(scope.resource,scope.pointer+'/schema').properties??{};
@@ -51,7 +53,7 @@ export function migrateEncodings(graph:ReferenceGraph,sources:Map<string,SourceP
                     'This active response part encoding has no equivalent standard owner in the older target; older Media Type Objects ignore response encoding',unknown?'unavailable-proof':'target-representation');
         }
     }
-    if(from!=='3.0'&&to!=='3.0')return;
+    if(from!=='3.0'&&to!=='3.0')return Object.freeze(plans);
     for(const {graph:context,scope}of migrationScopeUses(contexts))if(scope.kind==='media'&&scope.family===from){
         const content=scope.pointer.lastIndexOf('/content/');
         if(content<0||context.scope(scope.resource,scope.pointer.slice(0,content)).kind!=='request-body')continue;
@@ -68,7 +70,7 @@ export function migrateEncodings(graph:ReferenceGraph,sources:Map<string,SourceP
             const pointer=scope.pointer+'/encoding/'+escape(name),at=source.current(pointer);
             if(at===undefined)continue;
             if(from==='3.0'){
-                for(const field of fields)source.remove(at+'/'+field);
+                for(const field of fields)plans.push({kind:'omit',source:{resource:source.doc.id,pointer:at+'/'+field}});
                 continue;
             }
             // Other multipart media ignore these fields in both families.
@@ -85,8 +87,9 @@ export function migrateEncodings(graph:ReferenceGraph,sources:Map<string,SourceP
                 issue({...scope,pointer},'migration.encoding.multipart-shape','The multipart field needs an unambiguous captured shape before a faithful content encoding can be planned','implementation');
                 continue;
             }
-            for(const field of fields)source.remove(at+'/'+field);
-            source.set(at+'/contentType','text/plain');
+            for(const field of fields)plans.push({kind:'omit',source:{resource:source.doc.id,pointer:at+'/'+field}});
+            plans.push({kind:'value',source:{resource:source.doc.id,pointer:at+'/contentType'},value:'text/plain'});
         }
     }
+    return Object.freeze(plans);
 }

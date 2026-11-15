@@ -115,7 +115,7 @@ module.exports=function register(group){
   const {input}=capture();
   const configuration=files=>({id:'file:///named/busyapi.yaml',generation:1,text:JSON.stringify({version:1,roots:[{name:'api',path:'api.json'}],tests:[{name:'saved',operation:{entry:'api',method:'POST',path:'/parts'},body:{mediaType:'multipart/form-data',value:{tag:['snow','']},partMediaTypes:{tag:'text/plain; charset=utf-8'},partHeaders:[],...(files?{files:[{name:'tag',path:'original.bin',mediaType:'text/plain'}]}:{})}}]})});
   input.configuration=configuration(false);input.configuration.identity=createHash('sha256').update(input.configuration.text).digest('hex');const {result}=await review(input);assert.equal(result.configurationProjections.filter(value=>value.multipart).length,0);
-  assert.deepEqual(result.manifest.tests[0].body,JSON.parse(input.configuration.text).tests[0].body);
+  assert.deepEqual(YAML.parse(result.manifestText).tests[0].body,JSON.parse(input.configuration.text).tests[0].body);
   input.configuration=configuration(true);input.configuration.identity=createHash('sha256').update(input.configuration.text).digest('hex');const blocked=await planMigration(input);assert.equal(blocked.complete,false);assert.deepEqual(blocked.outputs,[]);
   assert(blocked.problems.some(problem=>problem.code==='migration.multipart.saved-proof'&&problem.reason==='unavailable-proof'),JSON.stringify(blocked.problems));
  });
@@ -127,8 +127,8 @@ module.exports=function register(group){
   input.configuration={id:'file:///named/busyapi.yaml',generation:3,text:'version: 1\nroots: [{name: api, path: api.json}]\nenvironments: {dev: {variables: {keep: unchanged}}}\ntests:\n- name: selected\n  operation: {entry: api, method: POST, path: /parts}\n  body: {mediaType: multipart/form-data, value: [{tag: 9007199254740993.00}, {tag: 9007199254740994e0}]}\n- name: empty\n  operation: {entry: api, method: POST, path: /parts}\n  body: {mediaType: multipart/form-data, value: []}\n- name: omitted\n  operation: {entry: api, method: POST, path: /parts}\n'};
   input.configuration.identity=createHash('sha256').update(input.configuration.text).digest('hex');
   const {result}=await review(input);assert.equal(result.configurationProjections.filter(value=>value.multipart).length,2);
-  assert(result.manifestText.includes('9007199254740993.00'));assert(result.manifestText.includes('9007199254740994e0'));assert.equal(result.manifest.tests[2].body,undefined);
-  assert.deepEqual(result.manifest.environments.dev.variables,{keep:'unchanged'});
+  assert(result.manifestText.includes('9007199254740993.00'));assert(result.manifestText.includes('9007199254740994e0'));assert.equal(YAML.parse(result.manifestText).tests[2].body,undefined);
+  assert.deepEqual(YAML.parse(result.manifestText).environments.dev.variables,{keep:'unchanged'});
  });
  if(group==='media')test('R3d1b final certificate rejects extra combinations and changed neutral values',async()=>{
   const {input,value,encode}=capture();value.components={schemas:{Value:{$ref:'#'+at+'/schema/items/properties/tag'}}};input.resources[0].text=encode(value);

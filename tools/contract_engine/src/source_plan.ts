@@ -25,7 +25,8 @@ export function sourceLocations(sources:ReadonlyMap<string,SourcePlan>):Readonly
     return result;
 }
 const inside=(pointer:string,parent:string)=>pointer===parent||pointer.startsWith(parent+'/');
-function outerCommentRanges(doc:SourceDocument,pointer:string,entryComments:boolean):[number,number][] {
+
+export function outerCommentRanges(doc:SourceDocument,pointer:string,entryComments:boolean):[number,number][] {
     if(doc.format!=='yaml')return [];
     const node=doc.node(pointer),ranges=doc.comments(pointer,true).filter(range=>range[1]<=node.range[0]||range[0]>=node.range[1]);
     if(entryComments){
@@ -74,26 +75,6 @@ export class SourcePlan {
      * The converted CST may use different coordinates from the original source;
      * rebuilding origins from its node names would lose moved/foreign owners. */
     fork():SourcePlan {return new SourcePlan(this.original,this);}
-    /** Expand an ordered sequence from its captured occurrences. Copies retain
-     * original coordinates even after earlier entries acquire extra variants;
-     * aliases are separated before mutation and the array's own key/trivia
-     * stays in place. The caller owns the finite semantic alternatives. */
-    expandArray<T>(pointer:string,variants:readonly {sourcePointer:string;value:T}[],
-        transform:(pointer:string,value:T)=>void):void {
-        this.own(pointer);
-        const node=this.doc.dataNode(pointer);
-        if(node?.kind!=='array'||variants.length>2048||variants.some(variant=>
-            ![...node.children.values()].some(child=>child.pointer===variant.sourcePointer)))
-            throw new SourceError('migration.sequence.ownership','Sequence expansion requires bounded captured immediate members');
-        const captured=this.fork();
-        for(const name of [...node.children.keys()].reverse())this.remove(pointer+'/'+name,true,false);
-        for(const [index,variant]of variants.entries()){
-            const destination=pointer+'/'+index;
-            this.copy(captured,variant.sourcePointer,destination,true);
-            transform(destination,variant.value);
-        }
-        this.presentationChanges.push(pointer);
-    }
     *originSets():Generator<Set<string>>{yield* this.origins.values();yield* this.foreignOrigins.values();}
     private blockParent(pointer:string):boolean {
         let at=pointer;

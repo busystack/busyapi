@@ -11,11 +11,11 @@ import {requiredInBothDirections} from './schema_access';
 import {MigrationPropertyPresence} from './migration_property_presence';
 import {conditionalPlan,capturedConditionalPlan,constantCondition,equivalentConditionBranches,deferGuardProjection,guardProjectionScopes} from './migration_guard_projection';
 
-function conditionalAssumptions(graph:ReferenceGraph,scope:GraphScope,owners:MigrationSchemaOwners,references:readonly GraphReference[]):readonly GraphScope[]{
+function conditionalAssumptions(graph:ReferenceGraph,scope:GraphScope,independent:(scope:GraphScope)=>boolean):readonly GraphScope[]{
     const pending=[scope],seen=new Set<string>(),parents:GraphScope[]=[];
     while(pending.length){
         const child=pending.pop()!,id=JSON.stringify([child.resource,child.pointer]);
-        if(seen.has(id)||owners.hasRootConsumer(child,references))continue;
+        if(seen.has(id)||independent(child))continue;
         if(seen.size>=128)break;seen.add(id);
         for(const parent of graph.schemaParentsOf(child))if(parent.resource===child.resource&&
             /^\/(?:allOf\/\d+|anyOf\/\d+|oneOf\/\d+|dependentSchemas\/[^/]+|if|then|else|not)$/.test(child.pointer.slice(parent.pointer.length))){
@@ -24,19 +24,33 @@ function conditionalAssumptions(graph:ReferenceGraph,scope:GraphScope,owners:Mig
     }
     return parents;
 }
-function conditionalEntryGuard(graph:ReferenceGraph,scope:GraphScope,owners:MigrationSchemaOwners,references:readonly GraphReference[]):SchemaGuardAssumptions|undefined {
-    const parents=conditionalAssumptions(graph,scope,owners,references),children=[scope,...parents],triggers=new Set<string>();
+export function conditionalSourceContext(graph:ReferenceGraph,scope:GraphScope,independent:(scope:GraphScope)=>boolean):
+    Readonly<{assumptions:readonly GraphScope[];guard?:SchemaGuardAssumptions}> {
+    const parents=conditionalAssumptions(graph,scope,independent),children=[scope,...parents],triggers=new Set<string>();
     for(const child of children){
-        if(owners.hasRootConsumer(child,references))continue;
+        if(independent(child))continue;
         for(const parent of graph.schemaParentsOf(child)){
             if(parent.resource!==child.resource)continue;
             const path=segments(child.pointer.slice(parent.pointer.length));
             if(path.length===2&&path[0]==='dependentSchemas')triggers.add(path[1]);
         }
     }
-    if(!triggers.size)return;
-    const presence=new MigrationPropertyPresence(graph,child=>!owners.hasRootConsumer(child,references));
-    return {domains:new Set(['object']),present:name=>triggers.has(name)||presence.requires(scope,name),absent:name=>presence.absent(scope,name)};
+    if(!triggers.size)return {assumptions:parents};
+    const presence=new MigrationPropertyPresence(graph,child=>!independent(child));
+    return {assumptions:parents,guard:{domains:new Set(['object']),present:name=>triggers.has(name)||presence.requires(scope,name),absent:name=>presence.absent(scope,name)}};
+}
+
+export function conditionalMappingFailure(graph:ReferenceGraph,scope:GraphScope,issue:MigrationIssue):void {
+    const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)!.value,predicate=value.if;
+    const annotationOnly=Object.keys(value).every(field=>['if','$id','$schema','$anchor','$dynamicAnchor'].includes(field))&&
+        predicate&&typeof predicate==='object'&&!Array.isArray(predicate)&&
+        Object.keys(predicate).every(field=>['type','description','title'].includes(field))&&typeof predicate.type==='string'&&
+        ['null','boolean','object','array','number','integer','string'].includes(predicate.type)&&
+        ['description','title'].some(field=>Object.hasOwn(predicate,field));
+    issue({...scope,pointer:scope.pointer+'/if'},'migration.schema.conditional',annotationOnly?
+        'Swagger 2.0 cannot conditionally collect a root annotation while accepting every JSON instance type':
+        'The bounded implication, domain, complement and exhaustive finite-domain proofs did not establish an equivalent Swagger assertion and annotation mapping',
+        annotationOnly?'target-representation':'implementation');
 }
 
 /** Contextual constant reduction needs facts outside the applicator being
@@ -251,10 +265,11 @@ export function discardInactiveSchemaConditions(graph:ReferenceGraph,scope:Graph
     if(value===null||typeof value!=='object'||Array.isArray(value))return;
     const condition=graph.scopeAs(scope.resource,scope.pointer+'/if','schema');
     const constant=condition?constantCondition(graph,condition):undefined;
-    const plan=constant===undefined?conditionalPlan(graph,scope,target,new Set(),conditionalAssumptions(graph,scope,owners,references),conditionalEntryGuard(graph,scope,owners,references)):undefined;
+    const context=constant===undefined?conditionalSourceContext(graph,scope,child=>owners.hasRootConsumer(child,references)):undefined;
+    const plan=context?conditionalPlan(graph,scope,target,new Set(),context.assumptions,context.guard):undefined;
     // Inactive native applications can be retired before either restricted
     // target's child conversion. The main 3.0 mapping still uses its applicators.
-    const preparation=constant===undefined&&target!=='2.0'?conditionalPlan(graph,scope,'2.0',new Set(),conditionalAssumptions(graph,scope,owners,references),conditionalEntryGuard(graph,scope,owners,references)):plan;
+    const preparation=context&&target!=='2.0'?conditionalPlan(graph,scope,'2.0',new Set(),context.assumptions,context.guard):plan;
     for(const projected of preparation?.projected??[]){
         const root=projected.plan.scope;
         if(owners.hasRootConsumer(root,references))continue;
@@ -335,7 +350,8 @@ export function migrateSchemaConditions(graph:ReferenceGraph,scope:GraphScope,so
     }
     const conditionScope=graph.scopeAs(scope.resource,scope.pointer+'/if','schema');
     const constant=conditionScope?constantCondition(graph,conditionScope):undefined;
-    const plan=constant===undefined?conditionalPlan(graph,scope,target,new Set(),conditionalAssumptions(graph,scope,owners,references),conditionalEntryGuard(graph,scope,owners,references)):undefined;
+    const context=constant===undefined?conditionalSourceContext(graph,scope,child=>owners.hasRootConsumer(child,references)):undefined;
+    const plan=context?conditionalPlan(graph,scope,target,new Set(),context.assumptions,context.guard):undefined;
     if(plan){
         const collection=pointer+'/allOf';
         const append=()=>{
@@ -398,16 +414,7 @@ export function migrateSchemaConditions(graph:ReferenceGraph,scope:GraphScope,so
         return;
     }
     if(target!=='3.0'){
-        const predicate=value.if;
-        const annotationOnly=Object.keys(value).every(field=>['if','$id','$schema','$anchor','$dynamicAnchor'].includes(field))&&
-            predicate&&typeof predicate==='object'&&!Array.isArray(predicate)&&
-            Object.keys(predicate).every(field=>['type','description','title'].includes(field))&&typeof predicate.type==='string'&&
-            ['null','boolean','object','array','number','integer','string'].includes(predicate.type)&&
-            ['description','title'].some(field=>Object.hasOwn(predicate,field));
-        issue({...scope,pointer:scope.pointer+'/if'},'migration.schema.conditional',annotationOnly?
-            'Swagger 2.0 cannot conditionally collect a root annotation while accepting every JSON instance type':
-            'The bounded implication, domain, complement and exhaustive finite-domain proofs did not establish an equivalent Swagger assertion and annotation mapping',
-            annotationOnly?'target-representation':'implementation');
+        conditionalMappingFailure(graph,scope,issue);
         return;
     }
     const condition=owners.move({resource:scope.resource,pointer:scope.pointer+'/if'},source,pointer+'/if','condition',{context:graph,layout:'array-item'});

@@ -10,7 +10,7 @@ import {discardInactiveMigrationSchema} from './migration_schema_conditions';
 import {restrictedBooleanSchema} from './migration_schema_values';
 import {schemaGuardProjection,deferGuardProjection,guardProjectionScopes} from './migration_guard_projection';
 
-function dependencyProjection(graph:ReferenceGraph,scope:GraphScope,trigger:string,requirements:MigrationPropertyPresence,
+export function dependencyProjection(graph:ReferenceGraph,scope:GraphScope,trigger:string,requirements:MigrationPropertyPresence,
     proofs=new MigrationSchemaProofs(graph)){
     const schema=graph.scopeAs(scope.resource,scope.pointer+'/dependentSchemas/'+escape(trigger),'schema');
     const context={unconditional:(name:string)=>requirements.unconditional(scope,name),

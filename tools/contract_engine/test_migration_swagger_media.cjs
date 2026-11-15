@@ -324,12 +324,18 @@ for (const targetVersion of publishedTargets) for (const format of ['yaml', 'jso
     }
     assert(output.includes('9007199254740993'));
     const fragment = result.outputs.find(output => output.path.startsWith('resources/'));
-    const document = new SourceDocument(fragment.text, fragment.id);
-    assert.equal(document.dataNode('/body/name'), undefined);
-    assert.equal(document.dataNode('/body/in'), undefined);
-    assert(document.dataNode('/body/content'));
-    assert.equal(document.dataNode('/body/x-data/$ref').value, 'untouched');
-    assert.equal(document.dataNode('/body/x-data/literal').value, false);
+    // The original unversioned library is also captured data. Native uses
+    // select their delivered Request Body owners without rewriting that data.
+    assert.equal(fragment.text, before[1]);
+    const graph = createGraph(migrated).graph;
+    for (const operation of operations(migrated)) {
+      const at = operation.requestBody.definition, document = graph.docs.get(at.resource);
+      assert.equal(document.dataNode(at.pointer + '/name'), undefined);
+      assert.equal(document.dataNode(at.pointer + '/in'), undefined);
+      assert(document.dataNode(at.pointer + '/content'));
+      assert.equal(document.dataNode(at.pointer + '/x-data/$ref').value, 'untouched');
+      assert.equal(document.dataNode(at.pointer + '/x-data/literal').value, false);
+    }
   });
   test(`${format} shared responses specialize produces while keeping exact examples in ${targetVersion}`, async () => {
     const input = {...capture(`paths:

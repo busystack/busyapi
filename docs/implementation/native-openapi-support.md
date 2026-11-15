@@ -69,9 +69,21 @@ paths. It has not yet produced a jointly qualified release candidate. The
   body stay in one output file. On the frozen 64-operation JSON/YAML controls,
   source rewrites fall from 1,935/1,869 to zero, parsed documents from
   1,940/1,874 to three, and actual graphs from 12 to four. The pure occurrence
-  compiler constructs no document, graph or SourcePlan. Final-path unification
-  and other source-family stages remain open. These scoped measurements and
-  their limits are in [the measurement record](architecture-recovery-measurements.json).
+  compiler constructs no document, graph or SourcePlan. The route now also
+  binds final paths and Markdown before its sole emission. Five unchanged Core
+  cases pass on a frozen source/helper cohort: actual multipart HTTP values,
+  YAML/JSON review and publication with unsaved buffers/BOM, cross-file cold
+  reopening, and freshly compiled CLI reviewed-identity authorization. A separate
+  actual CLI review/apply succeeds after moving its outputs, hiding the original
+  inputs, and removing the project manifest before direct native-file checking.
+  Two preceding Core failures exposed a missing implicit security Requirement
+  field origin. Associating that same final member with its original typed field
+  fixes the failures without changing output bytes or weakening connection proof.
+  The failed logs remain alongside the passing source/runtime identity receipts.
+  Other source-family stages and current schema-composer work remain open; these
+  controls do not qualify them or native editing. The earlier work counts and
+  current publication scope are in
+  [the measurement record](architecture-recovery-measurements.json).
 - Engine compatibility is admitted at transport protocol 2 against the actual
   loaded helper inventory. A separately receipted Core overlay passed 20 actual
   admission/session controls, including successful same-byte restart, coherent

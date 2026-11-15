@@ -1,169 +1,102 @@
-import {SourceError} from './document';
-import {documentUriOccurrences} from './document_uris';
-import {documentUriBase,pointerFragment,resolveUri,type GraphScope,type ReferenceGraph} from './reference_graph';
-import {SourcePlan,type SourceLocation} from './source_plan';
-import type {MigrationIssue} from './migration_schema';
+import {children} from './contexts';
+import {escape,SourceError} from './document';
+import {schemaResourceContextIdentity,type GraphScope,type GraphReference,type ReferenceGraph} from './reference_graph';
 import {DiscriminatorModels} from './discriminator_models';
-import {MigrationSchemaOwners} from './migration_schema_owners';
-import {migrationScopes,migrationReferences} from './migration_documents';
 
-const key=(location:SourceLocation)=>JSON.stringify([location.resource,location.pointer]);
-const inside=(pointer:string,root:string)=>pointer===root||pointer.startsWith(root+'/');
-const address=(location:SourceLocation)=>location.resource+pointerFragment(location.pointer);
-type Mapping=Readonly<{
-    primaryTargets:ReadonlyMap<string,SourceLocation>;
-    referenceTargets:ReadonlyMap<string,SourceLocation>;
+export type SwaggerDispatchState=Readonly<{
+    context:ReferenceGraph;scope:GraphScope;active:readonly GraphScope[];
+    literalBacked:boolean;
+    reference?:Readonly<{source:GraphReference;target:SwaggerDispatchState}>;
+    children:readonly Readonly<{scope:GraphScope;sameInstance:boolean;target:SwaggerDispatchState}>[];
+    dispatcher?:Readonly<{
+        propertyName:string;suppressed:boolean;
+        choices:readonly Readonly<{name:string;model:GraphScope;target:SwaggerDispatchState}>[];
+    }>;
 }>;
+export type SwaggerDispatch=Readonly<{
+    roots:readonly SwaggerDispatchState[];states:readonly SwaggerDispatchState[];
+}>;
+type State={
+    context:ReferenceGraph;scope:GraphScope;active:readonly GraphScope[];literalBacked:boolean;
+    reference?:SwaggerDispatchState['reference'];
+    children:SwaggerDispatchState['children'];dispatcher?:SwaggerDispatchState['dispatcher'];
+};
+const scopeKey=(scope:GraphScope)=>JSON.stringify([scope.resource,scope.pointer,scope.kind,
+    schemaResourceContextIdentity(scope),scope.baseOrigin,scope.schemaParent,scope.sourceKind]);
 
-/** Swagger selection is scoped to an actual instance and active dispatcher.
- * Same-instance allOf/ref paths inherit that state; property/item instances
- * restart it. Separate target variants model the finite active-dispatcher
- * states, retaining composition instead of flattening accepted instances. */
-export function migrateSwaggerDiscriminators(graph:ReferenceGraph,sources:Map<string,SourcePlan>,issue:MigrationIssue,
-    contexts:readonly ReferenceGraph[],presentation:(original:SourceLocation)=>void,owners:MigrationSchemaOwners):Mapping {
-    const scopes=[...migrationScopes(contexts)].filter(scope=>scope.kind==='schema');
-    const bases=scopes.filter(scope=>scope.family==='2.0'&&
-        typeof graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value?.discriminator==='string'&&
-        typeof graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value?.$ref!=='string');
-    const primaryTargets=new Map<string,SourceLocation>(),referenceTargets=new Map<string,SourceLocation>();
-    if(!bases.length)return {primaryTargets,referenceTargets};
-    for(const base of bases)if(graph.literalContainer(base.resource,base.pointer)!==undefined){
-        issue({...base,pointer:base.pointer+'/discriminator'},'migration.discriminator.literal-context','This dispatcher also belongs to literal data; separate semantic ownership is required before specialization','implementation');
-        return {primaryTargets,referenceTargets};
-    }
-    const entry=sources.get(graph.root)!;
-    const sourceOf=(location:SourceLocation)=>({...location,range:graph.docs.get(location.resource)!.dataNode(location.pointer)!.range});
-    const pristine=new Map([...sources].map(([resource,source])=>[resource,source.fork()]));
-    const locations=(original:SourceLocation):SourceLocation[]=>[...pristine].flatMap(([resource,source])=>
-        [...(resource===original.resource?source.origins.get(original.pointer):source.foreignOrigins.get(original.resource+'#'+original.pointer))??[]]
-            .map(pointer=>({resource,pointer})));
-    for(const scope of scopes)if(scope.family==='2.0'){
-        const mapped=locations(scope);if(mapped.length===1)primaryTargets.set(key(scope),mapped[0]);
-    }
-    const primary=(original:SourceLocation):SourceLocation=>{
-        const result=primaryTargets.get(key(original));
-        if(!result)throw new SourceError('migration.discriminator.owner','A selected schema needs one proved primary converted owner',sourceOf(original).range,'unsupported',sourceOf(original));
-        return result;
+/** Swagger dispatch belongs to an instance and an entry's model namespace.
+ * Same-instance allOf/$ref applications inherit active dispatchers; property
+ * and item instances restart them. This is an interpretation of the original
+ * capture, with no generated owners, converted coordinates or source writes.
+ * Literal-backed and independently named entry uses remain distinct states;
+ * the final occurrence planner chooses their independent output placement. */
+export function planSwaggerDispatch(contexts:readonly ReferenceGraph[]):SwaggerDispatch {
+    const states=new Map<string,State>(),variants=new Set<string>(),roots:SwaggerDispatchState[]=[];
+    const selections=new Map<ReferenceGraph,DiscriminatorModels>();
+    let inspections=0;
+    const sourceOf=(context:ReferenceGraph,scope:GraphScope)=>({...scope,range:context.docs.get(scope.resource)!.dataNode(scope.pointer)!.range});
+    const fail=(context:ReferenceGraph,scope:GraphScope,code:string,message:string):never=>{
+        const source=sourceOf(context,scope);throw new SourceError(code,message,source.range,'unsupported',source);
     };
-    const tables=new Map<string,ReadonlyMap<string,GraphScope>>(),selections=new Map<ReferenceGraph,DiscriminatorModels>();
-    const models=(context:ReferenceGraph,base:GraphScope)=>{
+    const inspect=(context:ReferenceGraph,scope:GraphScope)=>{
+        if(++inspections>2000000)fail(context,scope,'limit.migration.discriminator','Specialized reference inspection exceeds its bounded work');
+    };
+    const select=(context:ReferenceGraph,scope:GraphScope,active:readonly GraphScope[],depth:number,variant=false):SwaggerDispatchState=>{
+        inspect(context,scope);
+        if(depth>=128)fail(context,scope,'limit.migration.discriminator','Same-instance discriminator composition exceeds 128 levels');
+        const qualifier=[...active].sort((a,b)=>scopeKey(a).localeCompare(scopeKey(b)));
+        const identity=JSON.stringify([context.root,scopeKey(scope),qualifier.map(scopeKey)]);
+        if(variant&&!variants.has(identity)){
+            if(variants.size>=1024)fail(context,scope,'limit.migration.discriminator','Discriminator specialization exceeds 1024 captured schema states');
+            variants.add(identity);
+        }
+        const known=states.get(identity);if(known)return known;
+        const state:State={context,scope,active:Object.freeze(qualifier),
+            literalBacked:context.literalContainer(scope.resource,scope.pointer)!==undefined,children:Object.freeze([])};
+        states.set(identity,state);
+        const doc=context.docs.get(scope.resource)!,value=doc.dataNode(scope.pointer)?.value;
+        if(value===null||typeof value!=='object'||Array.isArray(value))return state;
+        if(typeof value.$ref==='string'){
+            const source=context.referenceAs(scope.resource,scope.pointer,'$ref','schema');
+            if(source?.resolution!=='resolved')fail(context,scope,'migration.discriminator.reference','Selection requires a resolved same-instance schema reference');
+            const target=context.scopeAs(source.targetResource!,source.targetPointer!,'schema');
+            if(!target)fail(context,scope,'migration.discriminator.reference','The selected reference has no captured Schema Object');
+            state.reference=Object.freeze({source,target:select(context,target,qualifier,0,qualifier.length>0)});
+            return state;
+        }
+        const nested:SwaggerDispatchState['children'][number][]=[];
+        const visit=(value:unknown,kind:string,pointer:string,field='')=>{
+            for(const [name,item,next]of children(value,kind,scope.family)){
+                inspect(context,scope);
+                const at=pointer+'/'+escape(name),keyword=field||name;
+                if(next==='schema'){
+                    const child=context.scopeAs(scope.resource,at,'schema');
+                    if(!child)fail(context,scope,'migration.discriminator.scope','The selected application has no captured child schema');
+                    const sameInstance=keyword==='allOf';
+                    nested.push(Object.freeze({scope:child,sameInstance,target:select(context,child,sameInstance?qualifier:[],sameInstance?depth+1:0)}));
+                }else if(next==='schema-map'||next==='schema-array')visit(item,next,at,keyword);
+            }
+        };
+        visit(value,'schema',scope.pointer);state.children=Object.freeze(nested);
+        if(scope.family!=='2.0'||typeof value.discriminator!=='string')return state;
+        if(qualifier.some(active=>scopeKey(active)===scopeKey(scope))){
+            state.dispatcher=Object.freeze({propertyName:value.discriminator,suppressed:true,choices:Object.freeze([])});return state;
+        }
         let selection=selections.get(context);
         if(!selection){selection=new DiscriminatorModels(context);selections.set(context,selection);}
-        return selection.models(base);
-    };
-    for(const base of bases){
-        const users=contexts.filter(context=>{
-            const scope=context.scopeAs(base.resource,base.pointer,'schema');
-            return scope!==undefined&&context.isEntryUse(scope);
-        });
-        const table=models(users[0],base),signature=(models:ReadonlyMap<string,GraphScope>)=>
-            JSON.stringify([...models].map(([name,scope])=>[name,scope.resource,scope.pointer]).sort());
-        for(const context of users.slice(1)){
-            if(signature(models(context,base))!==signature(table)){
-                issue({...base,pointer:base.pointer+'/discriminator'},'migration.discriminator.shared-context','Captured entry namespaces select different models for this dispatcher; separate entry-owned model variants are required','implementation');
-                return {primaryTargets,referenceTargets};
-            }
+        const next=Object.freeze([...qualifier,scope]),choices:NonNullable<SwaggerDispatchState['dispatcher']>['choices'][number][]=[];
+        for(const [name,model]of selection.models(scope)){
+            inspect(context,model);
+            choices.push(Object.freeze({name,model,target:select(context,model,next,0,true)}));
         }
-        tables.set(key(base),table);
+        state.dispatcher=Object.freeze({propertyName:value.discriminator,suppressed:false,choices:Object.freeze(choices)});
+        return state;
+    };
+    for(const context of contexts)for(const scope of context.entryScopes()){
+        if(scope.kind!=='schema'||scope.family!=='2.0')continue;
+        const value=context.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
+        if(typeof value?.discriminator==='string'&&typeof value?.$ref!=='string')roots.push(select(context,scope,[],0));
     }
-    const references=[...migrationReferences(contexts)].filter(edge=>edge.kind==='schema'&&!edge.connection&&edge.keyword==='$ref'&&edge.resolution==='resolved');
-    const uris=[...documentUriOccurrences(graph)];
-    const variants=new Map<string,SourceLocation>(),choicesByName=new Map<string,SourceLocation>(),processed=new Set<string>();
-    let edits=0,cost=0,cloneBytes=0,generated=0,inspected=0;
-    let nonObject:SourceLocation|undefined;
-    const admit=(source:SourcePlan)=>{
-        if(++edits>4096||(cost+=source.doc.text.length*2)>128*1024*1024)
-            throw new SourceError('limit.migration.discriminator','Discriminator specialization exceeds its bounded CST edit work',undefined,'unsupported');
-    };
-    const inspect=()=>{if(++inspected>2000000)throw new SourceError('limit.migration.discriminator','Specialized reference/URI inspection exceeds its bounded work',undefined,'unsupported');};
-    const reserve=(kind:string,identity:string,scope:GraphScope):SourceLocation=>{
-        if(++generated>2048)throw new SourceError('limit.migration.discriminator','Discriminator specialization exceeds 2048 generated schema owners',sourceOf(scope).range,'unsupported',sourceOf(scope));
-        return owners.allocate(entry,'/components/schemas',kind,identity);
-    };
-    const mappedWithin=(original:SourceLocation,owner:SourceLocation,destination:SourceLocation)=>{
-        const at=locations(original).filter(location=>location.resource===owner.resource&&inside(location.pointer,owner.pointer));
-        if(at.length!==1)throw new SourceError('migration.discriminator.provenance','A specialized occurrence has no unique converted source coordinate',sourceOf(original).range,'unsupported',sourceOf(original));
-        return {resource:destination.resource,pointer:destination.pointer+at[0].pointer.slice(owner.pointer.length)};
-    };
-    const set=(at:SourceLocation,value:unknown)=>{
-        const source=sources.get(at.resource)!;admit(source);source.set(at.pointer,value);
-    };
-    const walk=(scope:GraphScope,owner:SourceLocation,destination:SourceLocation,active:ReadonlySet<string>,depth:number):void=>{
-        if(depth>=128)throw new SourceError('limit.migration.discriminator','Same-instance discriminator composition exceeds 128 levels',sourceOf(scope).range,'unsupported',sourceOf(scope));
-        const at=mappedWithin(scope,owner,destination),state=JSON.stringify([at,[...active].sort()]);
-        if(processed.has(state))return;processed.add(state);
-        const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
-        if(value===null||typeof value!=='object'||Array.isArray(value))return;
-        if(typeof value.$ref==='string'){
-            const reference=graph.referenceAs(scope.resource,scope.pointer,'$ref','schema');
-            if(reference?.resolution!=='resolved')throw new SourceError('migration.discriminator.reference','Selection requires a resolved same-instance schema reference',sourceOf(scope).range,'unsupported',sourceOf(scope));
-            const target=graph.scopeAs(reference.targetResource!,reference.targetPointer!,'schema');
-            if(!target)throw new SourceError('migration.discriminator.reference','The selected reference has no captured Schema Object');
-            referenceTargets.set(key({...at,pointer:at.pointer+'/$ref'}),active.size?variant(target,active):primary(target));
-            return;
-        }
-        for(const index of graph.docs.get(scope.resource)!.dataNode(scope.pointer+'/allOf')?.children.keys()??[]){
-            const child=graph.scopeAs(scope.resource,scope.pointer+'/allOf/'+index,'schema');
-            if(!child)throw new SourceError('migration.discriminator.scope','The selected composition has no captured child schema');
-            walk(child,owner,destination,active,depth+1);
-        }
-        if(typeof value.discriminator!=='string')return;
-        const source=sources.get(at.resource)!;
-        if(active.has(key(scope))){admit(source);source.remove(at.pointer+'/discriminator');return;}
-        const table=tables.get(key(scope));
-        if(!table)throw new SourceError('migration.discriminator.context','A dispatcher has no captured named-model table');
-        const next=new Set(active).add(key(scope)),mapping:Record<string,string>=Object.create(null);
-        if(!nonObject){
-            nonObject=reserve('nonobject',graph.root,scope);
-            set(nonObject,{not:{type:'object'}});
-        }
-        const choices:{$ref:string}[]=[{$ref:address(nonObject)}];
-        for(const [name,model]of table){
-            const identity=JSON.stringify([scope.resource,scope.pointer,[...active].sort(),name]);
-            let selected=choicesByName.get(identity);
-            if(!selected){
-                selected=reserve('choice',identity,scope);choicesByName.set(identity,selected);
-                const target=variant(model,next);
-                set(selected,{type:'object',properties:{[value.discriminator]:{enum:[name]}},allOf:[{$ref:address(target)}]});
-            }
-            Object.defineProperty(mapping,name,{value:address(selected),enumerable:true});
-            choices.push({$ref:address(selected)});
-        }
-        if(source.doc.nodes.has(at.pointer+'/anyOf')){
-            if(!source.doc.nodes.has(at.pointer+'/allOf'))set({...at,pointer:at.pointer+'/allOf'},[]);
-            admit(source);source.move(at.pointer+'/anyOf',at.pointer+'/allOf/'+source.doc.node(at.pointer+'/allOf').children.size+'/anyOf');
-        }
-        set({...at,pointer:at.pointer+'/discriminator'},{propertyName:value.discriminator,mapping});
-        set({...at,pointer:at.pointer+'/anyOf'},choices);
-    };
-    const variant=(scope:GraphScope,active:ReadonlySet<string>):SourceLocation=>{
-        const identity=JSON.stringify([scope.resource,scope.pointer,[...active].sort()]),known=variants.get(identity);
-        if(known)return known;
-        if(variants.size>=1024)throw new SourceError('limit.migration.discriminator','Discriminator specialization exceeds 1024 captured schema states',sourceOf(scope).range,'unsupported',sourceOf(scope));
-        const owner=primary(scope),source=pristine.get(owner.resource)!;
-        cloneBytes+=source.doc.node(owner.pointer).range[1]-source.doc.node(owner.pointer).range[0];
-        if(cloneBytes>16*1024*1024)throw new SourceError('limit.migration.discriminator','Specialized schema source exceeds 16 MiB',sourceOf(scope).range,'unsupported',sourceOf(scope));
-        const destination=reserve('selection',identity,scope);
-        variants.set(identity,destination);
-        const changed=entry.presentationChanges.length;
-        admit(entry);entry.copy(source,owner.pointer,destination.pointer);
-        if(entry.presentationChanges.length!==changed){entry.presentationChanges.splice(changed);presentation(scope);}
-        // Child-instance references restart dispatch state. Same-instance refs
-        // are replaced below by walk; no textual ref-looking payload is read.
-        for(const reference of references){
-            inspect();if(reference.resource!==scope.resource||!inside(reference.pointer,scope.pointer))continue;
-            const at=mappedWithin({...reference,pointer:reference.pointer+'/$ref'},owner,destination);
-            referenceTargets.set(key(at),primary({resource:reference.targetResource!,pointer:reference.targetPointer!}));
-        }
-        for(const occurrence of uris){
-            inspect();if(occurrence.scope.resource!==scope.resource||!inside(occurrence.scope.pointer,scope.pointer))continue;
-            const at=mappedWithin({resource:occurrence.scope.resource,pointer:occurrence.pointer},owner,destination);
-            const wanted=resolveUri(occurrence.value,documentUriBase(graph,occurrence.scope)).href;
-            if(sources.get(at.resource)!.doc.dataNode(at.pointer)?.value!==wanted)set(at,wanted);
-        }
-        walk(scope,owner,destination,active,0);
-        return destination;
-    };
-    for(const base of bases){const owner=primary(base);walk(base,owner,owner,new Set(),0);}
-    return {primaryTargets,referenceTargets};
+    for(const state of states.values())Object.freeze(state);
+    return Object.freeze({roots:Object.freeze(roots),states:Object.freeze([...states.values()])});
 }

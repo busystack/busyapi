@@ -22,6 +22,7 @@ type MutableNode = {
     alias?: MutableNode;
     key?: boolean;
     tag?: string;
+    tagRange?: Range;
     valuePrefix?: string;
     implicitFlow?: boolean;
 };
@@ -187,6 +188,8 @@ export class SourceDocument {
                 const sourceToken: any = t?.srcToken;
                 if(sourceToken)this.syntaxTokens.set(p,sourceToken);
                 anchor(n,t?.anchor,props);
+                const tagToken=props.find(token=>token.type==='tag');
+                if(tagToken)n.tagRange=[tagToken.offset,tagToken.offset+tagToken.source.length];
                 // YAML permits an anchor name to be reused. Capture the
                 // preceding CST occurrence now, not the final name binding.
                 if (isAlias(t)) n.alias = dataAnchors.get(t.source);
@@ -418,7 +421,7 @@ export class SourceDocument {
             if (!(value instanceof RawJsonValue) && JSON.stringify(n.value) === JSON.stringify(value))
                 return this.text;
             this.assertUnshared(pointer);
-            const text = this.replace(...n.range, this.emit(value, n, n.flow));
+            const edit=this.valueEdit(pointer,value),text=this.replace(...edit.range,edit.replacement);
             if (n.tag) {
                 const result = new SourceDocument(text, this.id, true);
                 result.assertSafe(pointer);
@@ -428,10 +431,20 @@ export class SourceDocument {
             }
             return text;
         }
-        const parts = segments(pointer), key = parts.pop()!, parentPointer = parts.length ? '/' + parts.map(escape).join('/') : '';
+        const parts = segments(pointer);parts.pop();
+        const parentPointer = parts.length ? '/' + parts.map(escape).join('/') : '';
         const parent = this.node(parentPointer);
         if (parent.shared)
             throw new SourceError('edit.shared', 'Container is shared through an anchor or alias');
+        const edit=this.valueEdit(pointer,value);return this.replace(...edit.range,edit.replacement);
+    }
+    /** Render one replacement against captured syntax. This does not grant
+     * source ownership: ordinary set() retains its shared/tag checks; explicit
+     * conversion emission plans account for each affected alias occurrence. */
+    valueEdit(pointer:string,value:unknown):Readonly<{range:Range;replacement:string}> {
+        const n=this.nodes.get(pointer);
+        if(n)return {range:[...n.range],replacement:this.emit(value,n,n.flow)};
+        const parts=segments(pointer),key=parts.pop()!,parentPointer=parts.length?'/'+parts.map(escape).join('/'):'',parent=this.node(parentPointer);
         if (parent.kind !== 'object' && parent.kind !== 'array')
             throw new SourceError('edit.container', 'Target is not a mapping or sequence');
         const entries = [...parent.children.values()];
@@ -443,10 +456,10 @@ export class SourceDocument {
             const rendered = value instanceof RawJsonValue && this.format === 'yaml' ? this.emitValue(value, parent, true) : this.emit(value, undefined, true);
             const entry = parent.kind === 'object' ? JSON.stringify(key) + ': ' + rendered : rendered;
             if (parent.implicitFlow)
-                return this.replace(...parent.range, '{' + this.text.slice(...parent.range) + ', ' + entry + '}');
+                return {range:[...parent.range],replacement:'{' + this.text.slice(...parent.range) + ', ' + entry + '}'};
             const trailing = last && this.flowTrailingComma(parent);
             // Reuse the authored separator and retain its trailing-comma style.
-            return this.replace(at, at, (last ? trailing ? ' ' : ', ' : '') + entry + (trailing ? ',' : ''));
+            return {range:[at,at],replacement:(last ? trailing ? ' ' : ', ' : '') + entry + (trailing ? ',' : '')};
         }
         const indent = this.indent(parent.range[0]);
         let emitted = this.emit(value);
@@ -463,7 +476,7 @@ export class SourceDocument {
         const before = this.text.slice(0, at);
         const ends = /[\r\n]$/.test(before);
         const tail = at < this.text.length || /[\r\n]$/.test(this.text);
-        return this.replace(at, at, (ends ? '' : this.newline) + ' '.repeat(indent) + entry + (tail ? this.newline : ''));
+        return {range:[at,at],replacement:(ends ? '' : this.newline) + ' '.repeat(indent) + entry + (tail ? this.newline : '')};
     }
     /** Locate numeric/data provenance through YAML aliases without creating
      * editable virtual nodes, expanding source, or changing physical ranges.
@@ -550,8 +563,13 @@ export class SourceDocument {
         return render(node, pointer);
     }
     remove(pointer: string): string {
-        const n = this.node(pointer);
         this.assertUnshared(pointer,true);
+        const edit=this.removalEdit(pointer);return this.replace(...edit.range,edit.replacement);
+    }
+    /** Captured member boundaries for conversion's single final emission.
+     * Ordinary remove() retains its explicit source ownership checks. */
+    removalEdit(pointer:string):Readonly<{range:Range;replacement:string;retained?:readonly Range[]}> {
+        const n = this.node(pointer);
         const parts = segments(pointer);
         parts.pop();
         const parent = this.node(parts.length ? '/' + parts.map(escape).join('/') : '');
@@ -563,7 +581,7 @@ export class SourceDocument {
             this.assertRange(a, b);
             if (a === b || a < parent.range[0] || b > parent.range[1])
                 throw new SourceError('edit.range', 'The captured member has invalid boundaries');
-            if (parent.implicitFlow) return this.replace(a, b, '{}');
+            if (parent.implicitFlow) return {range:[a,b],replacement:'{}'};
             const token = this.syntaxTokens.get(parent.pointer);
             if (this.format === 'yaml' && token?.type === 'flow-collection') {
                 const after = token.items[index + 1]?.start.find((part:any) => part.type === 'comma');
@@ -572,15 +590,15 @@ export class SourceDocument {
                 // trivia rather than consuming a neighbour's comments.
                 if (after) {
                     this.assertRange(b, after.offset);
-                    return this.replace(a, after.offset + after.source.length, this.text.slice(b, after.offset));
+                    return {range:[a,after.offset+after.source.length],replacement:this.text.slice(b,after.offset),retained:[[b,after.offset]]};
                 }
                 if (before) {
                     this.assertRange(before.offset + before.source.length, a);
                     const trivia = token.items[index].start.some((part:any) => part.type === 'comment')
                         ? this.text.slice(before.offset + before.source.length, a) : '';
-                    return this.replace(before.offset, b, trivia);
+                    return {range:[before.offset,b],replacement:trivia,...(trivia?{retained:[[before.offset+before.source.length,a] as Range]}:{})};
                 }
-                return this.replace(a, b, '');
+                return {range:[a,b],replacement:''};
             }
             if (children.length > 1) {
                 if (index < children.length - 1)
@@ -588,17 +606,38 @@ export class SourceDocument {
                 else
                     a = children[index - 1].entryEnd ?? children[index - 1].range[1];
             }
-            return this.replace(a, b, '');
+            return {range:[a,b],replacement:''};
         }
         if (children.length === 1) {
             const a = this.lineStart(n.entryStart ?? n.range[0]);
             const prefix = this.text.slice(a, parent.kind === 'array' ? Math.min(parent.range[0], n.entryStart ?? n.range[0]) : n.entryStart ?? n.range[0]);
-            return this.replace(a, n.end, (/\S/.test(prefix) ? prefix : ' '.repeat(this.indent(parent.range[0]))) + (parent.kind === 'array' ? '[]' : '{}') + (/[\r\n]$/.test(this.text.slice(a, n.end)) ? this.newline : ''));
+            return {range:[a,n.end],replacement:(/\S/.test(prefix) ? prefix : ' '.repeat(this.indent(parent.range[0]))) + (parent.kind === 'array' ? '[]' : '{}') + (/[\r\n]$/.test(this.text.slice(a, n.end)) ? this.newline : '')};
         }
         const a = this.lineStart(n.entryStart ?? n.range[0]);
         const prefix = this.text.slice(a, parent.kind === 'array' ? Math.min(parent.range[0], n.entryStart ?? n.range[0]) : n.entryStart ?? n.range[0]);
         // Compact block mappings can share a line with one or more sequence
         // markers. Keep those markers and the following members' indentation.
-        return this.replace(a, n.end, /\S/.test(prefix) ? prefix.trimEnd() + this.newline : '');
+        return {range:[a,n.end],replacement:/\S/.test(prefix) ? prefix.trimEnd() + this.newline : ''};
+    }
+    /** Remove one contiguous run of mapping members from their captured CST.
+     * Keeping the real separator tokens avoids overlapping per-member edits. */
+    mappingRemovalEdit(parentPointer:string,first:number,last:number):Readonly<{range:Range;replacement:string;retained?:readonly Range[]}> {
+        const parent=this.node(parentPointer),children=[...parent.children.values()],start=children[first],end=children[last];
+        if(parent.kind!=='object'||!start||!end||first>last)throw new SourceError('edit.target','Expected a captured mapping member run');
+        if(first===0&&last===children.length-1){
+            if(parent.flow||this.format==='json')return {range:[...parent.range],replacement:'{}'};
+            const at=this.lineStart(start.entryStart??start.range[0]),prefix=this.text.slice(at,start.entryStart??start.range[0]);
+            return {range:[at,end.end],replacement:(/\S/.test(prefix)?prefix:' '.repeat(this.indent(parent.range[0])))+'{}'+(/[\r\n]$/.test(this.text.slice(at,end.end))?this.newline:'')};
+        }
+        if(first===last)return this.removalEdit(start.pointer);
+        if(!parent.flow&&this.format==='yaml'){
+            const at=this.lineStart(start.entryStart??start.range[0]),prefix=this.text.slice(at,start.entryStart??start.range[0]);
+            return {range:[at,end.end],replacement:/\S/.test(prefix)?prefix.trimEnd()+this.newline:''};
+        }
+        if(last<children.length-1){const tail=this.removalEdit(end.pointer);return {range:[start.entryStart??start.range[0],tail.range[1]],replacement:tail.replacement,retained:tail.retained};}
+        const token=this.syntaxTokens.get(parentPointer),before=token?.type==='flow-collection'?token.items[first]?.start.find((part:any)=>part.type==='comma'):undefined;
+        const at=before?.offset??children[first-1].entryEnd??children[first-1].range[1];
+        const trivia=before&&token.items[first].start.some((part:any)=>part.type==='comment')?this.text.slice(before.offset+before.source.length,start.entryStart??start.range[0]):'';
+        return {range:[at,end.entryEnd??end.range[1]],replacement:trivia,...(trivia?{retained:[[before.offset+before.source.length,start.entryStart??start.range[0]] as Range]}:{})};
     }
 }

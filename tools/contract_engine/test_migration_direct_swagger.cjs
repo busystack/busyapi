@@ -88,3 +88,29 @@ test(`Swagger ${format} file is never emitted as an unrestricted union for ${tar
  assert(result.problems.some(problem=>problem.code.startsWith('migration.validation.')&&problem.reason==='source-incomplete'),JSON.stringify(result.problems));
  assert.equal(input.resources[0].text,text);
 });
+
+for(const targetVersion of ['3.0.4','3.1.2','3.2.1'])for(const format of ['yaml','json'])
+test(`Swagger ${format} unchanged Model has one native occurrence through review and moved cold reopen ${targetVersion}`,async()=>{
+ const root='file:///original/api.'+format,value={swagger:'2.0',info:{title:'One Model',version:'1'},host:'api.invalid',schemes:['https'],basePath:'/v1',consumes:['application/json'],produces:['application/json'],paths:{},definitions:{Model:{type:'object',properties:{count:{type:'integer'}},required:['count']}}};
+ value.paths['/p']={post:{parameters:[{name:'q',in:'query',type:'integer',minimum:0,exclusiveMinimum:true},{name:'body',in:'body',required:true,schema:{$ref:'#/definitions/Model'}}],responses:{200:{description:'Reply',schema:{$ref:'#/definitions/Model'}}}}};
+ const text=format==='json'?JSON.stringify(value):'# Captured Model 雪\r\n'+YAML.stringify(value).replaceAll('\n','\r\n');
+ const input={root,snapshot:'one-model-'+format,resources:[{id:root,text,generation:4}],targetVersion,destination:'file:///published/native/'};
+ const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
+ assert.equal(input.resources[0].text,text);assert.equal((await planMigration(input)).identity,review.identity);
+ // No representation differs here: a reusable Model and both native body
+ // consumers fit in the one published API, with no extra resource dependency.
+ assert.equal(review.outputs.length,1);
+ const destination='file:///independent/moved/',after={root:new URL(review.entry,destination).href,snapshot:'cold-model',resources:review.outputs.map(output=>({id:new URL(output.path,destination).href,text:output.text,generation:0}))};
+ assert.equal(analyse(after).status,'complete');
+ const doc=new SourceDocument(review.outputs[0].text,after.root);
+ assert.equal(doc.dataJson('/components/schemas/Model'),new SourceDocument(text,root).dataJson('/definitions/Model'));
+ assert.equal(doc.dataNode('/paths/~1p/post/requestBody/required').value,true);
+ assert.equal(doc.dataNode('/paths/~1p/post/requestBody/content/application~1json/schema/$ref').value,'#/components/schemas/Model');
+ assert.equal(doc.dataNode('/paths/~1p/post/responses/200/content/application~1json/schema/$ref').value,'#/components/schemas/Model');
+ const samples=['{"count":0}','{"count":"wrong"}','{}'],proof=await evaluateSchemas({...after,runtimeInstances:samples.map(text=>({subject:'response-body',location:'application/json',text,schema:{resource:after.root,pointer:'/components/schemas/Model'}}))});
+ assert.equal(proof.complete,true,JSON.stringify(proof.findings));assert.deepEqual(proof.runtimeEvaluations.map(result=>result.valid),[true,false,false]);
+ const parameter='/paths/~1p/post/parameters/0/schema';
+ if(targetVersion==='3.0.4'){assert.equal(doc.dataNode(parameter+'/minimum').value,0);assert.equal(doc.dataNode(parameter+'/exclusiveMinimum').value,true);}
+ else{assert.equal(doc.dataNode(parameter+'/minimum'),undefined);assert.equal(doc.dataJson(parameter+'/exclusiveMinimum'),'0');}
+ if(format==='yaml'){assert(review.outputs[0].text.startsWith('# Captured Model 雪\r\n'));assert(!review.outputs[0].text.replaceAll('\r\n','').includes('\n'));}
+});

@@ -1,8 +1,8 @@
 import {createHash} from 'node:crypto';
 import {SourceError} from './document';
 import type {GraphScope,ReferenceGraph} from './reference_graph';
-import {pointerFragment} from './reference_graph';
-import type {SourceLocation,SourcePlan} from './source_plan';
+import type {SourceLocation} from './source_plan';
+import type {DocumentContext} from './migration_documents';
 import type {MigrationInput} from './migration';
 import type {MigrationChoose,MigrationIssue} from './migration_schema';
 import {SchemaPropertyRequirements} from './schema_property_requirements';
@@ -11,14 +11,16 @@ import {MigrationDiscriminatorSamples,proveDiscriminatorFallbacks,type Discrimin
 
 type OriginalChoice=SourceLocation&{range:readonly number[];label:string};
 type Plan=Readonly<{scope:GraphScope;candidates:readonly DiscriminatorFallbackCandidate[]}>;
+export type MigrationDefaultMapping=Readonly<{graph:ReferenceGraph;owner:GraphScope;field:SourceLocation;target:GraphScope}>;
 const key=(location:SourceLocation)=>JSON.stringify([location.resource,location.pointer]);
 
 /** OAS 3.2.1 Discriminator Object: choose an eligible, proved alternative.
  * Earlier undefined fallback behavior remains an explicit reviewed decision;
  * setting metadata never replaces the parent or its validation constraints. */
-export async function migrateDiscriminatorDefaults(input:MigrationInput,graph:ReferenceGraph,
-    sources:ReadonlyMap<string,SourcePlan>,issue:MigrationIssue,choose:MigrationChoose,
-    original:(location:SourceLocation)=>OriginalChoice):Promise<void> {
+export async function planMigrationDiscriminatorDefaults(input:MigrationInput,context:DocumentContext,
+    issue:MigrationIssue,choose:MigrationChoose,
+    original:(location:SourceLocation)=>OriginalChoice):Promise<readonly MigrationDefaultMapping[]> {
+    const {graph}=context,fields:MigrationDefaultMapping[]=[];
     const requirements=new SchemaPropertyRequirements(graph);
     const selection=new DiscriminatorAlternativeSelection(graph),samples=new MigrationDiscriminatorSamples(graph);
     const plans:Plan[]=[],candidates:DiscriminatorFallbackCandidate[]=[];
@@ -42,14 +44,14 @@ export async function migrateDiscriminatorDefaults(input:MigrationInput,graph:Re
             if(requirements.requires(alternative,name))continue;
             if(candidates.length>=128){
                 issue(location,'limit.migration.discriminator.alternatives','Fallback qualification exceeds 128 captured alternatives','source-incomplete');
-                return;
+                return fields;
             }
             const candidate=samples.suggest(scope,alternative,name);
             proposedBytes+=candidate.samples.reduce((bytes,raw)=>bytes+Buffer.byteLength(raw)*2,0);
             proposedChecks+=candidate.samples.length*2;
             if(proposedBytes>8*1024*1024||proposedChecks>4096){
                 issue(location,'limit.migration.discriminator.samples','Fallback qualification exceeds 4096 instance checks or 8 MiB','source-incomplete');
-                return;
+                return fields;
             }
             candidates.push(candidate);selected.push(candidate);
         }
@@ -60,8 +62,8 @@ export async function migrateDiscriminatorDefaults(input:MigrationInput,graph:Re
         }
         plans.push({scope,candidates:selected});
     }
-    if(!candidates.length)return;
-    const proved=await proveDiscriminatorFallbacks(input,graph,candidates);
+    if(!candidates.length)return fields;
+    const proved=await proveDiscriminatorFallbacks(input,context,candidates);
     for(const plan of plans){
         const alternatives=plan.candidates.filter(candidate=>proved.has(candidate));
         const location={...plan.scope,pointer:plan.scope.pointer+'/discriminator',decisionKey:key(plan.scope)};
@@ -84,6 +86,8 @@ export async function migrateDiscriminatorDefaults(input:MigrationInput,graph:Re
         const index=choices.findIndex(choice=>choice.value===selected);
         if(index<0)throw new SourceError('migration.discriminator.choice','The migration decision selected an unoffered discriminator alternative');
         const target=alternatives[index].alternative;
-        sources.get(plan.scope.resource)!.set(location.pointer+'/defaultMapping',target.resource+pointerFragment(target.pointer));
+        fields.push({graph,owner:graph.scopeAs(plan.scope.resource,location.pointer,'discriminator')!,
+            field:{resource:plan.scope.resource,pointer:location.pointer+'/defaultMapping'},target});
     }
+    return fields;
 }

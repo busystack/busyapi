@@ -1,5 +1,4 @@
-import {SourceDocument, SourceError, escape} from './document';
-import {SourcePlan} from './source_plan';
+import {SourceDocument, SourceError, escape, segments} from './document';
 import {capturedConfiguration, securityConfigurationCopies, type SecurityBindingChange} from './security_configuration';
 import {dirname, isAbsolute, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -11,28 +10,30 @@ import type {SecurityAlternativeProjection} from './security_requirements';
  * TLS file bytes are never acquired. The manifest has its own exact text:
  * projecting arbitrary configuration numbers through JS would round them. */
 export function migrationSecurityConfiguration(value:unknown,bindings:readonly SecurityBindingChange[],manifest:object,
-    credentialHeaders:ReadonlySet<string>=new Set(),projection:SecurityAlternativeProjection={choices:new Map(),bounds:[]},configurationProjections:readonly MigrationConfigurationProjection[]=[]):{
-    manifest:object;manifestText:string;alternatives:readonly {environment:string;before:number;after:number}[];
+    credentialHeaders:ReadonlySet<string>=new Set(),projection:SecurityAlternativeProjection={choices:new Map(),bounds:[]},configurationProjections:readonly MigrationConfigurationProjection[]=[],capturedDocument?:SourceDocument):{
+    manifestText:string;alternatives:readonly {environment:string;before:number;after:number}[];
 } {
     if(value===undefined||value===null){
         const manifestText=JSON.stringify(manifest)+'\n';
         if(Buffer.byteLength(manifestText)>65536)throw new SourceError('limit.migration.configuration','The migrated configuration exceeds its 64 KiB bound');
-        return {manifest,manifestText,alternatives:[]};
+        return {manifestText,alternatives:[]};
     }
-    const captured=capturedConfiguration(value),doc=new SourceDocument(captured.text,captured.id,true);
+    const captured=capturedConfiguration(value),doc=capturedDocument??new SourceDocument(captured.text,captured.id,true);
     const fail=(pointer:string,message:string,code='migration.configuration.representation'):never=>{
         const range=doc.dataNode(pointer)?.range??doc.root.range;
         throw new SourceError(code,message,range,'unsupported',{resource:captured.id,pointer,range});
     };
     if(doc.issues.length||doc.root.value?.version!==1)fail('','Repair the captured project configuration before migrating its environment bindings');
-    const copies=securityConfigurationCopies(value,bindings),source=new SourcePlan(doc);
-    for(const action of copies?.actions??[])source.exact(action.pointer,action.raw);
+    // Every change names a captured or newly added final occurrence. There is
+    // no intermediate configuration document or reparsed alias topology.
+    const copies=securityConfigurationCopies(value,bindings,doc),fields=new Map<string,string>();
+    for(const action of copies?.actions??[])fields.set(action.pointer,action.raw);
     for(const change of configurationProjections){
-        const before=source.doc.dataNode(change.pointer)?source.doc.dataJson(change.pointer):null;
+        const before=fields.get(change.pointer)??(doc.dataNode(change.pointer)?doc.dataJson(change.pointer):null);
         if(before!==change.before)fail(change.pointer,'A reviewed configuration edit does not match its captured value');
-        source.exact(change.pointer,change.after);
+        fields.set(change.pointer,change.after);
     }
-    const environments=source.doc.dataNode('/environments');
+    const environments=doc.dataNode('/environments');
     if(environments&&environments.kind!=='object')fail('/environments','Environments must be a mapping');
     const secretReference=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
     const settings=new Set(['secretRef','tokenRef','passwordRef','clientSecretRef','accessTokenRef','username','clientId','clientAuthentication','scopes']);
@@ -41,23 +42,23 @@ export function migrationSecurityConfiguration(value:unknown,bindings:readonly S
     for(const [name,environment]of environments?.children??[]){
         const at='/environments/'+escape(name);
         if(environment.kind!=='object')fail(at,'An environment must be a mapping');
-        if((source.doc.dataNode(at+'/servers')?.children.size??0)>2048)fail(at+'/servers','Operation Server settings exceed 2048 entries','limit.migration.configuration');
-        const alternativePointer=at+'/authentication/alternative',alternative=source.doc.dataNode(alternativePointer);
+        if((doc.dataNode(at+'/servers')?.children.size??0)>2048)fail(at+'/servers','Operation Server settings exceed 2048 entries','limit.migration.configuration');
+        const alternativePointer=at+'/authentication/alternative',alternative=doc.dataNode(alternativePointer);
         // Core selects only integer settings. Retain an ignored authored
         // decimal/exponent value as data rather than activating it here.
         if(alternative&&typeof alternative.value==='number'&&Number.isSafeInteger(alternative.value)&&alternative.value>=0&&
-            /^(?:0|[1-9]\d*)$/.test(source.doc.dataJson(alternativePointer))){
+            /^(?:0|[1-9]\d*)$/.test(doc.dataJson(alternativePointer))){
             const before=alternative.value,choices=projection.choices.get(before);
             const candidates=[...(choices??[before])].filter(index=>
                 projection.bounds.every(bound=>before<bound.before||index>=bound.after)).sort((a,b)=>a-b);
             if(!candidates.length)fail(alternativePointer,'One configured authentication alternative cannot select the original requirement across these independently expanded operations','migration.configuration.alternative');
             const after=candidates.includes(before)?before:candidates[0];
-            if(before!==after){source.set(alternativePointer,after);alternatives.push({environment:name,before,after});}
+            if(before!==after){fields.set(alternativePointer,JSON.stringify(after));alternatives.push({environment:name,before,after});}
         }
-        for(const [header,node]of source.doc.dataNode(at+'/headers')?.children??[])
+        for(const [header,node]of doc.dataNode(at+'/headers')?.children??[])
             if(sensitiveHeaders.has(header.toLowerCase())&&node.value!=='')
                 fail(at+'/headers/'+escape(header),'A literal authentication header cannot be copied into a migrated project; retain credentials through an existing secret reference');
-        const schemes=source.doc.dataNode(at+'/authentication/schemes');
+        const schemes=doc.dataNode(at+'/authentication/schemes');
         if(schemes&&schemes.kind!=='object')fail(at+'/authentication/schemes','Authentication schemes must be a mapping');
         for(const [scheme,configuration]of schemes?.children??[]){
             const owner=at+'/authentication/schemes/'+escape(scheme);
@@ -72,17 +73,40 @@ export function migrationSecurityConfiguration(value:unknown,bindings:readonly S
         // delivered project. Retain only their declared absolute locators;
         // ordinary explicit file approval remains necessary at execution.
         for(const field of ['caFile','clientCertificateFile','clientKeyFile']){
-            const pointer=at+'/tls/'+field,path=source.doc.dataNode(pointer)?.value;
+            const pointer=at+'/tls/'+field,path=doc.dataNode(pointer)?.value;
             if(typeof path==='string'&&!isAbsolute(path)){
                 const uri=new URL(captured.id);
                 if(uri.protocol!=='file:')fail(pointer,'A TLS file declaration needs a local captured configuration base');
-                source.set(pointer,resolve(dirname(fileURLToPath(uri)),path));
+                fields.set(pointer,JSON.stringify(resolve(dirname(fileURLToPath(uri)),path)));
             }
         }
     }
-    const output=new SourcePlan(new SourceDocument(JSON.stringify(manifest)+'\n',captured.id));
-    for(const name of source.doc.root.children.keys())if(!['version','roots','resourceMappings'].includes(name))
-        output.exact('/'+escape(name),source.doc.dataJson('/'+escape(name)));
-    if(Buffer.byteLength(output.doc.text)>65536)fail('/environments','The migrated configuration exceeds its 64 KiB bound');
-    return {manifest:output.doc.root.value,manifestText:output.doc.text,alternatives};
+    // Only containers that receive new children need synthesis. Other retained
+    // values use the captured exact JSON projection, including numeric lexemes.
+    const additions=new Map<string,Set<string>>(),changed=new Set<string>();
+    for(const pointer of fields.keys()){
+        let at=pointer;
+        while(at){changed.add(at);at=at.slice(0,at.lastIndexOf('/'));}
+        let child=pointer;
+        while(child&&!doc.dataNode(child)){
+            const parent=child.slice(0,child.lastIndexOf('/')),names=additions.get(parent)??new Set<string>();
+            names.add(segments(child).at(-1)!);additions.set(parent,names);child=parent;
+        }
+    }
+    let count=0;
+    const render=(pointer:string):string=>{
+        if(++count>400000)fail(pointer,'The configuration projection exceeds its bounded node count','limit.migration.configuration');
+        const replacement=fields.get(pointer);if(replacement!==undefined)return replacement;
+        const node=doc.dataNode(pointer);
+        if(!changed.has(pointer))return doc.dataJson(pointer);
+        if(node&&node.kind!=='object'&&node.kind!=='array')fail(pointer,'A planned configuration child has no captured container');
+        const names=[...node?.children.keys()??[],...additions.get(pointer)??[]];
+        if(node?.kind==='array')return '['+names.map(name=>render(pointer+'/'+escape(name))).join(',')+']';
+        return '{'+names.map(name=>JSON.stringify(name)+':'+render(pointer+'/'+escape(name))).join(',')+'}';
+    };
+    const retained=[...doc.root.children.keys(),...additions.get('')??[]].filter(name=>!['version','roots','resourceMappings'].includes(name))
+        .map(name=>JSON.stringify(name)+':'+render('/'+escape(name)));
+    const base=JSON.stringify(manifest),manifestText=base.slice(0,-1)+(retained.length?(base.length>2?',':'')+retained.join(','):'')+'}\n';
+    if(Buffer.byteLength(manifestText)>65536)fail('/environments','The migrated configuration exceeds its 64 KiB bound');
+    return {manifestText,alternatives};
 }

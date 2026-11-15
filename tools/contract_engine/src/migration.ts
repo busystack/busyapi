@@ -7,23 +7,23 @@ import {analyse,createGraph,parseResource,Resource} from './engine';
 import {SourceDocument,SourceError,escape,segments} from './document';
 import {specificationDeclaration,modernFamily,defaultSchemaDialect} from './specification';
 import {SourcePlan,SourceLocation,sourceValueIdentity,sourceLocations} from './source_plan';
+import {emitMigrationDocument,emitMigrationFields} from './migration_emission';
+import {planMigrationRelocation,type RelocationField} from './migration_relocation';
 import {migrateSchemas,MigrationProblem,MigrationIssue,type MigrationChoose,type MigrationIssueLocation} from './migration_schema';
-import {upgradeSwagger} from './migration_swagger';
+import {planSwaggerUpgrade} from './migration_swagger';
+import {compileMigrationOutput} from './migration_output';
 import {downgradeSwagger} from './migration_downgrade';
 import {migrateNewerObjects,relocatePathItemComponents} from './migration_newer_objects';
 import {materializeMediaReferences,relocateMediaComponents,migrationMediaTypes} from './migration_media_objects';
 import {checkReusableSwaggerTargets} from './migration_reusable_targets';
-import {migrateExampleVersions} from './migration_example_versions';
+import {planMigrationExampleVersions} from './migration_example_versions';
 import {inactiveMigrationHeader} from './migration_media_schema';
 import {evaluateSchemas} from './schema_evaluation';
-import {referenceValue} from './reference_choices';
 import {coldGraph} from './reference_selection';
-import {documentUriBase,resolveUri,pointerFragment as fragment,planningOccurrences,type PlanningOccurrence,type GraphScope,type GraphReference} from './reference_graph';
-import {documentUriOccurrences} from './document_uris';
-import {serverTemplate} from './derived_bundle';
-import {captureMigrationMarkdown,rewriteMigrationMarkdown,proveMigrationMarkdown} from './migration_markdown';
+import {pointerFragment as fragment,planningOccurrences,type PlanningOccurrence,type GraphScope,type GraphReference} from './reference_graph';
+import {captureMigrationMarkdown,planMigrationMarkdown,planCapturedMigrationMarkdown,proveMigrationMarkdown} from './migration_markdown';
 import {proveMigrationPositionalEncoding,prepareMigrationRequestProfiles,migrationOperationPairs,migrationSecurityAlternativeProjection,proveMigrationOperationMedia,proveMigrationObjectMetadata,proveMigrationServerSelections} from './migration_invariants';
-import {migrateEncodings} from './migration_encoding';
+import {planMigrationEncodings} from './migration_encoding';
 import {migrateNamedMultipart,prepareNamedMultipart} from './migration_named_multipart';
 import {projectMigrationMultipartConfiguration} from './migration_multipart_configuration';
 import {migrateBinarySchemas} from './migration_binary';
@@ -34,14 +34,14 @@ import {checkSecurityRequirementTarget,migrateSecurityBindings,migrationSecurity
 import {migrationDocumentContexts,migrationScopes,migrationReferences,migrationReferenceUses,proveMigrationConnections,type DocumentContext} from './migration_documents';
 import {migrationBatches,entryMigrationRoutes,type MigrationBatch} from './migration_routes';
 import {MigrationAccess} from './migration_access';
-import {migrateDirectionalSchemas} from './migration_direction';
-import {migrateDiscriminatorDefaults} from './migration_discriminator_defaults';
+import {planDirectionalSchemas} from './migration_direction';
+import {planMigrationDiscriminatorDefaults,type MigrationDefaultMapping} from './migration_discriminator_defaults';
 import {migrateDocumentIdentities} from './migration_identity';
 import {migrateRequiredPresence} from './migration_required_presence';
-import {migrateSwaggerDiscriminators} from './migration_discriminator';
+import {planSwaggerDispatch} from './migration_discriminator';
 import {MigrationExamples,proveMigrationExamples,proveInlinedMigrationExamples,type MigrationExampleCopy,type MigrationInlineExampleProof} from './migration_examples';
 import {migrateTerms} from './migration_terms';
-import {migrateServerVariableDefaults,retainDefaultServers} from './migration_servers';
+import {migrateServerVariableDefaults} from './migration_servers';
 import {logicalSourcePointers} from './source_yaml_ownership';
 import {separateMigrationEntryUses,materializeMigrationOperationConnections} from './migration_schema_uses';
 import {captureMigrationOwnerReferences,repairMigrationOwnerReferences} from './migration_owner_references';
@@ -52,7 +52,7 @@ import {proveMigrationConfiguredOperationSelections,type MigrationConfigurationP
 import {securityConfigurationNames,type SecurityBindingChange} from './security_configuration';
 import {migrationSecurityConfiguration} from './migration_security_configuration';
 import {securityRequirementDefinition} from './security_requirements';
-import {migrateSwaggerSecurityFlows} from './migration_security_flows';
+import {planSwaggerSecurity} from './migration_security_flows';
 import {migrateParameterSerialization,proveMigrationParameterSerialization,type MigrationParameterChange} from './migration_parameter_serialization';
 import {projectMigrationParameterConfiguration} from './migration_parameter_configuration';
 
@@ -82,8 +82,10 @@ export async function planMigration(input:MigrationInput) {
     if(targetDeclaration.status!=='supported')throw new SourceError('migration.target','Select an approved target specification version');
     const target=targetDeclaration.specification;
     input={...input,resources:[...input.resources].sort((first,last)=>first.id.localeCompare(last.id))};
-    const initial=createGraph(input),original=initial.docs,from=initial.graph.specifications.get(input.root)!;
+    const initial=createGraph(input,'ordinary'),original=initial.docs,from=initial.graph.specifications.get(input.root)!;
     const configurationDoc=input.configuration?new SourceDocument(input.configuration.text,input.configuration.id):undefined;
+    let configurationNames:ReadonlySet<string>|undefined;
+    const capturedSecurityNames=()=>configurationNames??=securityConfigurationNames(input.configuration,configurationDoc);
     if(typeof input.destination!=='string'||!input.destination.endsWith('/')||!['file:','https:'].includes(new URL(input.destination).protocol))throw new SourceError('migration.destination','Choose an independent absolute output directory identity');
     if(input.resources.length>256)throw new SourceError('limit.migration.resources','Migration is bounded to 256 captured resources');
     const decisions=input.decisions??{};
@@ -102,13 +104,19 @@ export async function planMigration(input:MigrationInput) {
     const omittedMarkdownOwners=new Set<string>();
     const retiredExampleLocators=new Set<string>();
     const relocatedResources=new Map<string,string>();
+    let outputSourcePointer:((resource:string,pointer:string)=>string)|undefined;
     const createdResources=new Map<string,string>();
     const planningOrigins=new Map<string,{resource:string;pointer:string;range:number[]}>();
-    let origins=new Map<string,SourceLocation[]>();
-    for(const doc of original.values())for(const pointer of logicalSourcePointers(doc))origins.set(key(doc.id,pointer),[{resource:doc.id,pointer}]);
+    let origins=new Map<string,SourceLocation[]>(),legacyCoordinates=false;
+    let swaggerOutput:Awaited<ReturnType<typeof compileMigrationOutput>>|undefined;
     const sourceLocation=(resource:string,pointer:string)=>{
-        resource=relocatedResources.get(resource)??resource;
+        const captured=relocatedResources.get(resource);
+        if(captured){resource=captured;pointer=outputSourcePointer?.(resource,pointer)??pointer;}
         if(configurationDoc?.id===resource)return {resource,pointer,range:configurationDoc.dataNode(pointer)?.range??configurationDoc.root.range};
+        if(!legacyCoordinates){
+            const location=original.has(resource)?{resource,pointer}:swaggerOutput?.sourceLocation({resource,pointer}),document=location&&original.get(location.resource);
+            if(location&&document)return {...location,range:document.dataNode(location.pointer)?.range??document.root.range};
+        }
         let at=pointer;
         while(true){
             const specialized=planningOrigins.get(key(resource,at));
@@ -158,29 +166,55 @@ export async function planMigration(input:MigrationInput) {
                 finding.condition==='unavailable'||finding.code.includes('dialect')||finding.code==='reference.family.unsupported'?'unavailable-proof':'implementation':phase==='source'?'source-incomplete':'target-representation');
         }
     };
-    const initialContexts=migrationDocumentContexts(input,initial,issue,true);
+    const initialContexts=migrationDocumentContexts(input,initial,issue,true,'ordinary');
     let semanticOrigins:MigrationSemanticOrigins|undefined;
+    let directSwaggerPublication=false;
+    const swaggerNamespaces=new Set(target.family==='2.0'?[]:initialContexts.filter(context=>context.graph.family==='2.0').map(context=>context.graph.root));
     await validate(resources,input.root,'source',input.exampleResources,initialContexts);
     if(!problems.length)try{checkReusableSwaggerTargets(initialContexts.map(context=>context.graph),target.family,issue);}
     catch(error){refused(error,{resource:input.root,pointer:''});}
-    if(!problems.length)try{semanticOrigins=new MigrationSemanticOrigins(initialContexts.map(context=>context.graph));}
+    if(!problems.length)try{const graphs=initialContexts.map(context=>context.graph).filter(graph=>!swaggerNamespaces.has(graph.root));if(graphs.length)semanticOrigins=new MigrationSemanticOrigins(graphs);}
     catch(error){refused(error,{resource:input.root,pointer:''});}
     let externalExamples:MigrationExamples|undefined;
     if(!problems.length)try{externalExamples=new MigrationExamples(initialContexts.map(context=>context.graph),input.exampleResources);}
     catch(error){refused(error,{resource:input.root,pointer:''});}
     const markdownContexts=problems.length?[]:captureMigrationMarkdown(initial.graph,issue,initialContexts.map(context=>context.graph));
-    for(const {original:location}of markdownContexts)if(!origins.has(key(location.resource,location.pointer)))
-        origins.set(key(location.resource,location.pointer),[location]);
     if(!problems.length)for(const context of initialContexts){checkOperationTarget(context.graph,target.family,issue);checkRequestBodyTarget(context,resources,target.family,issue);}
     if(!problems.length)for(const context of initialContexts)checkSecurityRequirementTarget(context.graph,target.family,issue);
-    const route=migrationBatches(initial.graph.specifications,target.family);
-    // Publication also relocates same-family patch updates. Their independent
-    // semantic uses need ownership preparation without a conversion stage.
-    const batches:readonly MigrationBatch[]=route.length?route:[{sources:[],to:target.family}];
+    let workingCapture=initial,workingContexts=initialContexts;
+    if(!problems.length&&swaggerNamespaces.size)try{
+        const graphs=initialContexts.map(context=>context.graph),native=planSwaggerUpgrade(initial.graph,issue,graphs,target.family);
+        if(!problems.length){
+            swaggerOutput=await compileMigrationOutput(graphs,graphs.filter(graph=>swaggerNamespaces.has(graph.root)).map(context=>({context,scope:context.scopeAs(context.root,'','root')!})),native,planSwaggerDispatch(graphs),target.family,target.declaredVersion,issue,initialContexts.every(context=>swaggerNamespaces.has(context.graph.root))?input.destination:undefined);
+            directSwaggerPublication=initialContexts.every(context=>swaggerNamespaces.has(context.graph.root))&&!swaggerOutput.discriminatorWitness;
+            if(!directSwaggerPublication)resources=swaggerOutput.emit().map(document=>({...input.resources.find(resource=>resource.id===document.resource),
+                id:document.resource,text:document.text,generation:0,identity:digest(document.text)}));
+            for(const [resource,origin]of swaggerOutput.createdResources)createdResources.set(resource,origin);
+            for(const resource of swaggerOutput.schemaResources)schemaRegistryIds.add(resource);
+            for(const record of swaggerOutput.origins)if(record.document.id!==record.location.resource||record.pointer!==record.location.pointer)
+                presentationChanges.push({resource:record.document.id,pointer:record.pointer});
+            stages.push({from:'2.0',to:target.family});
+            // This is the complete emitted Swagger output, not a planning
+            // reseed. Reuse its immutable interpretation through remaining
+            // independent families and the common publication proof boundary.
+            if(!directSwaggerPublication){workingCapture=createGraph({...input,resources});
+                workingContexts=migrationDocumentContexts({...input,resources},workingCapture,issue);}
+        }
+    }catch(error){refused(error,{resource:input.root,pointer:''});}
+    const route=directSwaggerPublication?[]:migrationBatches(workingCapture.graph.specifications,target.family);
+    const onlyCompiledSwagger=swaggerOutput!==undefined&&initialContexts.every(context=>swaggerNamespaces.has(context.graph.root));
+    // Same-family originals still need their existing ownership conversion.
+    // A completed immutable Swagger route has already planned every final use.
+    const batches:readonly MigrationBatch[]=route.length?route:onlyCompiledSwagger?[]:[{sources:[],to:target.family}];
+    if(batches.length){
+        legacyCoordinates=true;
+        for(const doc of original.values())for(const pointer of logicalSourcePointers(doc))origins.set(key(doc.id,pointer),
+            swaggerOutput?[...swaggerOutput.capturedLocations(undefined,{resource:doc.id,pointer})]:[{resource:doc.id,pointer}]);
+    }
     for(const [stageIndex,stage]of batches.entries()){
         if(problems.length)break;
-        const after=stage.to,context=stageIndex===0?initial:createGraph(capturedInput(resources));
-        let contexts=stageIndex===0?initialContexts:migrationDocumentContexts(capturedInput(resources),context,issue,true);
+        const after=stage.to,context=stageIndex===0?workingCapture:createGraph(capturedInput(resources));
+        let contexts=stageIndex===0?workingContexts:migrationDocumentContexts(capturedInput(resources),context,issue,true);
         if(problems.length)break;
         const active=[...contexts].sort((a,b)=>Number(b.graph.root===input.root)-Number(a.graph.root===input.root)||a.graph.root.localeCompare(b.graph.root))
             .find(context=>stage.sources.length?stage.sources.includes(context.graph.specifications.get(context.graph.root)!.family):context.graph.root===input.root);
@@ -208,14 +242,14 @@ export async function planMigration(input:MigrationInput) {
                 const unavailable=(id:string)=>sources.has(id)||graph.identities.has(id)||
                     input.exampleResources?.some(resource=>resource.id===id||resource.aliases?.includes(id));
                 while(unavailable(id))id=new URL(stem+'-'+(++index)+'.'+format,graph.root).href;
-                const schemaResource=new SourcePlan(new SourceDocument(schemaOnly?'{"allOf":[]}\n':'{}\n',id));
+                const schemaResource=new SourcePlan(new SourceDocument(schemaOnly?format==='yaml'?'allOf: []\n':'{"allOf":[]}\n':'{}\n',id));
                 schemaResources.set(cacheKey,schemaResource);if(schemaOnly)schemaRegistryIds.add(id);
                 sources.set(id,schemaResource);createdResources.set(id,graph.root);
                 return schemaResource;
             };
             const owners=new MigrationSchemaOwners(graph,sources,createSchemaResource,
                 (input.exampleResources??[]).flatMap(resource=>[resource.id,...resource.aliases]),
-                contexts.map(context=>context.graph),securityConfigurationNames(input.configuration),scope=>{
+                contexts.map(context=>context.graph),capturedSecurityNames(),scope=>{
                     const origin=sourceLocation(scope.resource,scope.pointer);
                     for(const context of initialContexts){
                         const captured=context.graph.scopeAs(origin.resource,origin.pointer,scope.kind);
@@ -338,15 +372,15 @@ export async function planMigration(input:MigrationInput) {
                 contexts=migrationDocumentContexts(securedInput,secured,issue);
                 graph=secured.graph;
             };
-            const configuredNames=new Set(securityConfigurationNames(input.configuration));
+            const configuredNames=new Set(capturedSecurityNames());
             // Environment scheme settings are shared by captured roots. A
             // fresh alias in one entry must not configure an unchanged name
             // in another entry, even when that name has no settings yet.
             for(const context of contexts)for(const reference of context.graph.entryReferences())
                 if(reference.connection==='security')configuredNames.add(reference.value);
-            retainNativeCopies(migrateSecurityBindings(contexts.map(context=>context.graph),sources,stage.sources,after,owners,configuredNames));
+            if(after!=='2.0')retainNativeCopies(migrateSecurityBindings(contexts.map(context=>context.graph),sources,stage.sources,after,owners,configuredNames));
             if(problems.length)break;
-            if(after==='2.0')retainNativeCopies(migrateSwaggerSecurityFlows(contexts.map(context=>context.graph),sources,stage.sources,owners,issue,configuredNames));
+            const securityPlan=after==='2.0'?planSwaggerSecurity(contexts.map(context=>context.graph),sources,stage.sources,owners,issue,configuredNames):undefined;
             if(problems.length)break;
             const capturedMediaContexts=contexts.map(context=>context.graph),capturedMediaTypes=['3.0','3.1'].includes(after)?migrationMediaTypes(capturedMediaContexts):new Map<string,ReadonlySet<string>>();
             if(materializeMediaReferences(capturedMediaContexts,sources,stage.sources,after,owners,issue)){
@@ -363,8 +397,10 @@ export async function planMigration(input:MigrationInput) {
                 contexts=migrationDocumentContexts(parameterInput,parameterGraph,issue);graph=parameterGraph.graph;
             }
             if(problems.length)break;
-            if(await migrateExampleVersions(contexts.map(context=>context.graph),sources,stage.sources,after,owners,issue,
-                (location,namespace)=>externalExamples!.inlineCapture(sourceLocation(location.resource,location.pointer),namespace),parametersChanged?parameterExampleContexts:[],input.exampleResources)){
+            const exampleFields=await planMigrationExampleVersions(contexts.map(context=>context.graph),sources,stage.sources,after,owners,issue,
+                (location,namespace)=>externalExamples!.inlineCapture(sourceLocation(location.resource,location.pointer),namespace),parametersChanged?parameterExampleContexts:[],input.exampleResources);
+            if(problems.length)break;
+            if(emitMigrationFields(exampleFields,sources,owners)){
                 const examplesInput=preparationInput(),examplesGraph=createGraph(examplesInput);
                 contexts=migrationDocumentContexts(examplesInput,examplesGraph,issue);graph=examplesGraph.graph;
             }
@@ -425,7 +461,7 @@ export async function planMigration(input:MigrationInput) {
                         if(at!==undefined)owners.retainLiteralValue({...scope,pointer:scope.pointer+'/'+escape(name)},source,at,'ignored_reference_sibling',true);
                     }
                     if(siblings.length&&modernFamily(after)&&!modernFamily(before)&&issue(scope,'migration.reference.ignored-siblings','The target would activate ignored Reference Object siblings; explicitly discard those preserved values or revise the source','decision',['discard-ignored-siblings']))for(const name of siblings)source.remove(scope.pointer+'/'+escape(name));
-                    if(siblings.some(name=>['summary','description'].includes(name))&&!modernFamily(after)&&modernFamily(before)&&scope.kind!=='schema')issue(scope,'migration.reference.annotations','The target cannot retain these Reference Object annotation overrides','target-representation');
+                    if(siblings.some(name=>['summary','description'].includes(name))&&!modernFamily(after)&&modernFamily(before)&&scope.kind!=='schema'&&!(after==='2.0'&&scope.kind==='security'&&!siblings.includes('summary')))issue(scope,'migration.reference.annotations','The target cannot retain these Reference Object annotation overrides','target-representation');
                 }
                 const directionalUpgrade=before==='2.0'&&after!=='2.0'||before==='3.0'&&modernFamily(after);
                 if(scope.kind==='schema'&&!directionalUpgrade&&!access.preserves(scope,before,after))issue(scope,'migration.schema.direction','Access annotations need a direction-specific schema mapping to preserve their captured property and required-list semantics in the target family','implementation');
@@ -447,15 +483,11 @@ export async function planMigration(input:MigrationInput) {
                 owners.useCapture(graph,contexts.map(context=>context.graph));
             }
             for(const before of stage.sources)await migrateSchemas(graph,sources,before,after,issue,owners,contexts.map(context=>context.graph),input.exampleResources);
-            for(const before of stage.sources)migrateEncodings(graph,sources,before,after,issue,contexts.map(context=>context.graph),owners);
+            const encodingPlans=stage.sources.flatMap(before=>planMigrationEncodings(contexts.map(context=>context.graph),sources,before,after,owners,issue));
+            if(problems.length)break;emitMigrationFields(encodingPlans,sources,owners);
             if(stage.sources.includes('3.2'))await prepareNamedMultipart(contexts.map(context=>context.graph),after,input.exampleResources,target.family);
             if(stage.sources.includes('3.2'))migrateNamedMultipart(contexts.map(context=>context.graph),sources,after,owners,issue);
-            const referenceTargets=new Map<string,SourceLocation>(stage.sources.includes('2.0')?upgradeSwagger(graph,sources,issue,contexts.map(context=>context.graph),after,owners):[]);
-            if(problems.length)break;
-            const discriminator=stage.sources.includes('2.0')?migrateSwaggerDiscriminators(graph,sources,issue,contexts.map(context=>context.graph),location=>{
-                const original=sourceLocation(location.resource,location.pointer);
-                presentationChanges.push({resource:original.resource,pointer:original.pointer});
-            },owners):undefined;
+            const referenceTargets=new Map<string,SourceLocation>();
             if(after==='2.0')for(const [key,target]of downgradeSwagger(graph,sources,stage.sources,issue,owners,contexts.map(context=>context.graph),{
                 read:(location,namespace)=>externalExamples!.inlineCapture(sourceLocation(location.resource,location.pointer),namespace),
                 materialized:(location,namespace,media)=>externalExamples!.materialized(sourceLocation(location.resource,location.pointer),namespace,media),
@@ -466,6 +498,15 @@ export async function planMigration(input:MigrationInput) {
                 },
             }))referenceTargets.set(key,target);
             if(problems.length)break;
+            if(securityPlan){
+                const fields=[...securityPlan.fields];
+                for(const context of contexts){
+                    const resource=context.graph.root,components=sources.get(resource)!.doc.dataNode('/components');
+                    if(components?.children.size===1&&components.children.has('securitySchemes')&&fields.some(field=>field.kind==='omit'&&field.source.resource===resource&&field.source.pointer==='/components/securitySchemes'))
+                        fields.push({kind:'omit',source:{resource,pointer:'/components'}});
+                }
+                emitMigrationFields(fields,sources,owners,securityPlan.sequences);
+            }
             relocatePathItemComponents(contexts.map(context=>context.graph),sources,stage.sources,after,owners);
             // Named projections and neutral envelopes can introduce static
             // schema/Header/Example edges before their reusable parents move.
@@ -502,21 +543,30 @@ export async function planMigration(input:MigrationInput) {
             const retainedContexts=migrationDocumentContexts(retainedInput,retained,issue,true);
             const retainedReferences=new Set([...migrationReferences(retainedContexts.map(context=>context.graph))].filter(reference=>reference.resolution==='resolved').map(reference=>
                 JSON.stringify([reference.resource,reference.pointer,reference.kind,reference.connection,reference.keyword,reference.value,reference.targetResource,reference.targetPointer])));
-            for(const reference of migrationReferences(contexts.map(context=>context.graph))){
+            const currentTargets=sourceLocations(sources),targetContexts=new Map(retainedContexts.map(context=>[context.graph.root,context.graph]));
+            for(const {graph:referenceContext,reference} of migrationReferenceUses(contexts.map(context=>context.graph))){
                 if(!referenceLocator(reference)&&reference.connection!=='discriminator'||reference.resolution!=='resolved')continue;
                 // Discriminator mapping keys are arbitrary wire values. A key
                 // spelled $dynamicRef is still a native connection, not a
                 // dynamic schema applicator. Repair moved targets before the
                 // converted graph is captured and validated.
                 if(!reference.connection&&reference.keyword==='$dynamicRef'&&(modernFamily(after)||projectSchemaReference(reference).state!=='fixed'))continue;
-                const destinations=[...sources].flatMap(([id,source])=>[...(id===reference.targetResource?source.origins.get(reference.targetPointer!):source.foreignOrigins.get(reference.targetResource+'#'+reference.targetPointer!))??[]].map(pointer=>({resource:id,pointer})));
+                // Captured literal history and the selected native target
+                // share source data, not target ownership. Follow the owned
+                // semantic occurrence, then its final CST location; an opaque
+                // history copy cannot compete with that native declaration.
+                const capturedTarget=referenceContext.scopeAs(reference.targetResource!,reference.targetPointer!,reference.kind);
+                const selected=owners.entryOwner(referenceContext.root,capturedTarget??{resource:reference.targetResource!,pointer:reference.targetPointer!},reference.kind);
+                const current=currentTargets.get(key(selected.resource,selected.pointer))??[],view=targetContexts.get(referenceContext.root)!;
+                const destinations=[...new Map(current.filter(at=>{
+                    const scope=view.scopeAs(at.resource,at.pointer,reference.kind);return scope&&view.isEntryUse(scope);
+                }).map(at=>[key(at.resource,at.pointer),at])).values()];
                 const primary=(!reference.connection||['operationRef','discriminator'].includes(reference.connection)?referenceTargets?.get(reference.resource+'#'+reference.pointer):undefined)??
-                    (reference.kind==='schema'?discriminator?.primaryTargets.get(key(reference.targetResource!,reference.targetPointer!)):undefined)??
                     (destinations.length===1?destinations[0]:undefined);
                 for(const [id,source]of sources){
                     const locations=id===reference.resource?source.origins.get(reference.pointer+'/'+escape(reference.keyword)):source.foreignOrigins.get(reference.resource+'#'+reference.pointer+'/'+escape(reference.keyword));
                     for(const pointer of locations??[]){
-                        const destination=(!reference.connection?discriminator?.referenceTargets.get(key(id,pointer)):undefined)??primary;
+                        const destination=primary;
                         if(destination===undefined){issue(reference,'migration.reference.target','An established target has no surviving mapped source owner','implementation');continue;}
                         // An unchanged locator with the same proved target
                         // needs no physical edit, including shared YAML text.
@@ -527,11 +577,9 @@ export async function planMigration(input:MigrationInput) {
                 }
             }
             if(problems.length)break;
-            const convertedInput=preparationInput();
-            const converted=createGraph(convertedInput);
-            const convertedContexts=migrationDocumentContexts(convertedInput,converted,issue);
-            if(problems.length)break;
-            migrateDirectionalSchemas(graph,converted.graph,sources,stage.sources,after,issue,createSchemaResource,convertedContexts.map(context=>context.graph),contexts.map(context=>context.graph),owners);
+            const direction=planDirectionalSchemas(contexts.map(context=>context.graph),stage.sources,after,issue,owners,
+                (context,scope,label,layout,identity)=>owners.reserveOutputOccurrence(context,scope,label,layout,identity,after));
+            if(!problems.length)emitMigrationFields(direction.fields,sources,owners);
             if(problems.length)break;
             for(const scope of graph.scopesFor('schema')){
                 const source=sources.get(scope.resource)!,at=source.current(scope.pointer);
@@ -555,22 +603,13 @@ export async function planMigration(input:MigrationInput) {
             resources=resources.map(resource=>({...resource,text:sources.get(resource.id)!.doc.text}));
             for(const [id]of createdResources)if(!resources.some(resource=>resource.id===id))
                 resources.push({id,text:sources.get(id)!.doc.text,generation:0,identity:digest(sources.get(id)!.doc.text)});
-            if(after==='3.2'&&stage.sources.length){
-                const migrated=createGraph({...input,resources});
-                await migrateDiscriminatorDefaults({...input,resources},migrated.graph,sources,issue,choose,location=>{
-                    const source=sourceLocation(location.resource,location.pointer);
-                    const value=original.get(source.resource)!.dataNode(source.pointer)?.value;
-                    const name=typeof value?.title==='string'?value.title:segments(source.pointer).at(-1)??new URL(source.resource).pathname.split('/').at(-1)??'#';
-                    return {...source,label:Array.from(name||'#'+source.pointer).slice(0,240).join('')};
-                });
-                if(problems.length)break;
-                resources=resources.map(resource=>({...resource,text:sources.get(resource.id)!.doc.text}));
-            }
             planningScopes=plannedContexts();
             stages.push(...stage.sources.map(from=>({from,to:after})));
             if(changed){
                 semanticOrigins?.advance(sourceContexts.map(context=>context.graph),owners,sourceLocations(sources));
-                await validate(resources,input.root);
+                // The final stage is validated after its complete planned
+                // output is emitted, including reviewed 3.2 fallback fields.
+                if(stageIndex+1<batches.length)await validate(resources,input.root);
             }
         }catch(error){
             refused(error,{resource:input.root,pointer:''});
@@ -588,206 +627,113 @@ export async function planMigration(input:MigrationInput) {
         affectedExampleResources:exampleOwnership,exampleOutputs:[],coverage:{source:'captured-native-graph',target:'native-structure-and-schema-evaluation',externalConsumers:'Only captured resources and their established connections are known'}});
     };
     if(problems.length)return {...common(),changes:[],outputs:[]};
-    try{
-        const context=createGraph({...input,resources});
-        context.graph.assertReferenceEditsSupported();
-        resources=resources.map(resource=>{
-            if(!context.graph.specifications.has(resource.id))return resource;
-            const source=new SourcePlan(context.docs.get(resource.id)!);
-            source.set(target.declaration==='swagger'?'/swagger':'/openapi',target.declaredVersion);
-            for(const pointer of source.presentationChanges){
-                const original=sourceLocation(resource.id,pointer);
-                presentationChanges.push({resource:original.resource,pointer:original.pointer});
-            }
-            return {...resource,text:source.doc.text};
-        });
-    }catch(error){refused(error,{resource:input.root,pointer:''});}
+    try{if(!directSwaggerPublication)(onlyCompiledSwagger?workingCapture:createGraph({...input,resources})).graph.assertReferenceEditsSupported();}
+    catch(error){refused(error,{resource:input.root,pointer:''});}
     if(problems.length)return {...common(),changes:[],outputs:[]};
-    const context=createGraph(capturedInput(resources)),sources=new Map([...context.docs].map(([id,doc])=>[id,new SourcePlan(doc)]));
-    const sourceOwnerGraphs=migrationDocumentContexts(capturedInput(resources),context,issue).map(context=>context.graph);
-    const useKey=(scope:{resource:string;pointer:string;kind:string})=>JSON.stringify([scope.resource,scope.pointer,scope.kind]);
-    const finalOwners=new Set([...migrationScopes(sourceOwnerGraphs)].map(useKey));
-    try {
-        retainDefaultServers(context.graph,sources);
-        for(const scope of migrationScopes(sourceOwnerGraphs)){
-            const source=sources.get(scope.resource)!,value=context.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
-            if(scope.kind==='schema'&&typeof value?.$id==='string')source.set(scope.pointer+'/$id',scope.base);
-            if(scope.kind==='root'&&scope.family==='3.2'&&typeof value?.$self==='string')source.set('/$self',scope.base);
-            if(scope.kind==='server'&&typeof value?.url==='string')source.set(scope.pointer+'/url',serverTemplate(value.url,documentUriBase(context.graph,scope),value.variables,{resource:scope.resource,pointer:scope.pointer+'/url',range:context.docs.get(scope.resource)!.dataNode(scope.pointer+'/url')!.range}));
+    // This capture is immutable throughout publication planning. Family
+    // transformations have finished; every relocation field is emitted once.
+    let directFinal:Readonly<{capture:ReturnType<typeof createGraph>;contexts:readonly DocumentContext[];resources:Resource[];markdown:ReturnType<typeof planCapturedMigrationMarkdown>}>|undefined;
+    if(directSwaggerPublication&&swaggerOutput)try{
+        const targets=markdownContexts.flatMap(source=>swaggerOutput!.capturedBindings(source.namespace,source.original,source.scope).filter(binding=>binding.kind!==undefined).map(binding=>({
+            source,location:binding.location,kind:binding.kind!,namespace:swaggerOutput!.identifiers.get(source.namespace)!,bases:[binding.base],value:source.value,literal:false,
+        })));
+        const markdown=planCapturedMigrationMarkdown(markdownContexts,targets,issue),values=new Map(markdown.map(item=>[key(item.field.output.resource,item.field.output.pointer),item.field.value]));
+        if(!problems.length){
+            const emitted=swaggerOutput.emit(values).map(document=>({id:document.resource,text:document.text,generation:0,identity:digest(document.text),aliases:[document.resource]}));
+            const capture=createGraph({...input,root:swaggerOutput.identifiers.get(input.root)!,resources:emitted,exampleResources:[]});
+            const contexts=migrationDocumentContexts({...input,root:capture.graph.root,resources:emitted},capture,issue);
+            for(const context of contexts)context.graph.assertReferenceEditsSupported();
+            directFinal={capture,contexts,resources:emitted,markdown};
         }
-        for(const occurrence of documentUriOccurrences(context.graph))if(finalOwners.has(useKey(occurrence.scope))&&occurrence.scope.kind!=='server')sources.get(occurrence.scope.resource)!.set(occurrence.pointer,resolveUri(occurrence.value,documentUriBase(context.graph,occurrence.scope)).href);
     }catch(error){refused(error,{resource:input.root,pointer:''});}
     if(problems.length)return {...common(),changes:[],outputs:[]};
-    // The registry is already a standard compound Schema. Its final dialect
-    // is authored only after every captured family has completed conversion.
-    for(const id of schemaRegistryIds)if(modernFamily(target.family))
-        sources.get(id)?.set('/$schema',defaultSchemaDialect(target.family));
-    // Each declared API must reopen with its containing directory as the
-    // standalone access boundary, including references to another API's owners.
-    const paths=new Map(resources.map(resource=>[resource.id,(resource.id===input.root?'openapi':(context.graph.specifications.has(resource.id)?'openapi-':'resources/')+digest(resource.id).slice(0,24))+'.'+sources.get(resource.id)!.doc.format]));
+    const context=directFinal?.capture??(onlyCompiledSwagger?workingCapture:createGraph(capturedInput(resources)));
+    const sourceOwnerContexts=directFinal?.contexts??(onlyCompiledSwagger?workingContexts:migrationDocumentContexts(capturedInput(resources),context,issue)),sourceOwnerGraphs=sourceOwnerContexts.map(context=>context.graph);
+    const defaultMappings:MigrationDefaultMapping[]=[];
+    if(target.family==='3.2'&&!directFinal)try{for(const captured of sourceOwnerContexts)defaultMappings.push(...await planMigrationDiscriminatorDefaults(
+        {...input,resources},captured,issue,choose,location=>{
+            const source=sourceLocation(location.resource,location.pointer);
+            const value=original.get(source.resource)!.dataNode(source.pointer)?.value;
+            const name=typeof value?.title==='string'?value.title:segments(source.pointer).at(-1)??new URL(source.resource).pathname.split('/').at(-1)??'#';
+            return {...source,label:Array.from(name||'#'+source.pointer).slice(0,240).join('')};
+        }));}
+    catch(error){refused(error,{resource:input.root,pointer:''});}
+    if(problems.length)return {...common(),changes:[],outputs:[]};
+    const paths=directFinal?new Map(swaggerOutput!.paths):new Map(resources.map(resource=>[resource.id,(resource.id===input.root?'openapi':(context.graph.specifications.has(resource.id)?'openapi-':'resources/')+digest(resource.id).slice(0,24))+'.'+context.docs.get(resource.id)!.format]));
     if(new Set(paths.values()).size!==paths.size)throw new SourceError('migration.destination.collision','Migrated resources need distinct output names');
-    const identifiers=new Map([...paths].map(([id,path])=>[id,new URL(path,input.destination).href]));
-    for(const [source,destination]of identifiers)relocatedResources.set(destination,source);
-    if([...identifiers.values()].some(id=>context.graph.identities.has(id)))throw new SourceError('migration.destination','The output would replace a captured source identity');
-    // Ordinary copied documents use their new retrieval location. Explicit
-    // $id/$self identities and approved aliases remain available separately;
-    // an optional project mapping must not be needed for a local self-reference.
-    const outputResources=resources.map(resource=>({...resource,id:identifiers.get(resource.id)!,text:sources.get(resource.id)!.doc.text,aliases:[identifiers.get(resource.id)!,resource.id,...resource.aliases??[]],generation:0}));
+    const identifiers=directFinal?new Map(swaggerOutput!.identifiers):new Map([...paths].map(([id,path])=>[id,new URL(path,input.destination).href]));
+    if(!directFinal)for(const [source,destination]of identifiers)relocatedResources.set(destination,source);
+    if([...identifiers.values()].some(id=>initial.graph.identities.has(id)))throw new SourceError('migration.destination','The output would replace a captured source identity');
     const outputRoot=identifiers.get(input.root)!;
-    // One captured occurrence-to-output projection owns publication addresses.
-    // Seed captured roles only while emitting references; final and cold graphs
-    // are unseeded and must rediscover every retained connection normally.
-    const finalLocation=(at:SourceLocation):SourceLocation=>{
-        const resource=identifiers.get(at.resource),pointer=sources.get(at.resource)?.current(at.pointer);
-        if(resource===undefined||pointer===undefined)throw new SourceError('migration.reference.owner','A captured occurrence has no final output owner');
-        return {resource,pointer};
-    };
+    let relocation:ReturnType<typeof planMigrationRelocation>;
+    let plannedMarkdown:ReturnType<typeof planMigrationMarkdown>=[];
+    let exampleOutputs:readonly MigrationExampleCopy[]=[],outputExampleResources:readonly ExternalExampleResourcePacket[]=[],inlineExampleProofs:readonly MigrationInlineExampleProof[]=[];
+    let outputResources:Resource[]=[];
+    const mappings=new Map<string,string>();
+    let copiedMappings:ReadonlyMap<string,string>=new Map();
+    let copiedFields:readonly RelocationField[]=[];
+    const mappedCapturedLocations=(location:SourceLocation,namespace:string,scope:GraphScope|undefined)=>swaggerOutput&&swaggerNamespaces.has(namespace)?
+        swaggerOutput.capturedLocations(namespace,location,scope):semanticOrigins?.locations(namespace,location,scope)??[];
     try{
-        const publicationContexts=new Map(sourceOwnerGraphs.map(graph=>[graph.root,createGraph({
-            ...input,root:identifiers.get(graph.root)!,resources:outputResources.map(resource=>({...resource,aliases:[resource.id]})),
-            occurrences:[...graph.entryScopes()].map(scope=>({...finalLocation(scope),kind:scope.kind})),
-        }).graph]));
-        const spellSecurity=migrationSecurityUriSpellings([...publicationContexts.values()],securityConfigurationNames(input.configuration));
-        const occupied=new Map<string,Set<string>>();
-        const emitted=new Map<string,{value:string;target:SourceLocation}>();
-        for(const {graph:captured,reference}of migrationReferenceUses(sourceOwnerGraphs)){
-            const security=reference.connection==='security'&&reference.targetUri!==undefined;
-            if(reference.resolution!=='resolved'||!referenceLocator(reference)&&reference.connection!=='discriminator'&&!security)continue;
-            const graph=publicationContexts.get(captured.root)!,owner=captured.referenceOwner(reference)??reference;
-            const from=finalLocation(owner),to=finalLocation({resource:reference.targetResource!,pointer:reference.targetPointer!});
-            const scope=graph.scopeAs(from.resource,from.pointer,owner.kind)??graph.scope(from.resource,from.pointer);
-            const target=graph.scopeAs(to.resource,to.pointer,reference.kind);
-            const field={resource:reference.resource,pointer:reference.pointer+'/'+escape(reference.keyword)},id=key(field.resource,field.pointer);
-            const mappedReference={...reference,...scope,resource:from.resource,pointer:from.pointer,targetResource:to.resource,targetPointer:to.pointer};
-            const proves=(value:string)=>{
-                const rebound=reference.connection==='discriminator'||security?
-                    graph.resolveConnection({...mappedReference,keyword:security?value:reference.keyword,value}):
-                    graph.resolveReference(value,scope,reference.keyword);
-                if(rebound.resolution!=='resolved'||rebound.targetResource!==to.resource||rebound.targetPointer!==to.pointer||
-                    reference.connection===undefined&&reference.keyword==='$dynamicRef'&&Boolean(rebound.dynamic)!==Boolean(reference.dynamic))return false;
-                if(reference.connection==='discriminator')for(const other of publicationContexts.values()){
-                    if(other===graph)continue;
-                    const owner=other.scopeAs(from.resource,from.pointer,scope.kind);
-                    if(!owner||!other.isEntryUse(owner))continue;
-                    const selected=other.resolveConnection({...mappedReference,...owner,value});
-                    if(selected.resolution!=='resolved'||selected.targetResource!==to.resource||selected.targetPointer!==to.pointer)return false;
-                }
-                return true;
-            };
-            const previous=emitted.get(id);
-            if(previous){
-                if(previous.target.resource!==to.resource||previous.target.pointer!==to.pointer||!proves(previous.value))
-                    issue(field,'migration.reference.binding','The final reference field still has conflicting captured entry targets','implementation');
-                continue;
-            }
-            let names:Set<string>|undefined;
-            if(security){
-                const group=key(from.resource,from.pointer);
-                names=occupied.get(group)??new Set(graph.docs.get(from.resource)!.dataNode(from.pointer)!.children.keys());
-                occupied.set(group,names);
-            }
-            const keyword=security?'security':reference.connection==='discriminator'||reference.keyword==='$dynamicRef'&&!reference.dynamic?'$ref':reference.keyword;
-            const name=reference.connection==='discriminator'?segments(to.pointer).at(-1):undefined;
-            const excluded=name!==undefined&&!proves(name)?new Set([name]):undefined;
-            // Inside an authored absolute resource ID, a physical relative
-            // file route is relative to that ID's old directory, not this
-            // publication. Use the captured target's canonical identity there;
-            // the unchanged cold-closure proof still requires discoverability.
-            const embedded=scope.kind==='schema'&&scope.base!==graph.scope(scope.resource,'').base;
-            const canonical=embedded&&target?.kind==='schema'?target.base+(reference.keyword==='$dynamicRef'&&reference.dynamic?
-                '#'+encodeURIComponent(reference.dynamic.anchor):fragment(target.pointer.slice(target.resourcePointer.length))):undefined;
-            // Enter a generated schema file through its delivered retrieval
-            // address. Embedded identities become available only after that
-            // file is acquired; they are not extra file-retrieval aliases.
-            const generated=target&&from.resource!==to.resource&&schemaRegistryIds.has(relocatedResources.get(to.resource)!)&&
-                !(reference.keyword==='$dynamicRef'&&reference.dynamic)?referenceValue(graph,scope,target,keyword,excluded,
-                    {retrieval:true,...(reference.connection==='discriminator'?{connection:'discriminator' as const}:{})}):undefined;
-            const value=canonical&&proves(canonical)?canonical:generated&&proves(generated)?generated:proves(reference.value)?reference.value:security?spellSecurity(graph,mappedReference,names!):
-                target&&referenceValue(graph,scope,target,keyword,excluded,reference.connection==='discriminator'?{connection:'discriminator'}:{});
-            if(value===undefined||!proves(value)){
-                issue(field,'migration.reference.relocation','A captured reference has no proved final output spelling','implementation');continue;
-            }
-            emitted.set(id,{value,target:to});
-            if(value===reference.value)continue;
-            const source=sources.get(field.resource)!,pointer=source.current(field.pointer)!;
-            if(security){source.rename(pointer,value);names!.delete(reference.value);names!.add(value);}
-            else source.set(pointer,value);
+        if(directFinal){
+            relocation={fields:[],coordinates:{location:location=>location,sourcePointer:(_resource,pointer)=>pointer,scope:(_graph,scope)=>scope,bases:(_graph,scope)=>[scope.base]}};
+            plannedMarkdown=directFinal.markdown;outputResources=directFinal.resources;
+        }else{
+        relocation=planMigrationRelocation(sourceOwnerGraphs,identifiers,target,schemaRegistryIds,defaultMappings,capturedSecurityNames());
+        outputSourcePointer=relocation.coordinates.sourcePointer;
+        const retainedMarkdown=markdownContexts.filter(context=>!omittedMarkdownOwners.has(key(context.owner.resource,context.owner.pointer)));
+        plannedMarkdown=planMigrationMarkdown(retainedMarkdown,context.graph,mappedCapturedLocations,issue,relocation.coordinates.location,
+            relocation.coordinates.bases,sourceOwnerGraphs,identifiers);
+        const copied=externalExamples!.relocate(context.graph,mappedCapturedLocations,input.destination,paths.values(),sourceOwnerGraphs,retiredExampleLocators,
+            relocation.coordinates.location,relocation.coordinates.bases);
+        exampleOutputs=copied.outputs;outputExampleResources=copied.resources;inlineExampleProofs=copied.inlined;copiedMappings=copied.mappings;copiedFields=copied.fields;
         }
-        const current=sourceLocations(sources);
-        semanticOrigins?.projectLocations(location=>current.get(key(location.resource,location.pointer))??[]);
-        for(const [origin,locations]of origins)origins.set(origin,locations.flatMap(location=>current.get(key(location.resource,location.pointer))??[]));
-        for(const [resource,source]of sources)for(const pointer of source.presentationChanges){
-            const original=sourceLocation(resource,pointer);presentationChanges.push({resource:original.resource,pointer:original.pointer});
+        for(const [resource,path]of paths){
+            const current=directFinal?identifiers.get(resource)!:resource;
+            const scope=context.graph.scope(current,''),value=context.docs.get(current)!.root.value;
+            const declared=scope.kind==='schema'&&typeof value?.$id==='string'||scope.kind==='root'&&scope.family==='3.2'&&typeof value?.$self==='string';
+            mappings.set(declared?scope.base:identifiers.get(resource)!,path);
         }
-        for(const resource of outputResources)resource.text=sources.get(relocatedResources.get(resource.id)!)!.doc.text;
-    }catch(error){refused(error,{resource:input.root,pointer:''});}
-    if(problems.length)return {...common(),changes:[],outputs:[]};
-    let relocated=createGraph({...input,root:outputRoot,resources:outputResources});
-    let relocatedContexts=migrationDocumentContexts({...input,root:outputRoot,resources:outputResources},relocated,issue);
-    const markdownOwnerContexts=relocatedContexts.map(context=>context.graph);
-    const retainedMarkdown=markdownContexts.filter(context=>!omittedMarkdownOwners.has(key(context.owner.resource,context.owner.pointer)));
-    const mappedSemanticOutputLocations=(location:SourceLocation,namespace:string,scope:GraphScope)=>(semanticOrigins?.locations(namespace,location,scope)??[])
-        .map(location=>({resource:identifiers.get(location.resource)!,pointer:location.pointer}));
-    const rewrittenMarkdown=rewriteMigrationMarkdown(retainedMarkdown,relocated.graph,mappedSemanticOutputLocations,issue,location=>{
-        const original=sourceLocation(location.resource,location.pointer);
-        presentationChanges.push({resource:original.resource,pointer:original.pointer});
-    },markdownOwnerContexts,identifiers);
-    try{
-        for(const scope of relocated.graph.scopesFor('schema')){
-            const changed=rewrittenMarkdown.get(scope.resource);
-            if(changed)assertRoleAnnotations(relocated.graph,scope,changed,scope.pointer);
-        }
-    }catch(error){refused(error,{resource:input.root,pointer:''});}
-    if(problems.length)return {...common(),changes:[],outputs:[]};
-    for(const resource of outputResources){
-        const changed=rewrittenMarkdown.get(resource.id);
-        if(changed)resource.text=changed.text;
-    }
-    if(rewrittenMarkdown.size){
-        relocated=createGraph({...input,root:outputRoot,resources:outputResources});
-        relocatedContexts=migrationDocumentContexts({...input,root:outputRoot,resources:outputResources},relocated,issue);
-    }
-    const relocatedOwnerContexts=relocatedContexts.map(context=>context.graph);
-    proveMigrationMarkdown(retainedMarkdown,relocated.graph,mappedSemanticOutputLocations,issue,relocatedOwnerContexts,identifiers);
-    if(problems.length)return {...common(),changes:[],outputs:[]};
-    const mappings=new Map([...paths].map(([id,path])=>[identifiers.get(id)!,path]));
-    for(const scope of relocated.graph.scopes.values())if(scope.pointer===''){
-        const value=relocated.docs.get(scope.resource)!.root.value;
-        const declared=scope.kind==='schema'&&typeof value?.$id==='string'||scope.kind==='root'&&scope.family==='3.2'&&typeof value?.$self==='string';
-        const path=[...paths].find(([id])=>identifiers.get(id)===scope.resource)?.[1];
-        if(declared&&path){
-            // A configured mapping selects one retrieval identity per file.
-            // Its physical output URI already exists as the resource's id;
-            // retaining it as a second configured base would make reopen
-            // ambiguous even though the declared identity is unchanged.
-            mappings.delete(scope.resource);
-            mappings.set(scope.base,path);
-        }
-    }
-    if(mappings.size>256)issue({resource:input.root,pointer:''},'limit.migration.mappings','The migrated identity map exceeds the configured 256 URI mappings','source-incomplete');
-    if(problems.length)return {...common(),changes:[],outputs:[]};
-    const coldResources=()=>outputResources.map(resource=>({...resource,aliases:[...mappings].filter(([,path])=>new URL(path,input.destination).href===resource.id).map(([uri])=>uri).sort()}));
-    let exampleOutputs:readonly MigrationExampleCopy[]=[],outputExampleResources:readonly ExternalExampleResourcePacket[]=[];
-    let inlineExampleProofs:readonly MigrationInlineExampleProof[]=[],examplesChanged=false;
-    try{
-        const graph=relocated.graph,ownerContexts=relocatedOwnerContexts;
-        const copied=externalExamples!.relocate(graph,mappedSemanticOutputLocations,input.destination,paths.values(),ownerContexts,retiredExampleLocators);
-        for(const scope of graph.scopesFor('schema')){
-            const changed=copied.sources.get(scope.resource);
-            if(changed)assertRoleAnnotations(graph,scope,changed.doc,scope.pointer);
-        }
-        for(const [uri,path]of copied.mappings){
+        for(const [uri,path]of copiedMappings){
             if(mappings.has(uri)&&mappings.get(uri)!==path)throw new SourceError('migration.example.identity','An example URI conflicts with a contract mapping');
             mappings.set(uri,path);
         }
         if(mappings.size>256)throw new SourceError('limit.migration.mappings','The migrated identity map exceeds the configured 256 URI mappings');
-        for(const resource of outputResources){const changed=copied.sources.get(resource.id);if(changed&&changed.doc.text!==resource.text){resource.text=changed.doc.text;examplesChanged=true;}}
-        exampleOutputs=copied.outputs;outputExampleResources=copied.resources;inlineExampleProofs=copied.inlined;
+        if(!directFinal){
+        const fields=new Map<string,RelocationField>();
+        for(const field of [...relocation.fields,...plannedMarkdown.map(item=>item.field),...copiedFields]){
+            const id=JSON.stringify([field.source.resource,field.source.pointer,field.kind]),previous=fields.get(id);
+            if(previous&&JSON.stringify(previous.value)!==JSON.stringify(field.value)){
+                const range=context.docs.get(field.source.resource)!.dataNode(field.source.pointer)?.range??context.docs.get(field.source.resource)!.root.range;
+                throw new SourceError('migration.emission','Two features claim different values for one output occurrence',range,'unsupported',{...field.source,range});
+            }
+            fields.set(id,field);
+        }
+        outputResources=resources.map(resource=>{
+            const values=new Map<string,unknown>(),names=new Map<string,string>();
+            for(const field of fields.values())if(field.source.resource===resource.id){
+                if(field.kind==='name')names.set(field.source.pointer,field.value as string);else values.set(field.source.pointer,field.value);
+            }
+            const emitted=emitMigrationDocument(context.docs.get(resource.id)!,values,names);
+            for(const pointer of emitted.changed){const original=sourceLocation(resource.id,pointer);presentationChanges.push({resource:original.resource,pointer:original.pointer});}
+            const id=identifiers.get(resource.id)!;
+            return {...resource,id,text:emitted.text,identity:digest(emitted.text),aliases:[id],generation:0};
+        });
+        }
     }catch(error){refused(error,{resource:input.root,pointer:''});}
     if(problems.length)return {...common(),changes:[],outputs:[]};
-    await validate(outputResources,outputRoot,'target',outputExampleResources);
-    const finalContext=examplesChanged?createGraph({...input,root:outputRoot,resources:outputResources}):relocated;
-    const finalOwnerContexts=examplesChanged?migrationDocumentContexts({...input,root:outputRoot,resources:outputResources},finalContext,issue):relocatedContexts;
+    const mappedSemanticOutputLocations=(location:SourceLocation,namespace:string,scope:GraphScope|undefined)=>mappedCapturedLocations(location,namespace,scope).map(relocation.coordinates.location);
+    // The first parsed output is the complete emitted output. It receives no
+    // occurrence seeds, transient source aliases or subsequent source repairs.
+    const finalInput={...input,root:outputRoot,resources:outputResources,exampleResources:outputExampleResources};
+    const finalContext=directFinal?.capture??createGraph(finalInput);
+    const finalOwnerContexts=directFinal?.contexts??migrationDocumentContexts(finalInput,finalContext,issue);
+    try{
+        for(const graph of finalOwnerContexts.map(context=>context.graph)){proveMigrationExamples(graph,exampleOutputs,outputExampleResources);proveInlinedMigrationExamples(graph,inlineExampleProofs);}
+        proveMigrationMarkdown(plannedMarkdown,finalOwnerContexts.map(context=>context.graph),issue);
+    }catch(error){refused(error,{resource:input.root,pointer:''});}
+    await validate(outputResources,outputRoot,'target',outputExampleResources,finalOwnerContexts);
+    const coldResources=()=>outputResources.map(resource=>({...resource,aliases:[...mappings].filter(([,path])=>new URL(path,input.destination).href===resource.id).map(([uri])=>uri).sort()}));
     const ownerKey=(at:{resource:string;pointer:string;kind:string})=>JSON.stringify([at.resource,at.pointer,at.kind]);
     const deliveredOwners=new Set([...migrationScopes(finalOwnerContexts.map(context=>context.graph))].map(ownerKey));
     const securityBindings:SecurityBindingChange[]=[];
@@ -798,8 +744,7 @@ export async function planMigration(input:MigrationInput) {
     try {
         for(const context of initialContexts){
             const root=context.graph.root,output=identifiers.get(root)!,targetGraph=finalOwnerContexts.find(context=>context.graph.root===output)!.graph;
-            const mapped=(location:SourceLocation,scope:GraphScope|undefined)=>(semanticOrigins?.locations(root,location,scope)??[])
-                .map(location=>({resource:identifiers.get(location.resource)!,pointer:location.pointer}));
+            const mapped=(location:SourceLocation,scope:GraphScope|undefined)=>mappedSemanticOutputLocations(location,root,scope);
             // A library's Path Item or media child can now live in an owner entered only
             // by another delivered entry. Prove its original namespace's
             // independent native interpretation too. Admit only material
@@ -830,7 +775,7 @@ export async function planMigration(input:MigrationInput) {
             proveMigrationOperationMedia(context.graph,ownerGraph,mapped,issue);
             proveMigrationObjectMetadata(context.graph,ownerGraph,mapped,issue,parameterProfiles);
             serverContexts.push({source:context.graph,target:targetGraph,pairs:operationPairs,parameters:parameterProfiles,targetEntryName:root===input.root?'migrated':'resource_'+digest(root).slice(0,24)});
-            proveMigrationConnections(context.graph,ownerGraph,mapped,issue);
+            proveMigrationConnections(context.graph,ownerGraph,mapped,issue,swaggerNamespaces.has(root),swaggerOutput&&swaggerNamespaces.has(root)?{family:target.family,kind:reference=>swaggerOutput!.referenceKind(context.graph,reference)}:undefined);
             if(modernFamily(target.family))proveMigrationSchemaResources(context.graph,targetGraph,mapped,issue);
             const alternatives=migrationSecurityAlternativeProjection(context.graph,targetGraph,input.resources,mapped);
             alternativeBounds.push(...alternatives.bounds);
@@ -847,8 +792,8 @@ export async function planMigration(input:MigrationInput) {
                     if(scheme?.type==='apiKey'&&scheme.in==='header'&&typeof scheme.name==='string')credentialHeaders.add(scheme.name.toLowerCase());
                 }
                 const field={resource:before.resource,pointer:before.pointer+'/'+escape(before.keyword)};
-                for(const location of semanticOrigins?.locations(root,field,context.graph.referenceOwner(before))??[]){
-                    const after=bindings.get(key(identifiers.get(location.resource)!,location.pointer));
+                for(const location of mappedCapturedLocations(field,root,context.graph.referenceOwner(before))){
+                    const after=bindings.get(key(relocation.coordinates.location(location).resource,relocation.coordinates.location(location).pointer));
                     if(after)securityBindings.push({root,before,after});
                 }
             }
@@ -870,10 +815,10 @@ export async function planMigration(input:MigrationInput) {
         // Typed interpretations of a payload have separate semantic owners.
         // Exact data belongs to surviving literal occurrences, including data
         // inside copied schemas, rather than native objects copied from it.
-        const locations=(origins.get(origin)??[]).filter(location=>{
-            const resource=identifiers.get(location.resource)!;
-            return finalContext.graph.literalContainer(resource,location.pointer)!==undefined||
-                !finalContext.graph.scopesAt(resource,location.pointer).some(scope=>finalContext.graph.isEntryUse(scope)&&
+        const locations=(onlyCompiledSwagger&&swaggerOutput?swaggerOutput.capturedLocations(undefined,{resource,pointer}):origins.get(origin)??[]).filter(location=>{
+            const output=relocation.coordinates.location(location),resource=output.resource;
+            return finalContext.graph.literalContainer(resource,output.pointer)!==undefined||
+                !finalContext.graph.scopesAt(resource,output.pointer).some(scope=>finalContext.graph.isEntryUse(scope)&&
                     (referenceKinds.has(scope.kind)||scope.kind==='operation'));
         });
         // Only an explicit, graph-bound omission decision can remove values
@@ -881,8 +826,8 @@ export async function planMigration(input:MigrationInput) {
         if(ignoredBodyOmissions.some(location=>location.resource===resource&&(pointer===location.pointer||pointer.startsWith(location.pointer+'/'))))continue;
         if(!locations.length)issue({resource,pointer},'migration.invariant.payload','An authored payload or extension lost its captured source owner','implementation');
         for(const location of locations){
-            const node=finalContext.docs.get(identifiers.get(location.resource)!)?.dataNode(location.pointer);
-            if(!node||sourceValueIdentity(finalContext.docs.get(identifiers.get(location.resource)!)!,location.pointer)!==expected)issue({resource,pointer},'migration.invariant.payload','An authored payload, default, enum or extension changed its exact value','implementation');
+            const output=relocation.coordinates.location(location),node=finalContext.docs.get(output.resource)?.dataNode(output.pointer);
+            if(!node||sourceValueIdentity(finalContext.docs.get(output.resource)!,output.pointer)!==expected)issue({resource,pointer},'migration.invariant.payload','An authored payload, default, enum or extension changed its exact value','implementation');
         }
     }
     if(problems.length)return {...common(),changes:[],outputs:[]};
@@ -893,7 +838,7 @@ export async function planMigration(input:MigrationInput) {
     for(const context of initialContexts){
         const root=context.graph.root,reopened=coldGraph(identifiers.get(root)!,coldResources());
         if(reopened.issues.length)issue({resource:root,pointer:''},'migration.reference.cold-reopen','The copied files and root identity mappings cannot reopen every captured dependency; a nested-resource relocation needs an additional mapping','implementation');
-        try{proveMigrationExamples(reopened,exampleOutputs,outputExampleResources);proveInlinedMigrationExamples(reopened,inlineExampleProofs);}
+        try{proveMigrationExamples(reopened,exampleOutputs,outputExampleResources);proveInlinedMigrationExamples(reopened,inlineExampleProofs);proveMigrationMarkdown(plannedMarkdown.filter(item=>item.namespace===identifiers.get(root)),[reopened],issue);}
         catch(error){refused(error,{resource:root,pointer:''});}
     }
     if(problems.length)return {...common(),changes:[],outputs:[]};
@@ -925,20 +870,20 @@ export async function planMigration(input:MigrationInput) {
     if(problems.length)return {...common(),changes:[],outputs:[]};
     let configuration:ReturnType<typeof migrationSecurityConfiguration>;
     try{configuration=migrationSecurityConfiguration(input.configuration,securityBindings,baseManifest,credentialHeaders,
-        {choices:alternativeChoices,bounds:alternativeBounds},configurationProjections);}
+        {choices:alternativeChoices,bounds:alternativeBounds},configurationProjections,configurationDoc);}
     catch(error){refused(error,{resource:input.root,pointer:''});return {...common(),changes:[],outputs:[]};}
-    const {manifest,manifestText,alternatives:configurationAlternatives}=configuration;
+    const {manifestText,alternatives:configurationAlternatives}=configuration;
     const configurationBindings=changedBindings.map(({root,before,after})=>({
         root,resource:before.resource,pointer:before.pointer+'/'+escape(before.keyword),before:before.value,after:after.value}));
     const outputs=outputResources.map(resource=>({path:[...paths].find(([id])=>identifiers.get(id)===resource.id)![1],id:resource.id,text:resource.text,hasBom:input.resources.find((source:Resource)=>identifiers.get(source.id)===resource.id)?.hasBom===true,identity:digest(resource.text)})).sort((a,b)=>a.path.localeCompare(b.path));
-    const changes=resources.map(resource=>{
-        const source=original.get(resource.id),createdFrom=createdResources.get(resource.id);
+    const changes=[...paths.keys()].map(resource=>{
+        const source=original.get(resource),createdFrom=createdResources.get(resource);
         if(!source&&!createdFrom)throw new SourceError('migration.resource.owner','A planned resource has no captured or derived owner');
-        const destination=identifiers.get(resource.id)!;
+        const destination=identifiers.get(resource)!;
         const output=outputResources.find(output=>output.id===destination);
         if(!output)throw new SourceError('migration.resource.output','A reviewed resource has no validated output');
-        return {resource:resource.id,destination,before:source?.text??'',after:output.text,...(createdFrom?{createdFrom}:{})};
+        return {resource,destination,before:source?.text??'',after:output.text,...(createdFrom?{createdFrom}:{})};
     });
     for(const decision of Object.keys(decisions))if(!accepted.has(decision))throw new SourceError('migration.decisions.stale','A supplied decision does not belong to this captured migration plan');
-    return {...common(),entry:paths.get(input.root),outputRoot,outputs,exampleOutputs,changes,manifest,manifestText,manifestIdentity:digest(manifestText),configurationBindings,configurationAlternatives,configurationProjections,identity:digest(JSON.stringify([migrationProducerVersion,input.snapshot,target,outputs,exampleOwnership,exampleOutputs,manifestText,decisions])),validation:{complete:true,family:target.family},invariants:{operations:'bijective-semantic-owners-method-and-effective-url',requests:'effective-url-serialization-security-and-media',references:'canonical-target-relocation',examples:'exact-cst-values-and-captured-wire-bytes'}};
+    return {...common(),entry:paths.get(input.root),outputRoot,outputs,exampleOutputs,changes,manifestText,manifestIdentity:digest(manifestText),configurationBindings,configurationAlternatives,configurationProjections,identity:digest(JSON.stringify([migrationProducerVersion,input.snapshot,target,outputs,exampleOwnership,exampleOutputs,manifestText,decisions])),validation:{complete:true,family:target.family},invariants:{operations:'bijective-semantic-owners-method-and-effective-url',requests:'effective-url-serialization-security-and-media',references:'canonical-target-relocation',examples:'exact-cst-values-and-captured-wire-bytes'}};
 }

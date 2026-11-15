@@ -1,3 +1,4 @@
+const YAML=require('yaml');
 const {createHash}=require('node:crypto');
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {planMigration}=require('./dist/migration.cjs'),{createGraph,analyse}=require('./dist/model.cjs');
@@ -147,8 +148,8 @@ module.exports=function register(group){
   input.configuration={id:'file:///named/busyapi.yaml',generation:8,text:'version: 1\nroots: [{name: api, path: api.yaml}]\ntests:\n- name: exact\n  operation: {entry: api, method: POST, path: /parts}\n  body: {mediaType: multipart/form-data, value: [{tag: 9007199254740993.00}, {tag: 雪}], partMediaTypes: {tag: application/json}, partHeaders: []}\n- name: empty\n  operation: {entry: api, method: POST, path: /parts}\n  body: {mediaType: multipart/form-data, value: []}\n- name: omitted\n  operation: {entry: api, method: POST, path: /parts}\n'};
   input.configuration.identity=createHash('sha256').update(input.configuration.text).digest('hex');
   const {result}=await review(input);assert(result.manifestText.includes('9007199254740993.00'));
-  assert.deepEqual(result.manifest.tests[0].body.partMediaTypes,{tag:'application/json'});assert.deepEqual(result.manifest.tests[0].body.partHeaders,[]);
-  assert.deepEqual(result.manifest.tests[1].body.value,{tag:[]});assert.equal(result.manifest.tests[2].body,undefined);
+  assert.deepEqual(YAML.parse(result.manifestText).tests[0].body.partMediaTypes,{tag:'application/json'});assert.deepEqual(YAML.parse(result.manifestText).tests[0].body.partHeaders,[]);
+  assert.deepEqual(YAML.parse(result.manifestText).tests[1].body.value,{tag:[]});assert.equal(YAML.parse(result.manifestText).tests[2].body,undefined);
   input.configuration.text=input.configuration.text.replace('[{tag: 9007199254740993.00}, {tag: 雪}]','[{tag: 雪}, {tag: 9007199254740993.00}]');
   input.configuration.identity=createHash('sha256').update(input.configuration.text).digest('hex');
   const refused=await planMigration(input);assert.equal(refused.complete,false);assert(refused.problems.some(problem=>problem.code==='migration.multipart.saved-proof'));

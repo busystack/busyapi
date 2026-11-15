@@ -33,6 +33,8 @@ export type PlanningOccurrence = Readonly<GraphTarget & {
 export const planningOccurrences=Symbol.for('busyapi-planning-occurrences');
 export type GraphScope = Readonly<GraphTarget & {
     base: string; resourcePointer: string; dialect: string|null; family: string; sourceKind?:string;
+    /** Equal URI strings can still have different relocation authority. */
+    baseOrigin:'document'|'schema';
     /** Primary meta-validation boundary. All intrinsic applicator parents are
      * retained separately by ReferenceGraph.schemaParentsOf(). */
     schemaParent?:string;
@@ -465,7 +467,7 @@ export class ReferenceGraph {
             this.register(this._identities, doc.id, target);
             this.register(this._identities, base, target);
             for (const alias of aliases.get(doc.id) ?? []) this.register(this._identities, resolveUri(alias, doc.id).href, target);
-            const scope = { ...target, base, resourcePointer: '', dialect: specification ? specification.schemaDialect : defaultDialect, family: documentFamily };
+            const scope = { ...target, base, baseOrigin:'document' as const,resourcePointer: '', dialect: specification ? specification.schemaDialect : defaultDialect, family: documentFamily };
             this.documentScopes.set(doc.id,scope);
             if(specification&&modernFamily(documentFamily)&&specification.schemaDialect===null)
                 this.issue({...target,pointer:'/jsonSchemaDialect'},'schema.dialect.malformed','A schema dialect declaration must be a URI string; no default dialect was selected',true,'error');
@@ -928,7 +930,7 @@ export class ReferenceGraph {
                     // Generic URL normalization does not establish this
                     // schema-specific equivalence. Keep authored text intact.
                     uri.hash = '';
-                    scope = { ...scope, base: uri.href, resourcePointer: pointer };
+                    scope = { ...scope, base: uri.href, baseOrigin:'schema',resourcePointer: pointer };
                     // The retrieval URI and an explicit root $id are aliases.
                     if (!pointer && this._identities.get(uri.href)?.every(t => same(t, target)))
                         this._identities.set(uri.href, [target]);

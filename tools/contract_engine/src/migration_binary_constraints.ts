@@ -1,4 +1,4 @@
-import {SourceError} from './document';
+import {SourceError,type SourceDocument} from './document';
 import {compare,decimal} from './exact_numbers';
 import type {SourcePlan} from './source_plan';
 import {universalNamePatterns} from './migration_schema_regex';
@@ -62,43 +62,37 @@ export function rawContainerLiteralUnchanged(value:Record<string,any>,path:reado
         (!Array.isArray(value.enum)||!value.enum.some(literal=>reaches(literal,path)));
 }
 
-export function projectRawConstraints(source:SourcePlan,pointer:string,value:Record<string,any>,retain:(field:string)=>void,equivalent?:string):void {
+export type RawConstraintProjection=Readonly<{
+    retained:readonly string[];omitted:readonly string[];assertions:readonly string[];
+}>;
+
+/** The preceding BinaryUses/scalar certificate establishes applicability.
+ * These are its original-field effects and exact target assertions, with no
+ * source mutation or generated conjunction coordinates. */
+export function rawConstraintProjection(document:SourceDocument,pointer:string,equivalent?:string):RawConstraintProjection {
+    const value=document.dataNode(pointer)!.value;
+    const retained:string[]=[],omitted:string[]=[],assertions:string[]=[];
+    const finish=():RawConstraintProjection=>Object.freeze({retained:Object.freeze(retained),omitted:Object.freeze(omitted),assertions:Object.freeze(assertions)});
     if(equivalent!==undefined){
-        // An exhaustive source certificate preserves the complete scalar
-        // intersection. Authored operands keep exact neutral literal owners;
-        // logical applications and their metadata remain in place.
         for(const field of ['type','nullable','minLength','maxLength','pattern','enum','const'])
-            if(Object.hasOwn(value,field))retain(field);
-        if(value.format==='binary')source.remove(pointer+'/format');
-        const at=pointer+'/allOf';if(!source.doc.dataNode(at))source.set(at,[]);
-        source.exact(at+'/'+source.doc.dataNode(at)!.children.size,equivalent);return;
+            if(Object.hasOwn(value,field))retained.push(field);
+        if(value.format==='binary')omitted.push('format');
+        assertions.push(equivalent);return finish();
     }
-    const append=(assertion:Record<string,unknown>)=>{
-        const at=pointer+'/allOf';
-        if(!source.doc.dataNode(at))source.set(at,[]);
-        source.set(at+'/'+source.doc.dataNode(at)!.children.size,assertion);
-    };
     const length=(maximum:bigint,negated=false)=>{
-        const at=pointer+'/allOf';if(!source.doc.dataNode(at))source.set(at,[]);
-        const branch=at+'/'+source.doc.dataNode(at)!.children.size;
-        source.set(branch,negated?{not:{}}:{});
-        source.exact(branch+(negated?'/not':'')+'/maxLength',maximum.toString());
+        const assertion='{"maxLength":'+maximum.toString()+'}';
+        assertions.push(negated?'{"not":'+assertion+'}':assertion);
     };
     if(Object.hasOwn(value,'type')){
-        const types=Array.isArray(value.type)?value.type:[value.type];
-        source.remove(pointer+'/type');
-        if(!types.includes('string'))append({not:{}});
+        const types=Array.isArray(value.type)?value.type:[value.type];omitted.push('type');
+        if(!types.includes('string'))assertions.push('{"not":{}}');
     }
-    if(['binary','byte'].includes(value.format))source.remove(pointer+'/format');
-    // nullable cannot add a JSON null alternative at an occurrence whose
-    // decoder always supplies octets. Other JSON occurrences keep this field.
-    source.remove(pointer+'/nullable');
+    if(['binary','byte'].includes(value.format))omitted.push('format');
+    // A decoder that always supplies octets cannot add a JSON null alternative.
+    omitted.push('nullable');
     if(Object.hasOwn(value,'minLength')){
-        const raw=source.doc.dataJson(pointer+'/minLength'),bound=decimal(raw);
-        retain('minLength');
+        const bound=decimal(document.dataJson(pointer+'/minLength'));retained.push('minLength');
         if(compare(bound,decimal('0'))>0){
-            // JSON Schema length bounds are integers. Build the predecessor
-            // using the exact CST lexeme, never a rounded JavaScript number.
             if(bound.exponent<0n||bound.exponent>4096n)throw new SourceError('limit.migration.binary','The exact predecessor of the raw length bound exceeds the bounded arithmetic certificate');
             length(bound.coefficient*10n**bound.exponent-1n,true);
         }
@@ -109,14 +103,25 @@ export function projectRawConstraints(source:SourcePlan,pointer:string,value:Rec
             if(bounds.minimum>0n)length(bounds.minimum-1n,true);
             if(bounds.maximum!==undefined)length(bounds.maximum);
         }
-        retain('pattern');
+        retained.push('pattern');
     }
     for(const name of ['enum','const'])if(Object.hasOwn(value,name)){
         const literals=name==='enum'?value.enum:[value.const];
-        // Non-string JSON literals and strings outside the octet alphabet
-        // never equal a legacy raw value. The remaining empty string has an
-        // exact byte-domain spelling; nonempty octet literals were refused.
-        append(literals.includes('')?{maxLength:0}:{not:{}});
-        retain(name);
+        // The source certificate refused nonempty octet literals. Other JSON
+        // literals never equal raw octets; the empty string means zero octets.
+        assertions.push(literals.includes('')?'{"maxLength":0}':'{"not":{}}');retained.push(name);
     }
+    return finish();
+}
+
+/** Transitional source writer consumes the same certified effects. The final
+ * occurrence compiler assigns conjunction membership without this adapter. */
+export function projectRawConstraints(source:SourcePlan,pointer:string,captured:SourceDocument,capturedPointer:string,
+    retain:(field:string)=>void,equivalent?:string):void {
+    const projection=rawConstraintProjection(captured,capturedPointer,equivalent);
+    for(const field of projection.omitted)source.remove(pointer+'/'+field);
+    for(const field of projection.retained)retain(field);
+    if(!projection.assertions.length)return;
+    const at=pointer+'/allOf';if(!source.doc.dataNode(at))source.set(at,[]);
+    for(const assertion of projection.assertions)source.exact(at+'/'+source.doc.dataNode(at)!.children.size,assertion);
 }

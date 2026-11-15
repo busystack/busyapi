@@ -85,12 +85,12 @@ export class BinaryUses {
             }
         }
     }
-    async prepare():Promise<void>{
+    async prepare(scopes:Iterable<GraphScope>=migrationScopes(this.contexts)):Promise<void>{
         const uses:BinaryUse[]=[];
         // Conversion visits every captured entry. Private consumers of a
         // secondary API need certificates even when the primary entry reaches
         // only one unrelated schema in that same physical document.
-        for(const scope of migrationScopes(this.contexts))if(scope.kind==='schema')uses.push(...this.inspect(scope).filter(rawBinaryUse));
+        for(const scope of scopes)if(scope.kind==='schema')uses.push(...this.inspect(scope).filter(rawBinaryUse));
         await this.constraints.prepare(uses);
     }
     rawCompatible(use:Use,family:string):boolean {
@@ -249,6 +249,45 @@ export function binaryUseRepresentation(use:Use):'raw'|'data'|'unknown' {
 }
 export const rawBinaryUse=(use:Use)=>binaryUseRepresentation(use)==='raw';
 
+/** Original occurrence evidence survives independently of source projection.
+ * Guard and literal emission remains a separate caller responsibility. */
+export type MigrationBinaryRepresentation=Readonly<{
+    context:ReferenceGraph;scope:GraphScope;
+    uses:readonly BinaryUse[];rawUses:readonly BinaryUse[];
+    hasData:boolean;hasUnknown:boolean;hasRawBody:boolean;
+    rawCompatible:boolean|undefined;scalarEquivalent:string|undefined;
+    originalRaw:boolean;
+}>;
+export function migrationBinaryRepresentation(analysis:BinaryUses,context:ReferenceGraph,scope:GraphScope,
+    to:string):MigrationBinaryRepresentation {
+    const captured=context.docs.get(scope.resource)!.dataNode(scope.pointer)!.value,from=scope.family;
+    const value=captured!==null&&typeof captured==='object'&&!Array.isArray(captured)?captured:undefined;
+    const uses=from==='2.0'&&to==='3.0'&&value?.type!=='file'?[]:analysis.inspect(scope);
+    const rawUses:BinaryUse[]=[];
+    let hasData=false,hasUnknown=false,hasRawBody=false;
+    for(const use of uses){
+        const representation=binaryUseRepresentation(use);
+        if(representation==='raw'){rawUses.push(use);if(use.kind==='body')hasRawBody=true;}
+        else if(representation==='data')hasData=true;
+        else hasUnknown=true;
+    }
+    const allRaw=rawUses.length>0&&rawUses.length===uses.length;
+    let rawCompatible:boolean|undefined,scalarEquivalent:string|undefined;
+    if(value&&from==='2.0'&&to==='3.0'&&value.type==='file')
+        rawCompatible=uses.length>0&&uses.every(use=>rawBinaryUse(use)&&analysis.rawCompatible(use,from));
+    else if(value&&(from==='2.0'||from==='3.0')&&modernFamily(to)&&
+        !(from==='2.0'&&value.type==='file')&&value.format!=='byte'&&rawUses.length&&
+        (['type','minLength','pattern','enum','const'].some(name=>Object.hasOwn(value,name))||value.format==='binary')){
+        scalarEquivalent=analysis.constraints.scalar(scope);
+        if(!(rawConstraintBlocker(value)&&scalarEquivalent===undefined)&&allRaw)
+            rawCompatible=uses.every(use=>analysis.rawCompatible(use,from));
+    }else if(value&&modernFamily(from)&&(to==='3.0'||to==='2.0')&&allRaw&&
+        (rawUses.some(use=>use.kind==='part')||['type','format','minLength','pattern','enum','const','contentMediaType','contentEncoding'].some(name=>Object.hasOwn(value,name))))
+        rawCompatible=rawUses.every(use=>analysis.rawCompatible(use,from));
+    return Object.freeze({context,scope,uses:Object.freeze(uses),rawUses:Object.freeze(rawUses),
+        hasData,hasUnknown,hasRawBody,rawCompatible,scalarEquivalent,originalRaw:modernFamily(from)&&allRaw});
+}
+
 /** OAS 3.0.4 §4.4.2 / 3.1.2 §§4.4.2–4.4.2.1. Encoded strings retain
  * their type and base64 spelling. Raw leaves are outside JSON types in modern
  * OAS; only proved raw occurrences can lose the legacy octet-string type.
@@ -271,22 +310,22 @@ export async function migrateBinarySchemas(graph:ReferenceGraph,sources:Map<stri
         if(pointer===undefined)continue;
         const field=(name:string)=>({...scope,pointer:scope.pointer+'/'+escape(name)});
         const fail=(name:string,message:string,reason:'implementation'|'unavailable-proof'|'target-representation'|'source-incomplete'='unavailable-proof')=>issue(field(name),'migration.schema.binary-context',message,reason);
+        const representation=migrationBinaryRepresentation(uses,context,scope,to);
         if(from==='2.0'&&to==='3.0'){
             if(value.type==='file'){
-                const contexts=uses.inspect(scope);
-                if(!contexts.length||contexts.some(use=>!rawBinaryUse(use)||!uses.rawCompatible(use,from)))
+                if(!representation.rawCompatible)
                     fail('type','Swagger file bypasses data decoding; every occurrence needs captured raw-media evidence to preserve arbitrary entity bytes',
-                        contexts.some(use=>binaryUseRepresentation(use)==='data')?'target-representation':'unavailable-proof');
+                        representation.hasData?'target-representation':'unavailable-proof');
                 else if(Object.hasOwn(value,'format'))owners.retainLiteralValue(field('format'),source,pointer+'/format','file_format');
             }
             continue;
         }
         if((from==='2.0'||from==='3.0')&&modernFamily(to)){
-            const contexts=uses.inspect(scope),raw=contexts.filter(rawBinaryUse);
+            const contexts=representation.uses,raw=representation.rawUses;
             if(from==='2.0'&&value.type==='file'){
                 if(!contexts.length||raw.length!==contexts.length){
                     fail('type','Swagger file bypasses data decoding; every target occurrence needs a captured raw-media binding to preserve arbitrary entity bytes',
-                        contexts.some(use=>binaryUseRepresentation(use)==='data')?'target-representation':'unavailable-proof');continue;
+                        representation.hasData?'target-representation':'unavailable-proof');continue;
                 }
                 // Swagger file has no internal data model. Its permitted fields
                 // contain metadata, not string assertions (§6.4.12). Its format
@@ -295,7 +334,7 @@ export async function migrateBinarySchemas(graph:ReferenceGraph,sources:Map<stri
                 source.remove(pointer+'/type');source.remove(pointer+'/format');continue;
             }
             if(value.format==='byte'){
-                if(contexts.some(use=>binaryUseRepresentation(use)==='unknown'||use.kind==='body'&&rawBinaryUse(use))){
+                if(representation.hasUnknown||representation.hasRawBody){
                     fail('format','A whole encoded binary body needs its media-aware encoded-string interpretation before conversion');continue;
                 }
                 source.remove(pointer+'/format');source.set(pointer+'/contentEncoding','base64');continue;
@@ -303,12 +342,12 @@ export async function migrateBinarySchemas(graph:ReferenceGraph,sources:Map<stri
             const sensitive=['type','minLength','pattern','enum','const'].some(name=>Object.hasOwn(value,name))||value.format==='binary';
             if(!sensitive)continue;
             if(!raw.length){
-                if(value.format==='binary'&&(!contexts.length||contexts.some(use=>binaryUseRepresentation(use)==='unknown')))
+                if(value.format==='binary'&&(!contexts.length||representation.hasUnknown))
                     fail('format','The binary schema needs a captured concrete raw or modeled-data media binding');
                 continue;
             }
             const blocker=rawConstraintBlocker(value);
-            const equivalent=uses.constraints.scalar(scope);
+            const equivalent=representation.scalarEquivalent;
             if(blocker&&equivalent===undefined){
                 issue(field(blocker),'migration.schema.binary-constraint',
                     blocker==='pattern'?'No length-language or redundant-constraint certificate establishes this octet-string pattern; the target has no direct raw-byte pattern assertion':
@@ -317,21 +356,21 @@ export async function migrateBinarySchemas(graph:ReferenceGraph,sources:Map<stri
             if(raw.length!==contexts.length){
                 fail('format','This raw/data occurrence still needs independent schema ownership for its applicable assertions');continue;
             }
-            if(!contexts.every(use=>uses.rawCompatible(use,from))){
+            if(!representation.rawCompatible){
                 fail('format','A containing literal assertion or referenced constraint lacks a complete raw-instance mapping');continue;
             }
-            projectRawConstraints(source,pointer,value,name=>owners.retainLiteralValue(
+            projectRawConstraints(source,pointer,context.docs.get(scope.resource)!,scope.pointer,name=>owners.retainLiteralValue(
                 {...scope,pointer:scope.pointer+'/'+name},source,pointer+'/'+name,'binary_constraint'),equivalent);continue;
         }
         if(from==='2.0'||from==='3.0')continue;
-        const capturedUses=uses.inspect(scope),rawUses=capturedUses.filter(rawBinaryUse);
-        if(rawUses.length&&rawUses.length===capturedUses.length)rawScopes.add(JSON.stringify([scope.resource,scope.pointer]));
+        const capturedUses=representation.uses,rawUses=representation.rawUses;
+        if(representation.originalRaw)rawScopes.add(JSON.stringify([scope.resource,scope.pointer]));
         const rawSensitive=rawUses.some(use=>use.kind==='part')||['type','format','minLength','pattern','enum','const','contentMediaType','contentEncoding'].some(name=>Object.hasOwn(value,name));
         if(rawUses.length&&rawSensitive){
             if(rawUses.length!==capturedUses.length){
                 fail('type','Modern raw and JSON consumers still need independent schema owners before lowering');continue;
             }
-            if(!rawUses.every(use=>uses.rawCompatible(use,from))){
+            if(!representation.rawCompatible){
                 fail('type','Containing literal equality needs a complete raw/data projection before lowering');continue;
             }
             if(Object.hasOwn(value,'contentEncoding'))
@@ -374,7 +413,7 @@ export async function migrateBinarySchemas(graph:ReferenceGraph,sources:Map<stri
         const encoded=value.contentEncoding==='base64';
         if(Object.hasOwn(value,'contentEncoding')&&!encoded)continue;
         if(!encoded&&!Object.hasOwn(value,'contentMediaType'))continue;
-        const binaryContexts=uses.inspect(scope);
+        const binaryContexts=representation.uses;
         if(encoded){
             if(value.format==='binary'){
                 fail('format','The legacy binary format would activate an octet transfer alongside base64; no single faithful encoding binds both annotations','target-representation');continue;
@@ -387,7 +426,7 @@ export async function migrateBinarySchemas(graph:ReferenceGraph,sources:Map<stri
                 const branch=at+'/'+source.doc.dataNode(at)!.children.size;
                 source.set(branch,{});source.move(pointer+'/format',branch+'/format');
             }
-            if(binaryContexts.some(use=>binaryUseRepresentation(use)==='unknown'||use.kind==='body'&&rawBinaryUse(use))){
+            if(representation.hasUnknown||representation.hasRawBody){
                 fail('contentEncoding','A whole encoded binary body needs its captured string/media representation before lowering');continue;
             }
             source.remove(pointer+'/contentEncoding');source.set(pointer+'/format','byte');

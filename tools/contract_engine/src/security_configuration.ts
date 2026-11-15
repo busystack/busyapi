@@ -16,9 +16,9 @@ export function capturedConfiguration(value:unknown):Resource {
 
 /** Reserve existing environment spellings without reading credential stores.
  * A fresh component alias must not adopt another binding's settings. */
-export function securityConfigurationNames(value:unknown):ReadonlySet<string> {
+export function securityConfigurationNames(value:unknown,capturedDocument?:SourceDocument):ReadonlySet<string> {
     if(value===undefined||value===null)return new Set();
-    const captured=capturedConfiguration(value),doc=new SourceDocument(captured.text,captured.id,true),names=new Set<string>();
+    const captured=capturedConfiguration(value),doc=capturedDocument??new SourceDocument(captured.text,captured.id,true),names=new Set<string>();
     for(const environment of doc.dataNode('/environments')?.children.values()??[])
         for(const name of doc.dataNode(environment.pointer+'/authentication/schemes')?.children.keys()??[])names.add(name);
     return names;

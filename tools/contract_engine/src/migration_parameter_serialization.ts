@@ -1,3 +1,4 @@
+import {emitMigrationSequence} from './migration_emission';
 import {escape,SourceDocument,SourceError} from './document';
 import type {ExternalExampleResourcePacket} from './external_examples';
 import {pointerFragment,type GraphScope,type ReferenceGraph} from './reference_graph';
@@ -534,14 +535,8 @@ function expandQueryUses(graphs:readonly ReferenceGraph[],owners:MigrationSchema
    // Append fresh reference slots after all captured members. Their synthetic
    // coordinates cannot replace an earlier member's moved reference origin.
    // Runtime field order comes from selections, independently of list order.
-   source.expandArray(location.pointer,[...originals,...additional],(pointer,output)=>{
-    if(!output)return;
-    for(const locations of source.originSets())for(const at of [...locations])if(at===pointer||at.startsWith(pointer+'/'))locations.delete(at);
-    source.set(pointer,{$ref:output.resource+pointerFragment(output.pointer)});
-    // Ordinary stage/reference relocation must also see these generated edges,
-    // including components/parameters -> Swagger's parameters container.
-    for(const at of [pointer,pointer+'/$ref'])source.origins.set(at,new Set([at]));
-   });
+   emitMigrationSequence(source,location.pointer,[...originals,...additional].map(({sourcePointer,value})=>({sourcePointer,
+    ...(value?{reference:{$ref:value.resource+pointerFragment(value.pointer)}}:{})})));
   }
  }
 }

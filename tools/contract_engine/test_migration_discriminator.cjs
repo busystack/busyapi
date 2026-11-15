@@ -60,7 +60,14 @@ test(`Swagger ${format} ${mode} -> ${targetVersion} specializes dispatch without
  assert.equal(before[0],true);assert.equal(before[1],true);assert.equal(before[2],false);assert.equal(before[3],false);assert.equal(before[4],true);assert.equal(before[5],false);assert.equal(before[6],false);assert.equal(before[11],true);assert.equal(before[12],false);assert.equal(before[13],false);
  assert.equal(before[14],mode==='permissive');
  const graph=createGraph(output).graph,schemas=graph.docs.get(output.root).dataNode('/components/schemas').value;
- assert(Object.keys(schemas).some(name=>name.startsWith('_migrated_selection_')));
+ const dispatchBindings=graph.references.filter(reference=>reference.connection==='discriminator'&&reference.resolution==='resolved');
+ assert(dispatchBindings.length>0,'Captured model names must have actual delivered Schema bindings');
+ for(const binding of dispatchBindings){
+  const owner=binding.pointer.slice(0,-'/discriminator/mapping'.length);
+  const choices=graph.references.filter(reference=>reference.kind==='schema'&&reference.resource===binding.resource&&reference.pointer.startsWith(owner+'/anyOf/'));
+  assert(choices.some(choice=>choice.targetResource===binding.targetResource&&choice.targetPointer===binding.targetPointer),
+   'Each discriminator name must select a Schema explicitly present in the owning composition');
+ }
  assert(graph.references.every(value=>value.resolution==='resolved'));assert(plan.outputs.some(value=>value.text.includes('9007199254740993.00')));
  for(const scope of graph.scopesFor('schema')){
   const value=graph.docs.get(scope.resource).dataNode(scope.pointer).value;

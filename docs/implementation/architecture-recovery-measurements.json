@@ -426,5 +426,26 @@
     "completedSaveHistoryReopen": false,
     "causeEstablished": false,
     "diagnostics": "build/diagnostics/architecture-20261115/native-486fa51"
+  },
+  "conversionPublication": {
+    "scope": "Frozen original-capture Swagger route with final layout and exact Requirement-field origin correction. Later modern-family and schema-composer work is excluded.",
+    "sourceIdentity": "c2da12dc48627d9e7f62593f3c6ac6048d8cad0f4d73eccc0bcba789d3eb296a",
+    "existingCoreCases": 5,
+    "coreExitCode": 0,
+    "elapsedSeconds": 17.460656655021012,
+    "covered": [
+      "Actual multipart HTTP values for Swagger 2.0 to OpenAPI 3.0.4",
+      "YAML and JSON review/publication with original bytes, unsaved buffers, BOM and cold reopen",
+      "Cross-file publication and independently reopened identities",
+      "Fresh installed CLI exact reviewed-identity authorization",
+      "Additional Swagger 2.0 to 3.2.1 CLI publication, relocated project, hidden original inputs, then direct native file checking without manifest aliases"
+    ],
+    "capturedSourceGuard": true,
+    "actualFourWorkerAndCliGuard": true,
+    "packageConfigGuard": true,
+    "precedingFailure": "Two original Core cases correctly rejected a missing implicit Key Requirement origin. The final member now retains that original typed field origin; output bytes and the final connection proof are unchanged. The preceding failure logs are retained.",
+    "completeCurrentConversionQualified": false,
+    "nativeOrReleaseQualified": false,
+    "diagnostics": "build/diagnostics/architecture-20261115/conversion-publication"
   }
 }

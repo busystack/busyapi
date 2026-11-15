@@ -4,6 +4,7 @@ import type {GraphScope,ReferenceGraph} from './reference_graph';
 import {SchemaSampleCandidates,type SchemaSample,type SchemaSampleLocation,type SchemaSampleSource} from './schema_sample_candidates';
 import {evaluateSchemas,schemaProducer} from './schema_evaluation';
 import type {MigrationInput} from './migration';
+import type {DocumentContext} from './migration_documents';
 
 export type DiscriminatorFallbackCandidate=Readonly<{
     parent:GraphScope;
@@ -84,8 +85,9 @@ export class MigrationDiscriminatorSamples {
  * metadata, not failed schema assertions. Account for only those exact findings
  * while proving candidates. All other incompleteness blocks selection, and the
  * final migration still requires full target validation after the decisions. */
-export async function proveDiscriminatorFallbacks(input:MigrationInput,graph:ReferenceGraph,
+export async function proveDiscriminatorFallbacks(input:MigrationInput,context:DocumentContext,
     candidates:readonly DiscriminatorFallbackCandidate[]):Promise<ReadonlySet<DiscriminatorFallbackCandidate>> {
+    const {graph}=context;
     const pending=new Set(graph.scopesFor('schema').filter(scope=>{
         const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
         return scope.family==='3.2'&&typeof value?.discriminator?.propertyName==='string'&&value.discriminator.defaultMapping===undefined;
@@ -102,7 +104,7 @@ export async function proveDiscriminatorFallbacks(input:MigrationInput,graph:Ref
             schema:{resource:schema.resource,pointer:schema.pointer},
         });
     }
-    const checked=await evaluateSchemas({...input,runtimeInstances});
+    const checked=await evaluateSchemas({...input,root:graph.root,runtimeInstances},undefined,context);
     const pendingFinding=(finding:unknown)=>record(finding)&&
         typeof finding.code==='string'&&['discriminator.default-mapping.required','discriminator.required.incomplete'].includes(finding.code)&&
         typeof finding.resource==='string'&&typeof finding.pointer==='string'&&pending.has(key({resource:finding.resource,pointer:finding.pointer}));

@@ -1,14 +1,15 @@
 import type {GraphScope,ReferenceGraph} from './reference_graph';
 import {SourcePlan,type SourceLocation} from './source_plan';
 import type {MigrationIssue} from './migration_schema';
-import {escape,SourceError} from './document';
-import {downgradeFormBody} from './migration_form_downgrade';
+import {escape,SourceError,RawJsonValue} from './document';
+import {planDowngradeFormBody,type MigrationFormBodyPlan} from './migration_form_downgrade';
+import type {MigrationFlatPlan} from './migration_flat_items';
+import {capturedMigrationSyntax,migrationMappingSyntax,migrationArraySyntax,emitMigrationFields,type MigrationFieldPlan} from './migration_emission';
 import {formBinding} from './form_semantics';
 import {isNativeFamily,modernFamily} from './specification';
-import {securityFlowOrder} from './security_requirements';
 import {MigrationSchemaOwners} from './migration_schema_owners';
-import {materializeFlatSchema} from './migration_flat_items';
-import {commonMediaSchema,retainFormHeaderOwners,inactiveMigrationHeader} from './migration_media_schema';
+import {planFlatSchema} from './migration_flat_items';
+import {commonMediaSchema,planRetainFormHeaderOwners,inactiveMigrationHeader} from './migration_media_schema';
 import {SwaggerObjectMetadata,type MigrationInlineExamples} from './migration_object_metadata';
 import {migrationScopes,migrationReferences} from './migration_documents';
 import {migrationOperationUses} from './migration_operation_contexts';
@@ -45,25 +46,6 @@ function retainMediaAlternatives(source:SourcePlan,pointer:string,media:readonly
     }
 }
 
-function retireFormBody(source:SourcePlan,pointer:string):void {
-    if(pointer)source.remove(pointer);
-    else {
-        source.set('',{});
-        for(const locations of source.originSets())locations.clear();
-    }
-}
-
-function retainFormBodyHistory(source:SourcePlan,pointer:string,scope:GraphScope,owners:MigrationSchemaOwners,context?:ReferenceGraph):void {
-    if(pointer){owners.retainNativeHistory(scope,source,pointer,'form_body',context);return;}
-    const retained=owners.reserveSchema(scope,'form_body');
-    retained.source.copy(source,'',retained.location.pointer+'/x-busyapi-retained-value',true);
-    // A fragment-root reference also becomes literal history. Keep its exact
-    // locator spelling out of later typed-edge repair.
-    if(typeof source.doc.dataNode('')?.value?.$ref==='string')for(const locations of retained.source.originSets())
-        locations.delete(retained.location.pointer+'/x-busyapi-retained-value/$ref');
-    retireFormBody(source,'');
-}
-
 /** Evaluate actual target representation. A simple 3.x API can be faithfully
  * represented in Swagger; newer-only constructs receive located blockers. */
 export function downgradeSwagger(graph:ReferenceGraph,sources:Map<string,SourcePlan>,families:readonly string[],issue:MigrationIssue,
@@ -80,43 +62,109 @@ export function downgradeSwagger(graph:ReferenceGraph,sources:Map<string,SourceP
     };
     // Snapshot examples before a different role consumes their original owner.
     for(const context of contexts)forContext(context);
-    // Capture and relocate every operation's body before processing reusable
-    // definitions. A form Request Body reference expands to several Parameters;
-    // it cannot survive as a reference to one misleading body Parameter.
-    const formUses=new Map<string,{source:SourcePlan;pointer:string}[]>(),preparedOperations=new Set<string>();
+    // Form consumers are qualified against captured bodies. Their actual
+    // final Parameters members and retained definitions are emitted together;
+    // a RequestBody never occupies a temporary Parameter slot.
+    const formFields:MigrationFieldPlan[]=[],retainedForms=new Set<string>(),preparedOperations=new Set<string>(),formPlans=new Map<string,MigrationFormBodyPlan|undefined>();
+    const retainForm=(context:ReferenceGraph,scope:GraphScope)=>{
+        const source=sources.get(scope.resource)!,pointer=source.current(scope.pointer);if(pointer===undefined)return;
+        const id=scope.resource+'#'+scope.pointer;if(retainedForms.has(id))return;retainedForms.add(id);
+        formFields.push({kind:'retain',source:{resource:source.doc.id,pointer},origin:scope,label:'form_body',context,captured:context.docs.get(scope.resource)!});
+    };
     for(const context of contexts)for(const operation of migrationOperationUses(context)){
         const scope=operation.source;if(!converting.has(scope.family))continue;
         const id=scope.resource+'#'+scope.pointer;if(preparedOperations.has(id))continue;preparedOperations.add(id);
         const source=sources.get(scope.resource)!,pointer=source.current(scope.pointer),body=source.current(scope.pointer+'/requestBody');
         if(pointer===undefined||body===undefined)continue;
-        if(!source.doc.dataNode(pointer+'/parameters'))source.set(pointer+'/parameters',[]);
-        const destination=pointer+'/parameters/'+source.doc.node(pointer+'/parameters').children.size;
-        source.move(body,destination);
-        let request=context.scopeAs(scope.resource,scope.pointer+'/requestBody','request-body');const seen=new Set<string>();
+        let request=context.scopeAs(scope.resource,scope.pointer+'/requestBody','request-body');const seen=new Set<string>(),chain:GraphScope[]=[];
         while(request){
             const id=request.resource+'#'+request.pointer;
             if(seen.has(id)||seen.size>=128){issue(request,'migration.body.reference','The body reference chain has no bounded concrete owner','source-incomplete');request=undefined;break;}
-            seen.add(id);const value=graph.docs.get(request.resource)!.dataNode(request.pointer)?.value;
+            seen.add(id);chain.push(request);const value=context.docs.get(request.resource)!.dataNode(request.pointer)?.value;
             if(typeof value?.$ref!=='string')break;
             const ref=context.referenceAs(request.resource,request.pointer,'$ref','request-body');
             request=ref?.resolution==='resolved'?context.scopeAs(ref.targetResource!,ref.targetPointer!,'request-body'):undefined;
         }
         if(!request)continue;
-        const value=graph.docs.get(request.resource)!.dataNode(request.pointer)!.value;
-        if(value?.content)source.set(pointer+'/consumes',Object.keys(value.content));
-        if(Object.keys(value?.content??{}).some(media=>formBinding(scope.family as '3.0'|'3.1'|'3.2',media)!==undefined)){
-            const id=request.resource+'#'+request.pointer,uses=formUses.get(id)??[];
-            if(!uses.some(use=>use.source===source&&use.pointer===destination))uses.push({source,pointer:destination});
-            formUses.set(id,uses);
+        const value=context.docs.get(request.resource)!.dataNode(request.pointer)!.value,media=Object.keys(value?.content??{});
+        if(media.some(name=>formBinding(scope.family as '3.0'|'3.1'|'3.2',name)!==undefined)){
+            if(media.some(name=>!['application/x-www-form-urlencoded','multipart/form-data'].includes(name.split(';')[0].trim().toLowerCase()))){issue(request,'migration.body.form-media','Swagger cannot combine a body parameter and formData parameters or describe generic multipart field framing','target-representation');continue;}
+            const terminal=sources.get(request.resource)!,at=terminal.current(request.pointer);if(at===undefined)continue;
+            const identity=JSON.stringify([context.root,request.resource,request.pointer,request.family,request.dialect,request.base]);
+            if(!formPlans.has(identity)){
+                const plan=planDowngradeFormBody(context,terminal,request,at,media[0],issue,owners,sources);
+                formPlans.set(identity,plan);if(plan)formFields.push(...plan.fields);
+            }
+            const plan=formPlans.get(identity);if(!plan)continue;
+            for(const owner of chain)retainForm(context,owner);
+            const members=[...source.doc.dataNode(pointer+'/parameters')?.children.values()??[]].map(member=>capturedMigrationSyntax(source.doc,member.pointer));
+            const flat=(schema:MigrationFlatPlan,output:SourceLocation):ReadonlyMap<string,unknown>=>{
+                const fields=new Map<string,unknown>();
+                for(const [name,value]of schema.fields){
+                    if('raw'in value)fields.set(name,new RawJsonValue(value.raw));
+                    else {
+                        const captured=sources.get(value.source.resource)!.doc;
+                        fields.set(name,capturedMigrationSyntax(captured,value.source.pointer));
+                        formFields.push({kind:'copy',source:value.source,output:{...output,pointer:output.pointer+'/'+escape(name)},emit:false});
+                    }
+                }
+                if(schema.items)fields.set('items',migrationMappingSyntax(flat(schema.items,{...output,pointer:output.pointer+'/items'}),source.doc.format,source.doc.newline));
+                return fields;
+            };
+            for(const parameter of plan.parameters){
+                const output={resource:source.doc.id,pointer:pointer+'/parameters/'+members.length};
+                const fields=new Map<string,unknown>([
+                    ['name',parameter.name],['in','formData'],['required',parameter.required],
+                ]);
+                // The flat compiler owns exact numeric tokens and copied
+                // assertion metadata; no JS-number reconstruction occurs.
+                for(const [name,value]of flat(parameter.schema,output))fields.set(name,value);
+                if(parameter.allowEmptyValue!==undefined)fields.set('allowEmptyValue',parameter.allowEmptyValue);
+                if(parameter.collectionFormat!==undefined)fields.set('collectionFormat',parameter.collectionFormat);
+                members.push(migrationMappingSyntax(fields,source.doc.format,source.doc.newline));
+            }
+            formFields.push({kind:'value',source:{resource:source.doc.id,pointer:pointer+'/parameters'},value:migrationArraySyntax(members,source.doc.format,source.doc.newline)},
+                {kind:'value',source:{resource:source.doc.id,pointer:pointer+'/consumes'},value:media});
+            continue;
         }
+        // Other body representations still use their existing native route.
+        if(!source.doc.dataNode(pointer+'/parameters'))source.set(pointer+'/parameters',[]);
+        const destination=pointer+'/parameters/'+source.doc.node(pointer+'/parameters').children.size;
+        source.move(body,destination);if(value?.content)source.set(pointer+'/consumes',media);
     }
-    const expandedForms=new Set<string>();
+    // Uninvoked reusable form bodies still retain their exact definition,
+    // independent schemas and ignored Header uses. They create no operation
+    // and require no invented flat field group.
+    for(const scope of scopes)if(scope.kind==='request-body'&&converting.has(scope.family)&&!retainedForms.has(scope.resource+'#'+scope.pointer)){
+        const context=owners.contextOf(scope)??primary,chain:GraphScope[]=[],seen=new Set<string>();let terminal:GraphScope|undefined=scope;
+        while(terminal){
+            const id=terminal.resource+'#'+terminal.pointer;if(seen.has(id)||seen.size>=128){terminal=undefined;break;}seen.add(id);chain.push(terminal);
+            const value=context.docs.get(terminal.resource)!.dataNode(terminal.pointer)?.value;if(typeof value?.$ref!=='string')break;
+            const edge=context.referenceAs(terminal.resource,terminal.pointer,'$ref','request-body');
+            terminal=edge?.resolution==='resolved'?context.scopeAs(edge.targetResource!,edge.targetPointer!,'request-body'):undefined;
+        }
+        if(!terminal)continue;
+        const value=context.docs.get(terminal.resource)!.dataNode(terminal.pointer)?.value,media=Object.keys(value?.content??{});
+        if(!media.some(name=>formBinding(terminal!.family as '3.0'|'3.1'|'3.2',name)!==undefined))continue;
+        if(media.some(name=>!['application/x-www-form-urlencoded','multipart/form-data'].includes(name.split(';')[0].trim().toLowerCase()))){issue(terminal,'migration.body.form-media','Swagger cannot combine a body parameter and formData parameters or describe generic multipart field framing','target-representation');continue;}
+        if(!retainedForms.has(terminal.resource+'#'+terminal.pointer)){
+            const source=sources.get(terminal.resource)!,pointer=source.current(terminal.pointer);if(pointer===undefined)continue;
+            formFields.push(...planRetainFormHeaderOwners(context,owners,source,terminal,pointer));
+            for(const name of media){const at=pointer+'/content/'+escape(name)+'/schema',schema=owners.capturedSchema({resource:terminal.resource,pointer:at});
+                if(schema)formFields.push({kind:'preserve',source:{resource:source.doc.id,pointer:at},scope:schema,context:owners.contextOf(schema)??context,layout:'array-item',label:'reusable_form_schema'});
+            }
+        }
+        for(const owner of chain)retainForm(context,owner);
+    }
+    emitMigrationFields(formFields,sources,owners);
+    const flatFields:MigrationFieldPlan[]=[];
     for(const scope of scopes){
+        if(scope.kind==='request-body'&&retainedForms.has(scope.resource+'#'+scope.pointer))continue;
         if(!converting.has(scope.family))continue;
         // Schema conversion owns schema occurrences and their containers.
         // Resolving their duplicated projection coordinates here would reject
         // sound branch expansions even though no object rewrite uses them.
-        if(!['parameter','header','request-body','operation','response','security','path-item'].includes(scope.kind))continue;
+        if(!['parameter','header','request-body','operation','response','path-item'].includes(scope.kind))continue;
         const context=owners.contextOf(scope)??primary;
         const graph=context;
         const annotations=forContext(context);
@@ -130,7 +178,7 @@ export function downgradeSwagger(graph:ReferenceGraph,sources:Map<string,SourceP
         const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)!.value;
         if(scope.kind==='parameter'||scope.kind==='header'){
             if(scope.kind==='header'&&inactiveMigrationHeader(graph,scope)&&!headerTargets.has(JSON.stringify([scope.resource,scope.pointer]))){
-                annotations.ignoredHeader(scope,source,pointer);continue;
+                flatFields.push(...annotations.planIgnoredHeader(scope));continue;
             }
             let declaration=value,schemaOwner=scope;
             if(typeof value?.$ref==='string'){
@@ -143,85 +191,89 @@ export function downgradeSwagger(graph:ReferenceGraph,sources:Map<string,SourceP
                     target=ref?.resolution==='resolved'?graph.scopeAs(ref.targetResource!,ref.targetPointer!,'header'):undefined;
                 }
                 if(!target){issue(scope,'migration.header.reference','The captured Header chain has no bounded concrete target','source-incomplete');continue;}
-                const material=owners.uniqueLocation(target);
-                owners.materializeNativeUse(scope,source,pointer,material.source,material.location.pointer);
                 declaration=graph.docs.get(target.resource)!.dataNode(target.pointer)!.value;schemaOwner=target;
+                // Ignored Reference siblings retain their exact captured value;
+                // the actual native Header is emitted at its final use directly.
+                if(Object.keys(value).some(name=>name!=='$ref'))flatFields.push({kind:'retain',source:scope,origin:scope,label:'native_reference',context:graph,captured:graph.docs.get(scope.resource)!,omit:false});
+                flatFields.push({kind:'omit',source:{resource:source.doc.id,pointer:pointer+'/$ref'}});
             }
             if(scope.kind==='parameter'&&!['query','path','header'].includes(declaration.in)){
                 issue(scope,'migration.parameter.location','Swagger has no '+declaration.in+' parameter location','target-representation');continue;
             }
-            annotations.parameter(scope,source,pointer,declaration,schemaOwner);
-            const contentSchema=declaration.content?annotations.parameterContent(scope,source,pointer,schemaOwner):undefined;
+            const metadata=annotations.planParameter(scope,declaration,schemaOwner);
+            flatFields.push(...metadata.fields);
+            const input=schemaOwner===scope?material:owners.uniqueLocation(schemaOwner);
+            const contentSchema=declaration.content?annotations.planParameterContent(scope,input.source,input.location.pointer,schemaOwner):undefined;
             if(declaration.content&&!contentSchema)continue;
+            if(contentSchema)flatFields.push(...contentSchema.fields);
             const style=declaration.content?declaration.in==='query'?'form':'simple':declaration.style??(['query','cookie'].includes(declaration.in)?'form':'simple'),explode=declaration.explode??style==='form';
             const shape=flatSchema(context,schemaOwner) as {type?:unknown}|undefined;
             if(shape?.type==='object'||Array.isArray(shape?.type)){
                 issue(scope,'migration.parameter.type','Swagger flat parameters cannot represent this schema type','target-representation');continue;
             }
-            const type=source.doc.dataNode(pointer+'/schema')?
-                materializeFlatSchema(context,sources,owners,source,pointer+'/schema',scope,issue,contentSchema?.schema??context.scopeAs(schemaOwner.resource,schemaOwner.pointer+'/schema','schema')):
-                source.doc.dataNode(pointer+'/type')?.value;
-            if(type===undefined){if(!declaration.content)issue(scope,'migration.parameter.schema','Swagger requires a concrete flat primitive declaration','implementation');continue;}
-            if(contentSchema&&!contentSchema.types.includes(type)){
+            const schema=contentSchema?.schema??context.scopeAs(schemaOwner.resource,schemaOwner.pointer+'/schema','schema');
+            const schemaPointer=contentSchema?input.location.pointer+contentSchema.schema.pointer.slice(schemaOwner.pointer.length):input.location.pointer+'/schema';
+            const plan=input.source.doc.dataNode(schemaPointer)?planFlatSchema(context,sources,owners,
+                [{resource:input.source.doc.id,pointer:schemaPointer}],issue,schema?[schema]:[],metadata.omitSchemaExamples):undefined;
+            if(!plan){if(!declaration.content)issue(scope,'migration.parameter.schema','Swagger requires a concrete flat primitive declaration','implementation');continue;}
+            if(contentSchema&&!contentSchema.types.includes(plan.type)){
                 issue(scope,'migration.parameter.content-domain','This content value requires quoting, framing or a decoder absent from a flat Swagger scalar declaration','target-representation');continue;
             }
-            if(type==='array'){
+            if(!schema){issue(scope,'migration.flat-items.owner','The flat declaration has no captured Schema Object owner','source-incomplete');continue;}
+            flatFields.push({kind:'preserve',source:{resource:input.source.doc.id,pointer:schemaPointer},scope:schema,context,layout:'array-item',label:'flat_schema',captured:input.source.doc});
+            const output={resource:source.doc.id,pointer};
+            const retired=new Set(['schema','content','style','explode','deprecated','allowReserved','example','examples',
+                ...(scope.kind==='header'?['required']:[]),...(scope.kind==='header'||declaration.in!=='query'?['allowEmptyValue']:[])]);
+            for(const name of retired)flatFields.push({kind:'omit',source:{...output,pointer:pointer+'/'+escape(name)}});
+            if(schemaOwner!==scope){
+                const captured=graph.docs.get(schemaOwner.resource)!;
+                const finalNames=new Set([...Object.keys(declaration).filter(name=>!retired.has(name)&&name!=='$ref'),...plan.fields.keys(),...(plan.items?['items']:[])]);
+                for(const name of Object.keys(value))if(name!=='$ref'&&!finalNames.has(name))
+                    flatFields.push({kind:'omit',source:{...output,pointer:pointer+'/'+escape(name)}});
+                for(const name of Object.keys(declaration))if(!retired.has(name)&&name!=='$ref')flatFields.push({kind:'copy',
+                    source:{resource:schemaOwner.resource,pointer:schemaOwner.pointer+'/'+escape(name)},output:{...output,pointer:pointer+'/'+escape(name)},captured});
+                flatFields.push({kind:'copy',source:scope,output,scope,context,shallow:true,emit:false,captured:graph.docs.get(scope.resource)!});
+            }
+            const render=(plan:MigrationFlatPlan,at:string,root=true)=>{
+                for(const [name,value]of plan.fields){
+                    if(root&&name==='collectionFormat'&&plan.type==='array')continue;
+                    const destination={...output,pointer:at+'/'+escape(name)};
+                    const doc='source'in value?sources.get(value.source.resource)!.doc:undefined;
+                    const capturedValue='source'in value?doc!.dataJson(value.source.pointer):value.raw;
+                    const existing=root?graph.docs.get(schemaOwner.resource)!.dataNode(schemaOwner.pointer+'/'+escape(name)):undefined;
+                    if(existing){
+                        if(graph.docs.get(schemaOwner.resource)!.dataJson(existing.pointer)!==capturedValue){
+                            issue(scope,'migration.parameter.annotation-collision','The Schema Object and flat declaration have different '+name+' values with no single faithful target field','target-representation');continue;
+                        }
+                    }
+                    flatFields.push('raw'in value?{kind:'value',source:destination,value:new RawJsonValue(value.raw)}:
+                        {kind:'copy',source:value.source,output:destination,captured:doc});
+                }
+                if(plan.items)render(plan.items,at+'/items',false);
+            };
+            render(plan,pointer);
+            if(plan.type==='array'){
                 const format=style==='simple'?'csv':style==='form'?explode?'multi':'csv':style==='spaceDelimited'?'ssv':style==='pipeDelimited'?'pipes':undefined;
                 if(['spaceDelimited','pipeDelimited'].includes(style)&&explode)issue(scope,'migration.parameter.style-proof','An exploded delimited array has no defined equivalent Swagger serialization certificate','unavailable-proof');
                 if(!format||format==='multi'&&!['query','formData'].includes(declaration.in))issue(scope,'migration.parameter.style','This style/explode combination cannot be faithfully represented by Swagger collectionFormat','target-representation');
-                else source.set(pointer+'/collectionFormat',format);
-            }else if(!['simple','form'].includes(style))issue(scope,'migration.parameter.style','This primitive parameter serialization is unavailable in Swagger','target-representation');
-            const schema=source.doc.dataNode(pointer+'/schema');
-            if(schema?.kind==='object'){
-                for(const name of [...schema.children.keys()]){
-                    const from=pointer+'/schema/'+escape(name),to=pointer+'/'+escape(name);
-                    if(source.doc.dataNode(to)){
-                        if(source.doc.dataJson(from)!==source.doc.dataJson(to)){
-                            issue(scope,'migration.parameter.annotation-collision','The Schema Object and flat declaration have different '+name+' values with no single faithful target field','target-representation');continue;
-                        }
-                        source.associate(source,from,to);source.remove(from,true,true,true);
-                    }else source.move(from,to);
+                else {
+                    const field=plan.fields.get('collectionFormat'),at={...output,pointer:pointer+'/collectionFormat'};
+                    const captured=field&&'source'in field?sources.get(field.source.resource)!.doc:undefined;
+                    const raw=field&&('raw'in field?field.raw:captured!.dataJson(field.source.pointer));
+                    if(raw!==undefined&&raw!==JSON.stringify(format))
+                        issue(scope,'migration.parameter.annotation-collision','The Schema Object and flat declaration have different collectionFormat values with no single faithful target field','target-representation');
+                    else {
+                        flatFields.push({kind:'value',source:at,value:format});
+                        if(field&&'source'in field)flatFields.push({kind:'copy',source:field.source,output:at,captured,emit:false});
+                    }
                 }
-                source.remove(pointer+'/schema');
-            }else if(!declaration.content&&!source.doc.dataNode(pointer+'/type'))issue(scope,'migration.parameter.schema','Swagger requires a concrete flat primitive declaration','implementation');
-            for(const name of ['style','explode'])source.remove(pointer+'/'+name);
+            }else if(!['simple','form'].includes(style))issue(scope,'migration.parameter.style','This primitive parameter serialization is unavailable in Swagger','target-representation');
         }
         if(scope.kind==='request-body'&&typeof value?.$ref!=='string'){
             const family=scope.family;
             if(!isNativeFamily(family)){issue(scope,'migration.body.family','This request body has no supported owning specification family','source-incomplete');continue;}
             const content=source.doc.dataNode(pointer+'/content'),media=[...content?.children.keys()??[]];
             if(!media.length){issue(scope,'migration.body.content','Swagger cannot bind an active body Parameter to an empty set of request media','target-representation');continue;}
-            if(media.some(name=>formBinding(family,name)!==undefined)){
-                if(media.some(name=>!['application/x-www-form-urlencoded','multipart/form-data'].includes(name.split(';')[0].trim().toLowerCase()))){issue(scope,'migration.body.form-media','Swagger cannot combine a body parameter and formData parameters or describe generic multipart field framing','target-representation');continue;}
-                annotations.prepareFormExamples(scope,source,pointer);
-                const uses=formUses.get(scope.resource+'#'+scope.pointer)??[];
-                expandedForms.add(scope.resource+'#'+scope.pointer);
-                const inline=uses.some(use=>use.source===source&&use.pointer===pointer);
-                retainFormHeaderOwners(graph,owners,source,scope,pointer);
-                for(const name of media){
-                    const at=pointer+'/content/'+escape(name)+'/schema',schema=owners.capturedSchema({resource:scope.resource,pointer:at});
-                    if(schema){
-                        const retained=owners.move(schema,source,at,'reusable_form_schema',{context:owners.contextOf(schema)??graph,layout:'array-item'});
-                        // This generated edge has no authored locator. Keep
-                        // the old $ref's provenance on its neutral schema and
-                        // use the allocator's final target-family spelling.
-                        source.set(at,{$ref:owners.reference(retained,'2.0')});
-                    }
-                }
-                const captured=source.fork();
-                // An inline body can itself be a reusable reference target.
-                // Retain it before expanding any occurrence, including its
-                // own Parameters slot; the slot will subsequently contain a
-                // real form field and must never be retired as the old group.
-                if(inline)retainFormBodyHistory(source,pointer,scope,owners,graph);
-                for(const use of uses){
-                    use.source.remove(use.pointer);
-                    use.source.copy(captured,pointer,use.pointer,true);
-                    downgradeFormBody(graph,use.source,scope,use.pointer,media[0],issue,owners,sources);
-                }
-                if(!inline)retainFormBodyHistory(source,pointer,scope,owners,graph);
-                continue;
-            }
             annotations.media(scope,source,pointer,true);
             const selected=commonMediaSchema(graph,sources,owners,source,pointer,scope,media);
             if(selected===undefined){issue(scope,'migration.body.media-schema','Swagger has one body schema; no common captured schema certificate establishes these representations','unavailable-proof');continue;}
@@ -269,24 +321,6 @@ export function downgradeSwagger(graph:ReferenceGraph,sources:Map<string,SourceP
                 else source.remove(pointer+'/links');
             }
         }
-        if(scope.kind==='security'){
-            if(value.type==='http'&&value.scheme?.toLowerCase()==='basic'){source.set(pointer+'/type','basic');source.remove(pointer+'/scheme');}
-            else if(value.type==='oauth2'){
-                const flows=securityFlowOrder.filter(name=>Object.hasOwn(value.flows??{},name));
-                if(Object.keys(value.flows??{}).some(name=>name.startsWith('x-')))
-                    issue({...scope,pointer:scope.pointer+'/flows'},'migration.security.flow-metadata','Swagger has no OAuth Flows Object in which to retain this authored extension','target-representation');
-                if(flows.length!==1){issue(scope,'migration.security.flows',flows.length?'The OAuth flow specialization did not produce a single captured flow':'Swagger requires one declared OAuth flow; an unspecified acquisition mechanism cannot be invented',flows.length?'implementation':'target-representation');continue;}
-                const flow=flows[0],name=({implicit:'implicit',password:'password',clientCredentials:'application',authorizationCode:'accessCode'} as Record<string,string>)[flow];
-                if(!name){issue(scope,'migration.security.flow','Swagger cannot express this OAuth flow','target-representation');continue;}
-                source.set(pointer+'/flow',name);
-                for(const field of ['authorizationUrl','tokenUrl','scopes'])if(source.doc.nodes.has(pointer+'/flows/'+flow+'/'+field))source.move(pointer+'/flows/'+flow+'/'+field,pointer+'/'+field);
-                if(Object.hasOwn(value.flows[flow],'refreshUrl')&&value.flows[flow].refreshUrl!==value.flows[flow].tokenUrl)issue(scope,'migration.security.refresh','A distinct OAuth refresh endpoint is not described by Swagger','target-representation');
-                for(const name of Object.keys(value.flows[flow]).filter(name=>name.startsWith('x-')))
-                    issue({...scope,pointer:scope.pointer+'/flows/'+flow+'/'+name},'migration.security.flow-metadata','Swagger has no OAuth Flow Object in which to retain this authored extension','target-representation');
-                source.remove(pointer+'/flows');
-            }else if(value.type!=='apiKey')issue(scope,'migration.security.type','Swagger has no equivalent standard security scheme for this authentication type','target-representation');
-            if(value.type==='apiKey'&&!['query','header'].includes(value.in))issue(scope,'migration.security.location','Swagger API keys must be query or header parameters','target-representation');
-        }
         if(scope.kind==='path-item'&&['summary','description'].some(name=>source.doc.dataNode(pointer+'/'+name))){
             const documentation=owners.reserveSchema(scope,'path_item_documentation');
             owners.admit(documentation.source,4);documentation.source.set(documentation.location.pointer,{});
@@ -296,22 +330,7 @@ export function downgradeSwagger(graph:ReferenceGraph,sources:Map<string,SourceP
             }
         }
     }
-    // All occurrences of form reference chains now own flat parameters. Their
-    // intermediate Request Body wrappers have no Swagger Parameter equivalent.
-    for(const scope of scopes)if(converting.has(scope.family)&&scope.kind==='request-body'){
-        const context=owners.contextOf(scope)??contexts.find(context=>context.scopeAs(scope.resource,scope.pointer,'request-body')?.family===scope.family)??graph;
-        let target:GraphScope|undefined=scope;const seen=new Set<string>();
-        while(target){
-            const id=target.resource+'#'+target.pointer;if(seen.has(id)||seen.size>=128)break;seen.add(id);
-            if(expandedForms.has(id)){
-                const source=sources.get(scope.resource)!,pointer=source.current(scope.pointer);
-                if(pointer!==undefined&&source.doc.dataNode(pointer)&&typeof source.doc.dataNode(pointer)!.value?.$ref==='string')retainFormBodyHistory(source,pointer,scope,owners,context);
-                break;
-            }
-            const ref=context.referenceAs(target.resource,target.pointer,'$ref','request-body');
-            target=ref?.resolution==='resolved'?context.scopeAs(ref.targetResource!,ref.targetPointer!,'request-body'):undefined;
-        }
-    }
+    emitMigrationFields(flatFields,sources,owners);
     // Swagger reusable responses contain Response Objects, not Reference
     // Objects. Materialize their captured aliases after the concrete bodies
     // have converted, sharing the independently owned schema assertions.
@@ -399,7 +418,7 @@ export function downgradeSwagger(graph:ReferenceGraph,sources:Map<string,SourceP
         }
         if(source.doc.dataNode('/components/examples'))forContext(contexts.find(context=>context.root===resource)??graph)
             .reusableExamples({resource,pointer:'/components/examples'},source,'/components/examples');
-        for(const [from,to]of [['schemas','definitions'],['parameters','parameters'],['responses','responses'],['securitySchemes','securityDefinitions']])if(source.doc.nodes.has('/components/'+from))source.move('/components/'+from,'/'+to);
+        for(const [from,to]of [['schemas','definitions'],['parameters','parameters'],['responses','responses']])if(source.doc.nodes.has('/components/'+from))source.move('/components/'+from,'/'+to);
         if(source.doc.dataNode('/components/requestBodies')){
             source.ensure('/parameters');
             for(const name of [...source.doc.node('/components/requestBodies').children.keys()]){
@@ -412,6 +431,8 @@ export function downgradeSwagger(graph:ReferenceGraph,sources:Map<string,SourceP
         }
         const components=source.doc.dataNode('/components');
         if(components?.children.size)for(const name of components.children.keys()){
+            // Security maps publish through the final captured field plan.
+            if(name==='securitySchemes')continue;
             if(name.startsWith('x-'))owners.retainNativeHistory({resource,pointer:'/components/'+escape(name)},source,'/components/'+escape(name),'components_metadata');
             else if(!source.doc.dataNode('/components/'+escape(name))?.children.size)
                 source.remove('/components/'+escape(name));

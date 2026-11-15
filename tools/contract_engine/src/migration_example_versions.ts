@@ -1,7 +1,8 @@
-import {escape,segments,SourceDocument,SourceError} from './document';
+import {escape,segments,RawJsonValue,SourceDocument,SourceError} from './document';
 import type {GraphScope,ReferenceGraph} from './reference_graph';
 import {sourceValueIdentity,type SourcePlan,type SourceLocation} from './source_plan';
 import type {MigrationSchemaOwners} from './migration_schema_owners';
+import type {MigrationFieldPlan} from './migration_emission';
 import type {MigrationIssue} from './migration_schema';
 import {migrationScopeUses} from './migration_documents';
 import {runtimeMediaKind} from './runtime_media';
@@ -20,13 +21,16 @@ const identity=(at:SourceLocation)=>JSON.stringify([at.resource,at.pointer]);
 /** 3.2 separates schema-ready data and explicit wire text. Lower captured
  * representations through their established media/Parameter owners, provided
  * every independent consumer agrees. No acquisition or default sample proves
- * equivalence, and modeled media never replace their original schema proof. */
-export async function migrateExampleVersions(graphs:readonly ReferenceGraph[],sources:Map<string,SourcePlan>,
+ * equivalence, and modeled media never replace their original schema proof.
+ * Proofs only read the stage capture; the shared emitter places all fields and
+ * literal history together after every independent consumer has agreed. */
+export async function planMigrationExampleVersions(graphs:readonly ReferenceGraph[],sources:ReadonlyMap<string,SourcePlan>,
  families:readonly string[],target:string,owners:MigrationSchemaOwners,issue:MigrationIssue,
  external:(location:SourceLocation,namespace:string)=>Readonly<{base64:string}>|undefined,
- originalContexts:readonly ReferenceGraph[]=[],exampleResources:readonly ExternalExampleResourcePacket[]=[]):Promise<boolean> {
- if(target==='3.2'||!families.includes('3.2'))return false;
- const uses=new Map<string,Use[]>(),currentUses=new Set<string>();let work=0,changed=false;
+ originalContexts:readonly ReferenceGraph[]=[],exampleResources:readonly ExternalExampleResourcePacket[]=[]):Promise<readonly MigrationFieldPlan[]> {
+ if(target==='3.2'||!families.includes('3.2'))return [];
+ const documents=new Map([...sources].map(([resource,source])=>[resource,source.doc]));
+ const plans:MigrationFieldPlan[]=[],uses=new Map<string,Use[]>(),currentUses=new Set<string>(),plannedExamples=new Set<string>();let work=0;
  const follow=(graph:ReferenceGraph,scope:GraphScope):GraphScope|undefined=>{
   const seen=new Set<string>();
   while(true){
@@ -55,8 +59,14 @@ export async function migrateExampleVersions(graphs:readonly ReferenceGraph[],so
   const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
   if(typeof value?.$ref==='string'||!Object.hasOwn(value??{},'dataValue')&&!Object.hasOwn(value??{},'serializedValue'))continue;
   const source=sources.get(scope.resource)!,pointer=source.current(scope.pointer);if(pointer===undefined)continue;
-  const consumers=uses.get(identity(scope))??[],data=source.doc.dataNode(pointer+'/dataValue'),serialized=source.doc.dataNode(pointer+'/serializedValue');
+  const materialId=identity({resource:scope.resource,pointer});if(plannedExamples.has(materialId))continue;plannedExamples.add(materialId);
+  const doc=documents.get(scope.resource)!;
+  const consumers=uses.get(identity(scope))??[],data=doc.dataNode(pointer+'/dataValue'),serialized=doc.dataNode(pointer+'/serializedValue');
   const field=(name:string)=>({...scope,pointer:scope.pointer+'/'+name});
+  const material=(name:string):SourceLocation=>({resource:scope.resource,pointer:pointer+'/'+name});
+  const rename=(name:string)=>plans.push({kind:'rename',source:material(name),name:'value'});
+  const valuePlan=(value:unknown)=>plans.push({kind:'value',source:material('value'),value});
+  const retain=(name:string,label:string)=>plans.push({kind:'retain',source:material(name),origin:field(name),label,context:graph,captured:doc});
   if(!consumers.length){issue(scope,'migration.example.representation-context','No captured media or parameter consumer establishes an older value representation for this reusable Example','unavailable-proof');continue;}
   const kinds=consumers.map(use=>use.media?.split(';')[0].trim().toLowerCase()==='application/x-www-form-urlencoded'?'form':use.media?runtimeMediaKind(use.media):'parameter');
   if(kinds.some(kind=>['xml','linkset','json-lines','json-sequence','event-stream'].includes(kind))){
@@ -70,9 +80,9 @@ export async function migrateExampleVersions(graphs:readonly ReferenceGraph[],so
      }
      // These older media examples are embedded wire strings too. Source and
      // target validation retain the same concrete media and original schema.
-     source.move(pointer+'/serializedValue',pointer+'/value');changed=true;continue;
+     rename('serializedValue');continue;
     }
-    const raw=source.doc.dataJson(pointer+'/dataValue'),bytes:Buffer[]=[];
+    const raw=doc.dataJson(pointer+'/dataValue'),bytes:Buffer[]=[];
     for(const use of consumers){
      const media=capturedRuntimeMedia(use.graph)(use.owner);
      let parent=use.owner.pointer,header=false;
@@ -90,8 +100,8 @@ export async function migrateExampleVersions(graphs:readonly ReferenceGraph[],so
      if(consumers.some((use,index)=>external(field('externalValue'),use.graph.root)?.base64!==bytes[index].toString('base64'))){
       issue(scope,'migration.example.external-equivalence','Approved external bytes do not establish the same modeled example for every captured media consumer','unavailable-proof');continue;
      }
-     owners.retainNativeHistory(field('dataValue'),source,pointer+'/dataValue','example_data_value',graph);
-     if(serialized)owners.retainNativeHistory(field('serializedValue'),source,pointer+'/serializedValue','example_serialization',graph);
+     retain('dataValue','example_data_value');
+     if(serialized)retain('serializedValue','example_serialization');
     }else{
      let olderString:string|undefined;
      if(typeof data.value==='string'){
@@ -104,13 +114,12 @@ export async function migrateExampleVersions(graphs:readonly ReferenceGraph[],so
       }
       olderString=candidates[0];
      }
-     if(serialized)owners.retainNativeHistory(field('serializedValue'),source,pointer+'/serializedValue','example_serialization',graph);
+     if(serialized)retain('serializedValue','example_serialization');
      if(olderString!==undefined&&olderString!==data.value){
-      owners.retainNativeHistory(field('dataValue'),source,pointer+'/dataValue','example_data_value',graph);
-      source.set(pointer+'/value',olderString);
-     }else source.move(pointer+'/dataValue',pointer+'/value');
+      retain('dataValue','example_data_value');
+      valuePlan(olderString);
+     }else rename('dataValue');
     }
-    changed=true;
    }catch(error){
     if(!(error instanceof SourceError)&&!(error instanceof TypeError))throw error;
     issue(scope,'migration.example.representation-codec','The existing canonical media owner could not establish exact older example bytes: '+error.message,'unavailable-proof');
@@ -122,7 +131,7 @@ export async function migrateExampleVersions(graphs:readonly ReferenceGraph[],so
   for(let index=0;index<kinds.length;index++)if(kinds[index]==='linkset-json')kinds[index]='json';
   if(kinds.some(kind=>!['json','text','parameter','form'].includes(kind))){issue(scope,'migration.example.representation-codec','The captured consumers need a data-to-wire decoder or encoder outside the established JSON/plain-text/form example proof','unavailable-proof');continue;}
   const formWire=(use:Use):string|undefined=>{
-   const raw=source.doc.dataJson(pointer+'/dataValue');
+   const raw=doc.dataJson(pointer+'/dataValue');
    return use.media?migrationFormExampleWire(use.graph,use.owner,use.media,raw):
     use.owner.kind==='parameter'?migrationParameterExampleWire(use.graph,use.owner,raw):undefined;
   };
@@ -134,11 +143,11 @@ export async function migrateExampleVersions(graphs:readonly ReferenceGraph[],so
     issue(scope,'migration.example.form-paired-values','The independently retained form Example does not establish the same data and bytes for every captured consumer','unavailable-proof');continue;
    }
    if(serialized){
-    owners.retainNativeHistory(field('serializedValue'),source,pointer+'/serializedValue','example_serialization',graph);
-    source.move(pointer+'/dataValue',pointer+'/value');changed=true;continue;
+    retain('serializedValue','example_serialization');
+    rename('dataValue');continue;
    }
    if(Object.hasOwn(value,'externalValue')){
-    owners.retainNativeHistory(field('dataValue'),source,pointer+'/dataValue','example_data_value',graph);changed=true;continue;
+    retain('dataValue','example_data_value');continue;
    }
   }
   if(data&&kinds.some(kind=>kind==='text'&&typeof data.value!=='string')){
@@ -161,24 +170,26 @@ export async function migrateExampleVersions(graphs:readonly ReferenceGraph[],so
     const value=await decodeMigrationParameterExample(use.graph,owner,serialized.value);
     return value&&(use.media?migrationFormExampleWire(use.graph,use.owner,use.media,value):migrationParameterExampleWire(use.graph,owner,value))===serialized.value?value:undefined;
    }));
-   if(decoded.some(value=>value===undefined)||new Set(decoded.map(value=>value&&sourceValueIdentity(new SourceDocument(value,'file:///migration-example.json',true,'json'),''))).size!==1||
-    data&&sourceValueIdentity(source.doc,pointer+'/dataValue')!==sourceValueIdentity(new SourceDocument(decoded[0]!,'file:///migration-example.json',true,'json'),'')){
+   const decodedIdentities=decoded.some(value=>value===undefined)?undefined:
+    decoded.map(value=>sourceValueIdentity(new SourceDocument(value!,'file:///migration-example.json',true,'json'),''));
+   if(!decodedIdentities||new Set(decodedIdentities).size!==1||
+    data&&sourceValueIdentity(doc,pointer+'/dataValue')!==decodedIdentities[0]){
     issue(field('serializedValue'),'migration.example.parameter-serialization','The captured parameter inverse does not establish one schema-valid older value and exact serialization for every consumer','unavailable-proof');continue;
    }
-   owners.retainNativeHistory(field('serializedValue'),source,pointer+'/serializedValue','example_serialization',graph);
-   if(data)source.move(pointer+'/dataValue',pointer+'/value');else source.exact(pointer+'/value',decoded[0]!);
-   changed=true;continue;
+   retain('serializedValue','example_serialization');
+   if(data)rename('dataValue');else valuePlan(new RawJsonValue(decoded[0]!));
+   continue;
   }
   let literal:SourceDocument|undefined;
   if(serialized&&kinds.includes('json')){
    if(kinds.includes('text')){issue(field('serializedValue'),'migration.example.shared-representation','The same serialized string has incompatible JSON and plain-text older value interpretations','target-representation');continue;}
    literal=new SourceDocument(serialized.value,'file:///migration-serialized-example.json',true,'json');
    if(literal.issues.length||literal.dataJson('')!==serialized.value){issue(field('serializedValue'),'migration.example.serialized-literal','The serialized JSON has no standard literal that reproduces its exact entity bytes','target-representation');continue;}
-   if(data&&sourceValueIdentity(source.doc,pointer+'/dataValue')!==sourceValueIdentity(literal,'')){
+   if(data&&sourceValueIdentity(doc,pointer+'/dataValue')!==sourceValueIdentity(literal,'')){
     issue(scope,'migration.example.paired-values','The data and wire examples do not establish one common exact older value','target-representation');continue;
    }
   }
-  const wire=(use:Use)=>use.media?migrationExampleBytes(kinds[consumers.indexOf(use)]==='json'?source.doc.dataJson(pointer+'/dataValue'):data!.value,use.media).toString('base64'):undefined;
+  const wire=(use:Use)=>use.media?migrationExampleBytes(kinds[consumers.indexOf(use)]==='json'?doc.dataJson(pointer+'/dataValue'):data!.value,use.media).toString('base64'):undefined;
   if(data&&serialized&&consumers.some(use=>use.media&&wire(use)!==migrationExampleBytes(serialized.value,use.media).toString('base64'))){
    issue(scope,'migration.example.paired-bytes','The independently authored data and serialized examples select different effective bytes; one older value cannot retain both','target-representation');continue;
   }
@@ -186,17 +197,16 @@ export async function migrateExampleVersions(graphs:readonly ReferenceGraph[],so
    if(!data||consumers.some(use=>!use.media||external(field('externalValue'),use.graph.root)?.base64!==wire(use))){
     issue(scope,'migration.example.external-equivalence','The captured external bytes do not establish the same older example value for every consumer','unavailable-proof');continue;
    }
-   owners.retainNativeHistory(field('dataValue'),source,pointer+'/dataValue','example_data_value',graph);
-   if(serialized)owners.retainNativeHistory(field('serializedValue'),source,pointer+'/serializedValue','example_serialization',graph);
+   retain('dataValue','example_data_value');
+   if(serialized)retain('serializedValue','example_serialization');
   }else if(data){
-   if(serialized)owners.retainNativeHistory(field('serializedValue'),source,pointer+'/serializedValue','example_serialization',graph);
-   source.move(pointer+'/dataValue',pointer+'/value');
+   if(serialized)retain('serializedValue','example_serialization');
+   rename('dataValue');
   }else if(serialized){
    const text=serialized.value;
-   owners.retainNativeHistory(field('serializedValue'),source,pointer+'/serializedValue','example_serialization',graph);
-   if(literal)source.exact(pointer+'/value',literal.dataJson(''));else source.set(pointer+'/value',text);
+   retain('serializedValue','example_serialization');
+   if(literal)valuePlan(new RawJsonValue(literal.dataJson('')));else valuePlan(text);
   }
-  changed=true;
  }
- return changed;
+ return Object.freeze(plans);
 }

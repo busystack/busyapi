@@ -5,7 +5,8 @@ import {SourceError} from './document';
 import {CapturedExampleResources,ExternalExampleError,externalExampleRequests,
     type ExternalExampleResourcePacket} from './external_examples';
 import {documentUriBase,resolveUri,type ReferenceGraph,type GraphScope} from './reference_graph';
-import {SourcePlan,type SourceLocation as PlannedLocation} from './source_plan';
+import type {SourceLocation as PlannedLocation} from './source_plan';
+import type {RelocationField} from './migration_relocation';
 import {runtimeMediaKind} from './runtime_media';
 import {declaredPlainTextBytes} from './text_encoding';
 import {mediaTypes} from './media_types';
@@ -25,7 +26,7 @@ export type MigrationExampleCopy=Readonly<{
     occurrences:readonly Occurrence[];
 }>;
 type Relocation=Readonly<{
-    sources:ReadonlyMap<string,SourcePlan>;
+    fields:readonly RelocationField[];
     outputs:readonly MigrationExampleCopy[];
     resources:readonly ExternalExampleResourcePacket[];
     mappings:ReadonlyMap<string,string>;
@@ -130,7 +131,8 @@ export class MigrationExamples {
     }
 
     relocate(graph:ReferenceGraph,mapped:(source:PlannedLocation,namespace:string,scope:GraphScope)=>readonly PlannedLocation[],
-        destination:string,documentPaths:Iterable<string>,contexts:readonly ReferenceGraph[]=[graph],retired:ReadonlySet<string>=new Set()):Relocation {
+        destination:string,documentPaths:Iterable<string>,contexts:readonly ReferenceGraph[],retired:ReadonlySet<string>,
+        output:(source:PlannedLocation)=>PlannedLocation,bases:(graph:ReferenceGraph,scope:GraphScope)=>readonly string[]):Relocation {
         const expected=new Map<string,Binding>(),inlined:MigrationInlineExampleProof[]=[];
         const locators=nativeExampleLocators(contexts),nativeLocators=new Set(locators.keys());
         const bindings=[...this.bindings.values()].map(binding=>({binding,locations:mapped(binding.source,binding.namespace,binding.scope)}));
@@ -156,7 +158,7 @@ export class MigrationExamples {
                 if(media!==undefined)proofs.push({location,media,source:binding.source,base64:binding.bytes.base64});
             }
             if(!proofs.length)throw new SourceError('migration.example.inline-owner','The captured bytes lost their materialized standard example owner',binding.source.range,'unsupported',binding.source);
-            proveInlinedMigrationExamples(graph,proofs);inlined.push(...proofs);
+            inlined.push(...proofs);
           }
         }
         // A shared source occurrence can be reached from several entries. Its
@@ -180,11 +182,11 @@ export class MigrationExamples {
             expected.set(key(location),binding);
           }
         }
-        const sources=new Map<string,SourcePlan>(),mappings=new Map<string,string>();
+        const fields:RelocationField[]=[],mappings=new Map<string,string>();
         const copies=new Map<string,{output:MigrationExampleCopy;aliases:Set<string>;occurrences:Occurrence[]}>();
         const paths=new Set([...documentPaths,'busyapi.yaml','migration.json']);
         const visited=new Set<string>();
-        let edits=0,work=0;
+        let edits=0;
         for(const {request,scope,graph}of locators.values()) {
             const location={resource:request.resource,pointer:request.pointer},binding=expected.get(key(location));
             if(!binding)throw new SourceError('migration.example.provenance',
@@ -206,12 +208,13 @@ export class MigrationExamples {
             if(graph.literalContainer(scope.resource,scope.pointer)!==undefined)
                 throw new SourceError('migration.example.literal-context',
                     'This example locator also belongs to literal data; separate source ownership is required',binding.source.range,'unsupported',binding.source);
-            const physical=new URL(location.resource),target=new URL(copy.output.id);
+            const at=output(location),physical=new URL(at.resource),target=new URL(copy.output.id);
             if(physical.protocol!==target.protocol||physical.host!==target.host)
                 throw new SourceError('migration.example.destination','The copied payload needs a common output retrieval boundary',binding.source.range,'unsupported',binding.source);
-            let value=posix.relative(posix.dirname(physical.pathname),target.pathname);
+            const outputBases=bases(graph,scope);
+            let value=outputBases.length>1?target.href:posix.relative(posix.dirname(physical.pathname),target.pathname);
             if(value.split('/')[0].includes(':'))value='./'+value;
-            const uri=resolveUri(value,documentUriBase(graph,scope)).href;
+            const uri=resolveUri(value,outputBases[0]).href;
             // A retained $self/document identity needs a local mapping. Its
             // relative locator and mapping path survive moving the output
             // directory; transient source aliases are never copied here.
@@ -222,19 +225,17 @@ export class MigrationExamples {
             // Include the payload route even when it currently equals its
             // physical URI, so those document bases can still acquire it.
             mappings.set(uri,copy.output.path);copy.aliases.add(uri);
-            let source=sources.get(location.resource);
-            if(!source){source=new SourcePlan(graph.docs.get(location.resource)!);sources.set(location.resource,source);}
-            if(source.doc.dataNode(location.pointer)?.value!==value) {
-                if(++edits>4096||(work+=source.doc.text.length*2)>128*1024*1024)
+            if(graph.docs.get(location.resource)!.dataNode(location.pointer)?.value!==value) {
+                if(++edits>4096)
                     throw new SourceError('limit.migration.examples','External example relocation exceeds its bounded CST edit work',binding.source.range,'unsupported',binding.source);
-                source.set(location.pointer,value);
+                fields.push({source:location,output:at,value,kind:'value'});
             }
-            copy.occurrences.push({source:binding.source,destination:location});
+            copy.occurrences.push({source:binding.source,destination:at});
         }
         for(const [coordinate,binding]of expected)if(!visited.has(coordinate))
             throw new SourceError('migration.example.context','A surviving external example lost its native Example Object context',binding.source.range,'unsupported',binding.source);
         const ordered=[...copies.values()].sort((a,b)=>a.output.path.localeCompare(b.output.path));
-        return {sources,mappings,inlined,outputs:ordered.map(copy=>copy.output),resources:ordered.map((copy):ExternalExampleResourcePacket=>({
+        return {fields,mappings,inlined:inlined.map(proof=>({...proof,location:output(proof.location)})),outputs:ordered.map(copy=>copy.output),resources:ordered.map((copy):ExternalExampleResourcePacket=>({
             version:1,id:copy.output.id,identity:copy.output.identity,generation:0,state:'available',
             aliases:[...copy.aliases].sort(),base64:copy.output.base64,byteLength:copy.output.byteLength}))};
     }

@@ -86,7 +86,10 @@ for(const variant of ['many-files','file-bounds','part-media','part-header','mis
  const value={openapi:'3.2.1',info:{title:'Refusal',version:'1'},paths:{'/items':{post:{requestBody:{required:true,content:{[type]:{schema:{type:'object',required:['file'],properties:{file:field}},encoding:{file:encoding}}}},responses:{204:{description:'Empty'}}}}}};
  const text=require(base+'/node_modules/yaml').stringify(value),result=await planMigration({root,snapshot:'R2-refusal',resources:[{id:root,text,generation:0}],targetVersion:'2.0',destination:'file:///reviewed/'});
  assert.equal(result.complete,false);assert.deepEqual(result.outputs,[]);assert(result.problems.some(value=>value.range[1]>value.range[0]));
- if(variant!=='missing-binding')assert(result.problems.some(value=>value.reason==='target-representation'),JSON.stringify(result.problems));
+ if(variant==='many-files'){
+  const pointer='/paths/~1items/post/requestBody/content/multipart~1form-data/schema/properties/file';
+  assert(result.problems.some(value=>value.code==='migration.form.file-array'&&value.reason==='unavailable-proof'&&value.resource===root&&value.pointer===pointer&&value.range[1]>value.range[0]),JSON.stringify(result.problems));
+ }else if(variant!=='missing-binding')assert(result.problems.some(value=>value.reason==='target-representation'),JSON.stringify(result.problems));
 });
 for(const version of ['3.0.0','3.0.1','3.0.2','3.0.3','3.0.4','3.1.0','3.1.1','3.1.2','3.2.0','3.2.1'])for(const format of ['yaml','json'])for(const style of format==='yaml'?['block','flow']:['json'])for(const query of [true,false]){
  test(`${version} ${format} ${style} query=${query} primitive URL-encoded form downgrade retains source values and native request invariants`,async()=>{
@@ -160,7 +163,8 @@ for(const variant of ['nested-content','reserved','exploded-delimited','nested',
  const text=require(base+'/node_modules/yaml').stringify(document),resources=[{id:root,text,generation:1}];
  const result=await planMigration({root,snapshot:'array-refusal',resources,targetVersion:'2.0',destination:'file:///output/review/'});
  assert.equal(result.complete,false);assert.equal(result.status,'blocked');assert.deepEqual(result.outputs,[]);
- assert(result.problems.some(p=>p.code.startsWith('migration.form.')&&p.resource===root&&p.pointer&&p.range[1]>p.range[0]),JSON.stringify(result.problems));assert.equal(resources[0].text,text);
+ const pointer='/paths/~1items/post/requestBody/content/application~1x-www-form-urlencoded/schema/properties/values/items/description';
+ assert(result.problems.some(p=>(variant==='item-description'?p.code==='migration.flat-items.keyword'&&p.reason==='target-representation'&&p.pointer===pointer:p.code.startsWith('migration.form.')&&p.pointer)&&p.resource===root&&p.range[1]>p.range[0]),JSON.stringify(result.problems));assert.equal(resources[0].text,text);
 });
 
 require('./migration_b05_r3d1_fixture.cjs')('downgrade');

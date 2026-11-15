@@ -7,7 +7,8 @@ import {MigrationSchemaProofs} from './migration_schema_proofs';
 import {schemaExampleCandidates} from './schema_examples';
 import {runtimeMediaKind,decodeRuntimeMedia} from './runtime_media';
 import {exampleRepresentation} from './example_representation';
-import {retainFormHeaderOwners} from './migration_media_schema';
+import {retainFormHeaderOwners,planRetainFormHeaderOwners} from './migration_media_schema';
+import type {MigrationFieldPlan} from './migration_emission';
 import {migrationExampleBytes} from './migration_examples';
 
 type Value=Readonly<{source:SourcePlan;pointer:string;raw?:string;external?:SourceLocation;bytes?:string;literal?:boolean;equivalents?:readonly Value[]}>;
@@ -85,8 +86,16 @@ export class SwaggerObjectMetadata {
         return {source,pointer};
     }
 
-    parameter(scope:GraphScope,source:SourcePlan,pointer:string,declaration:Record<string,unknown>,schemaOwner=scope):void {
+    /** Parameter metadata is qualified on the captured declaration. The flat
+     * occurrence owns its output fields; inactive metadata remains exact history
+     * without moving a schema through an intermediate wrapper. */
+    planParameter(scope:GraphScope,declaration:Record<string,unknown>,schemaOwner=scope):Readonly<{fields:readonly MigrationFieldPlan[];omitSchemaExamples:boolean}> {
+        const fields:MigrationFieldPlan[]=[],captured=this.graph.docs.get(schemaOwner.resource)!;
         const field=(name:string)=>({...schemaOwner,pointer:schemaOwner.pointer+'/'+name});
+        const retain=(name:string,label:string)=>{
+            const source=field(name);if(captured.dataNode(source.pointer))fields.push({kind:'retain',source,origin:source,label,context:this.graph,captured});
+        };
+        let omitSchemaExamples=false;
         for(const name of ['deprecated','allowReserved','required','allowEmptyValue']){
             if(!Object.hasOwn(declaration,name)||name==='required'&&scope.kind!=='header'||
                 name==='allowEmptyValue'&&scope.kind==='parameter'&&declaration.in==='query')continue;
@@ -100,59 +109,56 @@ export class SwaggerObjectMetadata {
                     name==='required'?'Swagger response Headers cannot declare required header presence':
                     unknown?'No certificate establishes that reserved expansion is inactive for this constrained query language':
                     'Swagger has no reserved-expansion instruction for query values',unknown?'unavailable-proof':'target-representation');
-            }else this.history(field(name),source,pointer+'/'+name,'inactive_parameter_'+name);
+            }else retain(name,'inactive_parameter_'+name);
         }
         for(const name of ['example','examples'])if(Object.hasOwn(declaration,name)){
             const empty=name==='examples'&&Object.keys((declaration.examples as Record<string,unknown>|undefined)??{}).length===0;
             const schema=this.graph.scopeAs(schemaOwner.resource,schemaOwner.pointer+'/schema','schema');
             const fallback=schema&&schemaExampleCandidates(this.graph,schema);
             if(empty&&(!fallback||fallback.complete)){
-                if(fallback?.values.length&&!this.exampleSchema(schemaOwner,source,pointer+'/schema',true,schema))continue;
-                this.history(field(name),source,pointer+'/'+name,'empty_parameter_examples');
-            }
-            else this.issue(field(name),'migration.parameter.examples',
+                omitSchemaExamples ||= !!fallback?.values.length;
+                retain(name,'empty_parameter_examples');
+            }else this.issue(field(name),'migration.parameter.examples',
                 empty?'Removing this empty examples override would reactivate Schema Object examples':
                 'Swagger flat Parameter and Header Objects have no standard example field; a schema annotation cannot replace a parameter serialization example','target-representation');
         }
+        return {fields,omitSchemaExamples};
     }
 
-    ignoredHeader(scope:GraphScope,source:SourcePlan,pointer:string):void {
-        // An earlier stage may already have archived this occurrence. Its
-        // historical value must never be interpreted as a Header again.
-        if(!/\/headers\/[^/]+$/.test(pointer))return;
+    planIgnoredHeader(scope:GraphScope):readonly MigrationFieldPlan[] {
+        const captured=this.graph.docs.get(scope.resource)!;
         const schemas=[...this.graph.entryScopes()].filter(schema=>schema.kind==='schema'&&schema.resource===scope.resource&&schema.pointer.startsWith(scope.pointer+'/'));
-        for(const schema of schemas)if(!schemas.some(parent=>parent!==schema&&schema.pointer.startsWith(parent.pointer+'/'))){
-            const at=pointer+schema.pointer.slice(scope.pointer.length);if(!source.doc.dataNode(at))continue;
-            const retained=this.owners.move(schema,source,at,'ignored_header_schema',{context:this.owners.contextOf(schema)??this.graph,layout:'array-item'});
-            source.set(at,{$ref:this.owners.reference(retained,'2.0')});
-        }
-        this.history(scope,source,pointer,'ignored_header');
+        return [
+            ...schemas.filter(schema=>!schemas.some(parent=>parent!==schema&&schema.pointer.startsWith(parent.pointer+'/'))).map(schema=>({
+                kind:'preserve' as const,source:schema,scope:schema,context:this.owners.contextOf(schema)??this.graph,layout:'array-item' as const,label:'ignored_header_schema',
+            })),
+            {kind:'retain',source:scope,origin:scope,label:'ignored_header',context:this.graph,captured},
+        ];
     }
 
     /** Text strings and JSON numeric/Boolean scalars have equivalent native
      * scalar serializations. JSON strings need quotes, and objects/arrays need
      * a media decoder that flat Swagger declarations cannot bind. */
-    parameterContent(scope:GraphScope,source:SourcePlan,pointer:string,schemaOwner=scope):Readonly<{schema:GraphScope;types:readonly string[]}>|undefined {
-        const content=source.doc.dataNode(pointer+'/content');if(!content)return;
-        retainFormHeaderOwners(this.graph,this.owners,source,scope,pointer);
+    planParameterContent(scope:GraphScope,source:SourcePlan,pointer:string,schemaOwner=scope):Readonly<{schema:GraphScope;types:readonly string[];fields:readonly MigrationFieldPlan[]}>|undefined {
+        const captured=this.graph.docs.get(schemaOwner.resource)!,content=captured.dataNode(schemaOwner.pointer+'/content');if(!content)return;
+        const fields=[...planRetainFormHeaderOwners(this.graph,this.owners,source,schemaOwner,pointer)];
         const names=[...content.children.keys()],name=names[0];
         const text=/^text\/plain(?:\s*;\s*charset\s*=\s*"?utf-8"?)?$/i.test(name);
         const json=/^application\/(?:json|[^;\s]+\+json)(?:\s*;\s*charset\s*=\s*"?utf-8"?)?$/i.test(name);
         if(names.length!==1||!text&&!json){
             this.issue(scope,'migration.parameter.content-media','Swagger flat parameters cannot bind this media decoder; no equivalent scalar serialization certificate is available','unavailable-proof');return;
         }
-        const media=pointer+'/content/'+escape(name),schema=this.graph.scopeAs(schemaOwner.resource,schemaOwner.pointer+'/content/'+escape(name)+'/schema','schema');
+        const media=schemaOwner.pointer+'/content/'+escape(name),schema=this.graph.scopeAs(schemaOwner.resource,media+'/schema','schema');
         if(!schema){this.issue(scope,'migration.parameter.content-schema','A schema-less content parameter has no established flat scalar domain','unavailable-proof');return;}
-        // The flat Items compiler follows the fixed schema chain and proves the
-        // concrete type. The caller admits only its resulting string domain.
-        for(const field of source.doc.dataNode(media)?.children.keys()??[])if(field!=='schema'){
-            if(field==='encoding'||field.startsWith('x-'))this.history({...schemaOwner,pointer:schemaOwner.pointer+'/content/'+escape(name)+'/'+escape(field)},source,media+'/'+escape(field),'parameter_media_metadata');
-            else this.issue({...schemaOwner,pointer:schemaOwner.pointer+'/content/'+escape(name)+'/'+escape(field)},'migration.parameter.content-examples',
-                'Swagger flat parameters cannot retain media-specific examples','target-representation');
+        for(const field of captured.dataNode(media)?.children.keys()??[])if(field!=='schema'){
+            const at={resource:schemaOwner.resource,pointer:media+'/'+escape(field)};
+            // The one retained content envelope already owns inactive encoding
+            // and extension bytes; only their independent native uses are copied.
+            if(field!=='encoding'&&!field.startsWith('x-'))this.issue(at,'migration.parameter.content-examples','Swagger flat parameters cannot retain media-specific examples','target-representation');
         }
-        source.move(media+'/schema',pointer+'/schema');
-        this.history({...schemaOwner,pointer:schemaOwner.pointer+'/content'},source,pointer+'/content','parameter_content');
-        return {schema,types:text?['string']:['number','integer','boolean']};
+        const at={resource:schemaOwner.resource,pointer:schemaOwner.pointer+'/content'};
+        fields.push({kind:'retain',source:at,origin:at,label:'parameter_content',context:this.graph,captured});
+        return {schema,types:text?['string']:['number','integer','boolean'],fields};
     }
 
     private value(scope:GraphScope,media:string,field:string):Value|undefined {
@@ -421,12 +427,6 @@ export class SwaggerObjectMetadata {
         // authored media names as historical information as well, including
         // independently reusable wrappers without an executable consumer.
         this.history({...scope,pointer:scope.pointer+'/content'},source,pointer+'/content','media_envelope');
-    }
-
-    prepareFormExamples(scope:GraphScope,source:SourcePlan,pointer:string):void {
-        const media=[...source.doc.dataNode(pointer+'/content')?.children.values()??[]];
-        if(media.some(value=>value.children.has('example')||value.children.get('examples')?.children.size))return;
-        if(media.some(value=>value.children.has('examples')))this.media(scope,source,pointer,true);
     }
 
     coalesceBodyExamples(scope:GraphScope,source:SourcePlan,pointer:string,media:readonly string[],selected:string):void {

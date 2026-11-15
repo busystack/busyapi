@@ -2,12 +2,47 @@ import {escape,SourceError} from './document';
 import {schemaResourceContextIdentity,type GraphReference,type GraphScope,type ReferenceGraph} from './reference_graph';
 import type {MigrationIssue} from './migration_schema';
 import type {SourcePlan} from './source_plan';
-import {projectSchemaReference} from './schema_reference_projection';
+import {projectSchemaReference,type SchemaReferenceProjection} from './schema_reference_projection';
 
-/** Older OAS Reference Objects ignore siblings. Retain each proved fixed
- * applicator in its own allOf branch, including recursive references. Use the
- * canonical fixed-target projection also consumed by media/discriminators;
- * scope is never selected by samples or by choosing the first candidate. */
+export type MigrationSchemaReference=Readonly<{
+    context:ReferenceGraph;scope:GraphScope;reference:GraphReference;keyword:'$ref'|'$dynamicRef';
+    mode:'replacement'|'applicator';ignoredSiblings:readonly string[];
+    projection:Readonly<SchemaReferenceProjection>;target?:GraphScope;candidates:readonly GraphScope[];
+}>;
+export type MigrationSchemaReferenceRequirements=Readonly<{
+    references:readonly MigrationSchemaReference[];
+    requiredAnchors:readonly Readonly<{context:ReferenceGraph;scope:GraphScope}>[];
+}>;
+
+/** Keep each original entry/role/resource interpretation. Fixed targets and
+ * dynamic candidate closure come only from the canonical projection; output
+ * layout cannot select a candidate or turn ignored siblings into assertions. */
+export function migrationSchemaReferences(contexts:readonly ReferenceGraph[]):MigrationSchemaReferenceRequirements {
+    const references:MigrationSchemaReference[]=[],requiredAnchors:{context:ReferenceGraph;scope:GraphScope}[]=[];
+    const anchors=new Set<GraphScope>();let work=0;
+    for(const context of contexts)for(const reference of context.entryReferences()){
+        if(reference.kind!=='schema'||reference.connection||!['$ref','$dynamicRef'].includes(reference.keyword))continue;
+        const scope=context.scopeAs(reference.resource,reference.pointer,'schema')!;
+        const value=context.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
+        const mode=context.referenceObject(value,scope)?'replacement':'applicator';
+        const ignoredSiblings=Object.freeze(mode==='replacement'?Object.keys(value).filter(name=>name!==reference.keyword):[]);
+        work+=1+(reference.dynamic?.candidates.length??0)+ignoredSiblings.length;
+        if(work>2000000)throw new SourceError('limit.migration.dynamic','Reference binding inspection exceeds 2000000 captured states');
+        const projection=Object.freeze(projectSchemaReference(reference));
+        const target=projection.state==='fixed'?context.scopeAs(projection.target.resource,projection.target.pointer,'schema'):undefined;
+        const candidates=Object.freeze(projection.state==='dynamic'?projection.candidates.map(candidate=>context.scopeAs(candidate.resource,candidate.pointer,'schema')!):[]);
+        references.push(Object.freeze({context,scope,reference,keyword:reference.keyword as '$ref'|'$dynamicRef',mode,ignoredSiblings,
+            projection,...(target?{target}:{}),candidates}));
+        if(reference.dynamic&&projection.state!=='fixed')for(const candidate of reference.dynamic.candidates){
+            const scope=context.scopeAs(candidate.resource,candidate.pointer,'schema')!;
+            if(!anchors.has(scope)){anchors.add(scope);requiredAnchors.push(Object.freeze({context,scope}));}
+        }
+    }
+    return Object.freeze({references:Object.freeze(references),requiredAnchors:Object.freeze(requiredAnchors)});
+}
+
+// The existing restricted-family writer remains until its occurrence consumer
+// lands. The native compiler consumes the original facts above directly.
 export class MigrationSchemaReferences {
     private readonly references=new Map<string,GraphReference>();
     private readonly requiredAnchors=new Set<string>();

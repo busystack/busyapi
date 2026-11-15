@@ -1,14 +1,15 @@
-import {SourceError,escape} from './document';
-import type {SourcePlan} from './source_plan';
+import {SourceError} from './document';
+import type {SourceLocation,SourcePlan} from './source_plan';
+import type {MigrationFlatPlan,MigrationFlatValue} from './migration_flat_items';
 import type {MigrationSchemaOwners} from './migration_schema_owners';
 import {compare,decimal} from './exact_numbers';
 import {rawPatternBounds} from './migration_binary_constraints';
 
 /** Swagger §6.4.9 has an opaque single file parameter, with no internal
- * schema model. Consolidate only raw wrappers and parameter metadata; a file
- * reference is never copied into a flat Parameter or Items Object. */
-export function materializeFormFile(sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,source:SourcePlan,pointer:string,octetString=true):boolean {
-    const metadata=new Map<string,{source:SourcePlan;pointer:string}>(),seen=new Set<string>();let work=0,valid=true;
+ * schema model. Qualify raw wrappers and exact metadata without producing a
+ * temporary Schema Object or copying its references into flat Parameters. */
+export function planFormFile(sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,inputs:readonly SourceLocation[],octetString=true):MigrationFlatPlan|undefined {
+    const metadata=new Map<string,SourceLocation>(),seen=new Set<string>();let work=0,valid=true;
     const visit=(source:SourcePlan,pointer:string)=>{
         if(++work>50000)throw new SourceError('limit.migration.form-file','File field materialization exceeds 50000 states');
         const id=JSON.stringify([source.doc.id,pointer]);if(seen.has(id)){valid=false;return;}seen.add(id);
@@ -26,23 +27,23 @@ export function materializeFormFile(sources:ReadonlyMap<string,SourcePlan>,owner
             }
             else if(name==='description'||name.startsWith('x-')){
                 const previous=metadata.get(name);
-                if(previous&&previous.source.doc.dataJson(previous.pointer)!==source.doc.dataJson(field.pointer))valid=false;
-                metadata.set(name,{source:source.fork(),pointer:field.pointer});
+                if(previous&&sources.get(previous.resource)!.doc.dataJson(previous.pointer)!==source.doc.dataJson(field.pointer))valid=false;
+                metadata.set(name,{resource:source.doc.id,pointer:field.pointer});
             }else valid=false;
         }
         seen.delete(id);
     };
-    visit(source,pointer);if(!valid)return false;
-    // Original Schema Object identities were retained by the whole form owner.
-    source.remove(pointer);source.set(pointer,{type:'file'});
-    for(const [name,field]of metadata)owners.copyAssertionField(source,pointer+'/'+escape(name),field.source,field.pointer);
-    return true;
+    for(const input of inputs)visit(sources.get(input.resource)!,input.pointer);
+    if(!valid)return;
+    return {type:'file',fields:new Map<string,MigrationFlatValue>([
+        ['type',{raw:'"file"'}],...[...metadata].map(([name,source])=>[name,{source}] as const),
+    ])};
 }
 
 /** A one-item array has the same wire multiplicity as a single file. Wider
  * arrays cannot become Swagger Items(file), nor duplicate name/in parameters. */
-export function materializeSingletonFormFile(sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,source:SourcePlan,pointer:string,octetString=true):boolean {
-    const items:{source:SourcePlan;pointer:string}[]=[],metadata=new Map<string,{source:SourcePlan;pointer:string}>();
+export function planSingletonFormFile(sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,inputs:readonly SourceLocation[],octetString=true):MigrationFlatPlan|undefined {
+    const items:SourceLocation[]=[],metadata=new Map<string,SourceLocation>();
     const active=new Set<string>();let work=0,valid=true;
     let minimum=decimal('0'),maximum:ReturnType<typeof decimal>|undefined;
     const visit=(source:SourcePlan,pointer:string)=>{
@@ -56,8 +57,8 @@ export function materializeSingletonFormFile(sources:ReadonlyMap<string,SourcePl
             else if(name==='items'){
                 if(field.kind==='array'){
                     if(field.children.size!==1)valid=false;
-                    else items.push({source:source.fork(),pointer:field.children.values().next().value!.pointer});
-                }else items.push({source:source.fork(),pointer:field.pointer});
+                    else items.push({resource:source.doc.id,pointer:field.children.values().next().value!.pointer});
+                }else items.push({resource:source.doc.id,pointer:field.pointer});
             }
             else if(name==='minItems'||name==='maxItems'){
                 // Bounds in positive conjunctions intersect. A redundant
@@ -68,21 +69,15 @@ export function materializeSingletonFormFile(sources:ReadonlyMap<string,SourcePl
             }else if(name==='type'&&field.value==='array'||name==='uniqueItems')continue;
             else if(name==='description'||name.startsWith('x-')){
                 const previous=metadata.get(name);
-                if(previous&&previous.source.doc.dataJson(previous.pointer)!==source.doc.dataJson(field.pointer))valid=false;
-                metadata.set(name,{source:source.fork(),pointer:field.pointer});
+                if(previous&&sources.get(previous.resource)!.doc.dataJson(previous.pointer)!==source.doc.dataJson(field.pointer))valid=false;
+                metadata.set(name,{resource:source.doc.id,pointer:field.pointer});
             }
             else valid=false;
         }
         active.delete(id);
     };
-    visit(source,pointer);
-    if(!valid||compare(minimum,decimal('1'))!==0||maximum===undefined||compare(maximum,decimal('1'))!==0||!items.length)return false;
-    const captured=source.fork();
-    source.remove(pointer);source.set(pointer,{allOf:[]});
-    for(const [index,item]of items.entries())owners.copyAssertionField(source,pointer+'/allOf/'+index,item.source,item.pointer);
-    if(!materializeFormFile(sources,owners,source,pointer,octetString)){
-        source.remove(pointer);source.copy(captured,pointer,pointer);return false;
-    }
-    for(const [name,field]of metadata)owners.copyAssertionField(source,pointer+'/'+escape(name),field.source,field.pointer);
-    return true;
+    for(const input of inputs)visit(sources.get(input.resource)!,input.pointer);
+    if(!valid||compare(minimum,decimal('1'))!==0||maximum===undefined||compare(maximum,decimal('1'))!==0||!items.length)return;
+    const plan=planFormFile(sources,owners,items,octetString);if(!plan)return;
+    return {type:'file',fields:new Map([...plan.fields,...[...metadata].map(([name,source])=>[name,{source}] as const)])};
 }
