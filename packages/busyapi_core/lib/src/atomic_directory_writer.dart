@@ -252,16 +252,6 @@ class AtomicDirectoryWriter {
     }
 
     active();
-    if (replaceIdentity != null) {
-      final previous = await inspect(target);
-      if (previous.metadata['operation'] == 'import')
-        throw CoreFailure(
-          'output.source',
-          'An imported project is source, not replaceable derived output',
-        );
-      if (previous.identity != replaceIdentity)
-        throw OutputDirectoryChanged(target);
-    }
     final api = LinuxAtomicFileApi.instance;
     if (!api.isAvailable)
       throw CoreFailure(
@@ -350,7 +340,14 @@ class AtomicDirectoryWriter {
         published = true;
         await afterPublish?.call();
       } else {
-        if ((await inspect(target)).identity != replaceIdentity)
+        final previous = await inspect(target);
+        if (previous.metadata['operation'] == 'import') {
+          throw CoreFailure(
+            'output.source',
+            'An imported project is source, not replaceable derived output',
+          );
+        }
+        if (previous.identity != replaceIdentity)
           throw OutputDirectoryChanged(target);
         final error = api.exchange(stage.path, target);
         if (error != null) throw OutputDirectoryChanged(target);

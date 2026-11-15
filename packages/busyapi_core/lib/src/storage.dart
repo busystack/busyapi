@@ -86,6 +86,50 @@ Future<List<int>> _readBounded(
   }
 }
 
+Future<List<int>> _readVerifiedArtifactAt(
+  String path,
+  int initialLength,
+  String identity,
+) async {
+  if (initialLength >= 262144) {
+    return Isolate.run(
+      () => _readAndVerifyArtifact(path, initialLength, identity),
+    );
+  }
+  final bytes = await _readBounded(
+    File(path),
+    initialLength,
+    maxBytes: 128 * 1024 * 1024,
+  );
+  // Growth can cross the cutoff after stat; keep hashing off the caller then.
+  if (await contentIdentityAsync(bytes) != identity) {
+    throw CoreFailure(
+      'access.artifact.changed',
+      'The captured ordinary artifact changed',
+    );
+  }
+  return bytes;
+}
+
+Future<List<int>> _readAndVerifyArtifact(
+  String path,
+  int initialLength,
+  String identity,
+) async {
+  final bytes = await _readBounded(
+    File(path),
+    initialLength,
+    maxBytes: 128 * 1024 * 1024,
+  );
+  if (contentIdentity(bytes) != identity) {
+    throw CoreFailure(
+      'access.artifact.changed',
+      'The captured ordinary artifact changed',
+    );
+  }
+  return bytes;
+}
+
 void privatePermissions(String path, int mode) {
   final ptr = path.toNativeUtf8();
   try {
@@ -397,23 +441,16 @@ class ProjectAccess {
   Future<List<int>> readVerifiedArtifact(String path, String identity) =>
       _anchored(
         path,
-        (target) => _regular(target, (file, stat) async {
+        (target) => _regular(target, (file, stat) {
           if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(identity))
             throw CoreFailure(
               'access.artifact.identity',
               'Invalid artifact identity',
             );
-          final bytes = await _readBounded(
-            file,
-            stat.size,
-            maxBytes: 128 * 1024 * 1024,
-          );
-          if (await contentIdentityAsync(bytes) != identity)
-            throw CoreFailure(
-              'access.artifact.changed',
-              'The captured ordinary artifact changed',
-            );
-          return bytes;
+          // _regular keeps this descriptor leased until the worker returns.
+          // Known large files are read and hashed in one worker, which
+          // transfers the result on exit instead of receiving a buffer copy.
+          return _readVerifiedArtifactAt(file.path, stat.size, identity);
         }, maxBytes: 128 * 1024 * 1024),
       );
   Future<int> mode(String path, {int maxBytes = resourceByteLimit}) =>

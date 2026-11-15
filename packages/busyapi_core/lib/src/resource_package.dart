@@ -515,7 +515,7 @@ Future<_ResourcePackageRuntime> _readResourcePackageRuntime(
       size += data.length;
       if (size > 180 * 1024 * 1024 ||
           path != 'libexec/busyapi/node' &&
-              await contentIdentityAsync(data) != entry.value)
+              contentIdentity(data) != entry.value)
         throw const FormatException();
       identities[path] = entry.value as String;
       files[path == 'libexec/busyapi/resource-package-loader'

@@ -1,8 +1,30 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:busyapi_core/busyapi_core.dart';
 import 'package:test/test.dart';
+
+class _ArtifactStatFile implements File {
+  _ArtifactStatFile(this.file, this.afterStat);
+  final File file;
+  final Future<void> Function(String) afterStat;
+
+  @override
+  String get path => file.path;
+  @override
+  Future<FileStat> stat() async {
+    final stat = await file.stat();
+    await afterStat(path);
+    return stat;
+  }
+
+  @override
+  Future<RandomAccessFile> open({FileMode mode = FileMode.read}) =>
+      file.open(mode: mode);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   late Directory temp;
@@ -84,6 +106,96 @@ void main() {
     );
     expect(await Directory('${temp.path}/not-a-binary').exists(), false);
   });
+  for (final size in [128, 262144]) {
+    test(
+      'verified artifact $size-byte reads retain their descriptor through pathname replacement and access close',
+      () async {
+        final file = File('${temp.path}/artifact'),
+            bytes = List<int>.generate(size, (index) => index % 256),
+            entered = Completer<String>(),
+            release = Completer<void>(),
+            originalZone = Zone.current;
+        await file.writeAsBytes(bytes);
+        final pending = IOOverrides.runZoned(
+          () => access.readVerifiedArtifact(file.path, contentIdentity(bytes)),
+          createFile: (path) => _ArtifactStatFile(
+            originalZone.run(() => File(path)),
+            (path) async {
+              if (path.startsWith('/proc/self/fd/') &&
+                  !entered.isCompleted &&
+                  await Link(path).target() == file.path) {
+                entered.complete(path);
+                await release.future;
+              }
+            },
+          ),
+        );
+        try {
+          final descriptor = await entered.future;
+          final retained = await file.rename('${temp.path}/retained');
+          final replacement = File('${temp.path}/replacement');
+          await replacement.writeAsString('different bytes');
+          await Link(file.path).create(replacement.path);
+          access.close();
+          expect(await Link(descriptor).target(), retained.path);
+          release.complete();
+          expect(await pending, bytes);
+          expect(await replacement.readAsString(), 'different bytes');
+          String? target;
+          try {
+            target = await Link(descriptor).target();
+          } on FileSystemException {
+            /* The held descriptor was closed. */
+          }
+          expect(target, isNot(retained.path));
+        } finally {
+          if (!release.isCompleted) release.complete();
+          await pending;
+        }
+      },
+    );
+  }
+  test(
+    'verified artifact growth past the captured size retains the 128-MiB bound',
+    () async {
+      final file = File('${temp.path}/growing-artifact'),
+          bytes = List<int>.filled(262144, 42),
+          entered = Completer<void>(),
+          release = Completer<void>(),
+          originalZone = Zone.current;
+      await file.writeAsBytes(bytes);
+      final pending = IOOverrides.runZoned(
+        () => access.readVerifiedArtifact(file.path, contentIdentity(bytes)),
+        createFile: (path) =>
+            _ArtifactStatFile(originalZone.run(() => File(path)), (path) async {
+              if (path.startsWith('/proc/self/fd/') &&
+                  !entered.isCompleted &&
+                  await Link(path).target() == file.path) {
+                entered.complete();
+                await release.future;
+              }
+            }),
+      );
+      final rejected = expectLater(
+        pending,
+        throwsA(
+          isA<CoreFailure>().having((e) => e.code, 'code', 'limit.bytes'),
+        ),
+      );
+      try {
+        await entered.future;
+        final writer = await file.open(mode: FileMode.append);
+        try {
+          await writer.truncate(128 * 1024 * 1024 + 1);
+        } finally {
+          await writer.close();
+        }
+      } finally {
+        release.complete();
+      }
+      await rejected;
+    },
+  );
   test('explicit executable publication is bounded, recorded and verified without making source data executable', () async {
     final destination = '${temp.path}/loader';
     await access.publishOutput(
