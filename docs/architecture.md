@@ -7,10 +7,14 @@ integration. Tests of observable behavior and real filesystem/process boundaries
 remain acceptance gates. Private conversion layouts and build-script ordering
 are implementation details, not independent requirements.
 
-Migration protocol compatibility is tested in `migration_protocol_test.dart`:
-the shipped producer/consumer require revision 107 and reject stale producers.
-Semantic suites test meaning independently of the revision number; the former
-30/91 assertions have been removed rather than accepted as alternate protocols.
+Engine compatibility is admitted once through transport protocol 2 and the
+existing installed inventory. Admission binds the actual separately loaded
+helpers, not only the main script; the read-only resource-package runtime keeps
+its existing smaller inventory. `engine_admission_test.dart` covers changed or
+missing helpers and incompatible wire protocols. Per-feature producer literals
+do not negotiate compatibility. Conversion revision 107 remains exported rule
+and decision provenance. Semantic suites test meaning independently of these
+numbers; former 30/91 assertions and returned-version proxy matrices are removed.
 Meaningful native-family and reference semantics remain separate gates. Current
 qualification and the fresh independent native trailing-input reproduction are
 recorded in the [implementation status](implementation/native-openapi-support.md).
@@ -306,7 +310,10 @@ revisions and resource versions remain separate from the content snapshot ID.
 Core validates this footprint with the same input/version predicate used by
 AnalysisSnapshot; existing structural eligibility supplies the field restrictions.
 Final mutation does not depend on old global feedback or its checking state.
-Only an accepted flush of the same owned target can rebind its fields. Cache
+Pending fields and a local action on the same target are one proposal against
+the original capture and one accepted source transaction. Opening another owned
+dialog still finishes the preceding inline edit; unchanged authoring authority
+reuses its fields rather than issuing another inspection. Cache
 eviction preserves unchanged authority, while same-content permission changes
 and same-path project replacement cannot authorize a retired action. This adds
 no parser, graph, schema-check or per-paint freshness phase.
@@ -316,6 +323,25 @@ Object, Reference and Schema-tree query reloads use the current authoring
 footprint with the buffer revision. A permission-only authority change can
 therefore retire a reply even when content identity and generation stay equal;
 unchanged feedback preserves pending input, tree expansion and reading position.
+
+Source acceptance, recovery durability and feedback freshness are separate
+outcomes. An ordinary local mutation schedules feedback for its accepted revision
+without awaiting full analysis. Form Apply, navigation, save and replacement still
+await their required checkpoints. A checkpoint failure records a storage error;
+it does not restore a consumed form on its previous source capture. The existing
+`_PropertyInput` remains the input owner through binding and recovery. A captured
+form retains late inline input in that same target; Apply accepts it together
+with the form command, while Cancel returns it to its inline owner.
+
+Workspace locations are immutable `SourceLocation` values containing the entry
+root, physical resource/pointer and a separately typed semantic occurrence.
+Reference targets add presentation choices and optional captured Source reading
+hints. Folds, object pages,
+schema trees, reading positions and navigation retain these values while live;
+the workspace preference codecs alone read/write the historical JSON keys.
+`SemanticTransition` maps those locations without decoding storage formats.
+Schema expansion transfers and deletion/restoration selection remain explicit
+view policies. Retired view callbacks cannot recreate their old locations.
 
 The shared syntax cache keys resource identity and actual immutable text. Derived
 text cannot inherit its input's parse by retaining old generation/identity fields,
@@ -327,10 +353,14 @@ The same source-capture owner retains at most four ordinary contextual graphs
 per worker, with a 64 MiB estimated retention bound. The key includes the root,
 complete ordered resource membership, actual text, transaction metadata and URI
 aliases. Changed derived text cannot hit through an inherited generation.
-Explicit occurrence/planning captures stay separate; default analysis retains
-its existing unseeded interpretation. Example byte packets are validated for
-each call rather than cached with the graph. Analysis warms the supported base
-capture, and semantic search passes its acquired context into analysis.
+Explicit occurrence/planning captures stay separate; internal callers declare
+ordinary or planner intent. Example byte packets are validated for each call
+rather than cached with the graph. Dependency acquisition uses the existing
+reference interpretation and returns only acquisition requirements and early
+source feedback. Structural presentation is constructed lazily for a consumer
+and retained only after completion; cancellation owns each in-flight request.
+Semantic search and source planners acquire their closure without requesting an
+unused presentation.
 Path Item views own their derived diagnostics; capture publishes only active
 views before the final issue filter. Public queries cannot append dormant
 findings or consume a constructor-lifetime dynamic-reference budget. Reference

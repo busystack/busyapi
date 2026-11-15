@@ -12,6 +12,63 @@ commands are in [README](../../README.md). Superseded execution directives and
 dated results are in the [historical record](native-openapi-support-history.md).
 They are evidence, not active instructions or acceptance of the current candidate.
 
+## Architectural recovery in progress — 2026-11-15
+
+The current working tree changes internal representations and removes superseded
+paths. It has not yet produced a jointly qualified release candidate. The
+2026-11-14 qualification below applies to its recorded earlier candidate.
+
+- Request construction uses one complete batch and one decoder. The six former
+  content/form/media RPC dispatch entries and Dart fallback implementations are
+  deleted; independently used parameter and multipart planning remain. On the
+  immutable `a934e54f` source/helper cohort, all 132 cases in the four affected
+  Core request files and 415 cases in six engine files pass. Representative batch
+  payloads shrink from 904 to 353 UTF-8 bytes; the measured duplicate input digest
+  count drops from one to zero.
+- Dependency acquisition uses reference interpretation without intermediate
+  authoring/UI presentation. Completed structural feedback is shared; in-flight
+  cancellation remains local to its request. The same cohort passed 81 focused
+  Core capture cases and 291 registered engine/dispatcher/stream cases. A held
+  cancellation counterfactual reproduces the unrelated-request failure when the
+  old shared in-flight future is restored.
+- Workspace views now retain typed source locations. Storage codecs interpret
+  historical JSON keys only at persistence/restoration. Local authoring accepts
+  one source command, awaits its required recovery checkpoint, and schedules
+  feedback independently. The existing shared property input owner remains.
+  The focused desktop population passes 167 unique cases against the same
+  helper cohort with a separately recorded desktop/model overlay: 106 relocation
+  cases and 61 editing/navigation/recovery cases. Four obsolete fixture
+  expectations were corrected without changing deadlines or behavior assertions:
+  one command has one undo, and pending-feedback races hold the next actual job
+  when completed structural presentation can be reused. Original failed runs
+  and the four passing corrections are retained separately.
+- Conversion now has common captured-field and final relocation emission, but
+  supported families still use staged source mutation, temporary owners and
+  provenance composition. Those remaining mechanisms must be removed before
+  architectural recovery can be accepted. A shared emitter alone is insufficient.
+- Engine compatibility is admitted at transport protocol 2 against the actual
+  loaded helper inventory. A separately receipted Core overlay passed 20 actual
+  admission/session controls, including successful same-byte restart, coherent
+  changed-cohort refusal, and repair after an initial incompatible handshake.
+  Two CONNECT/cancellation and two schema-valid prepared-byte correspondence
+  controls also pass. Conversion revision 107 remains exported provenance rather
+  than a per-feature compatibility negotiation.
+
+The documentation/display and semantic Git boundary checks add 61 passing Core
+cases and 16 passing engine display cases on the immutable cohort, including
+malformed packet rejection, exact original Source actions and CLI relocation.
+All 1,471 captured source files and eight declared runtime files match their
+receipts afterward. These focused counts are not a full-suite qualification.
+
+The original full resource-package workflow still exceeded its unchanged
+two-minute deadline before reaching standalone checks. Supplementary actual
+moved standalone YAML/JSON checks pass, including absent optional helpers and
+changed/missing required runtime refusals; they do not replace that failed gate.
+Evidence is under `build/diagnostics/architecture-20261115/current-views/` and
+`build/diagnostics/simplification-review-20261114/cohort-acquisition/`, with
+immutable source/helper receipts retained alongside the private test cohorts.
+Native input and release acceptance remain unqualified.
+
 ## Simplification status — 2026-11-14
 
 | Area | Landed responsibility and deleted mechanisms |
@@ -20,12 +77,12 @@ They are evidence, not active instructions or acceptance of the current candidat
 | Drafts and recovery | Owned draft revisions replace repeated draft serialization. Changes schedule affected owners rather than sweeping the workspace. Form Apply awaits one final checkpoint. The existing writer batches records and permits one newer payload to replace an encoding payload before forcing durable progress. Explicit close/replacement drains and grouped ordering remain. |
 | Captures and assistance | Immutable root-local acquisition is separate from semantic analysis. Relevant resource observations invalidate captures; actual bytes and permissions own versions. Syntax is reused by immutable resource text/identity, distinct from contextual semantics. Folding constructs no graph. Inspection, completion and Design use the existing field definitions. Node owns execution scheduling; Dart owns transport and lifetime. |
 | Authoring and saving | Specialized and generic forms share field metadata, draft ownership and transaction boundaries. PublicationStore is the sole source saver. One immutable v1 source-save intent replaces per-file journal rewrites; v2 file-operation checkpoints remain. Atomic writes, exact disk conflicts, permissions, partial outcomes and interruption recovery remain. |
-| Conversion | TypeScript owns semantics; Dart retains packet/path/capture/review/publication authority. Captured typed occurrences point directly to final owners; intermediate owner-edge composition and chain traversal are removed. Actual structural edits retain CST projection and typed reference/resource/URI/Markdown provenance. Unchanged stages reuse captures and skip repeated projection/checking. Migrated families no longer use temporary preparation/retirement or duplicate entry/role passes. Redundant SourcePlan fork parsing and propose.moveOperation are removed. |
+| Conversion | TypeScript owns semantics; Dart retains packet/path/capture/review/publication authority. Owner-chain traversal, some duplicate preparation and redundant SourcePlan fork parsing are removed. Unchanged stages reuse captures. Staged CST mutation, temporary owners, context reseeding and provenance composition remain in supported transformations; the earlier broader removal claim was incorrect. |
 | Requests, mock and streams | Captured operations and immutable body inputs reuse secret-free preparation across Preview/Send. Dispatch still resolves credentials/TLS and rechecks selected files. Shared recipes replace equivalent multipart/form regeneration and preliminary mock body proofs. One bounded stream owner replaces full-source/unfinished-record chunk IPC and growing-buffer copies. Uncompressed responses reuse retained original bytes; mock startup derives one bundle. |
 | Outputs and governance | Prepared immutable files use the existing common publisher. Generator selection/execution share one runtime. Renderer admission reuses verified installed bytes. One immutable policy closure binds explicit approval to a run; final dispatch and isolation remain. |
 | Build and cleanup | Candidate assembly and qualification are separate. Assets prepare once per input signature; official widgets run once and no persistent suite receipt authorizes release. Both existing profiles remain. Test helpers/package outputs are outside production assets. Dead UI constants, duplicate input/menu mechanics and obsolete probes are removed; reachable Linux fallback behavior remains. |
 
-Compatibility is tested centrally at migration revision 107. Semantic suites no
+The earlier candidate used migration revision 107. Semantic suites no
 longer require unrelated revisions 30/91, private conversion layout or historical
 build-script ordering. Meaningful semantic cases, exact input, race/interruption
 injection, native assertions, correctness watchdogs and durability barriers remain.
