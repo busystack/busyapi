@@ -60,10 +60,31 @@ malformed packet rejection, exact original Source actions and CLI relocation.
 All 1,471 captured source files and eight declared runtime files match their
 receipts afterward. These focused counts are not a full-suite qualification.
 
-The original full resource-package workflow still exceeded its unchanged
-two-minute deadline before reaching standalone checks. Supplementary actual
-moved standalone YAML/JSON checks pass, including absent optional helpers and
-changed/missing required runtime refusals; they do not replace that failed gate.
+The first full resource-package run exceeded its unchanged two-minute deadline
+before standalone checks. A later exact Core overlay, with a freshly compiled
+CLI, passed that original complete case in 70.057 seconds under the same bound.
+It reached working/repeated publication, owned replacement, source saving,
+CLI export, actual relocated standalone loading/network trace and all tamper
+refusals. Its four Node helpers and packaged loader retained the immutable
+cohort identities; this is not whole-current-converter or native qualification.
+The overlay's 22 artifact/publication controls and source/runtime guards pass.
+Supplementary standalone YAML/JSON checks also pass, including absent optional
+helpers and changed/missing required runtime refusals. The original timeout log
+remains evidence; the later pass does not establish its cause.
+
+Known large artifacts now read and hash in one worker through their held regular
+descriptor. The terminating worker returns its bytes without the former full
+hash-input transfer; small captures preserve actual-size hashing dispatch.
+The output publisher removes its redundant initial replacement inspection,
+retaining the final pre-exchange ownership/source check, actual displaced-output
+verification and final distributed-byte verification. Exact digests, permissions,
+growth bounds and durable publication remain at these boundaries. Five paired prototype
+samples for the 122,889,056-byte runtime binary measured median direct peak RSS
+562,212 to 448,760 KiB and outer-worker peak RSS 498,776 to 447,228 KiB. Read/hash
+elapsed time was approximately flat; these measurements establish no native
+input or complete-workflow speed claim. Final Core evidence is in
+`/tmp/busyapi-artifact-read-final-k06jfp93/acceptance.json`; paired measurements
+are in `/tmp/busyapi-artifact-read-transfer-62kwa0wb/summary.json`.
 Evidence is under `build/diagnostics/architecture-20261115/current-views/` and
 `build/diagnostics/simplification-review-20261114/cohort-acquisition/`, with
 immutable source/helper receipts retained alongside the private test cohorts.
