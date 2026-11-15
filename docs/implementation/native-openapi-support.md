@@ -98,6 +98,16 @@ paths. It has not yet produced a jointly qualified release candidate. The
   cohort; all 40 private helper hashes and captured source hashes match after
   execution. The four production workers are a separate asset group. Direct
   native-consumer integration and deletion of the adapter remain open.
+  External Example relocation now shares one copy/naming/URI routine between
+  final planned fields and the temporary graph adapter. A frozen module-only
+  overlay passes 150 of 152 existing Example controls; the two reusable-media
+  Swagger failures have identical problem packets with the original adapter.
+  Five direct planning groups pass exact bytes, opaque literal isolation, moved
+  cold reopening without aliases for an ordinary retrieval base, output collision
+  and missing-capture refusals, uncaptured final-locator rejection, and retained
+  HTTP-identity mappings. Such fixed HTTP identities can require the existing
+  manifest mapping for opaque bytes. This qualifies the shared routine, not the
+  concurrent modern-family integration or removal of its temporary adapter.
 - Engine compatibility is admitted at transport protocol 2 against the actual
   loaded helper inventory. A separately receipted Core overlay passed 20 actual
   admission/session controls, including successful same-byte restart, coherent

@@ -508,5 +508,25 @@
     },
     "uniquePassed": 189,
     "diagnostics": "build/diagnostics/architecture-20261115/flat-occurrences"
+  },
+  "plannedExampleRelocation": {
+    "scope": "Frozen flat-occurrence checkpoint plus external Example module only; concurrent modern-family integration excluded.",
+    "sourceIdentity": "f1e13c0ea2ed358785e74a5a5ab95577fcadaf745fffa53dc28acf5f799474b8",
+    "sourceFiles": 527,
+    "sourceGuard": true,
+    "privateHelpers": 6,
+    "privateHelperGuard": true,
+    "productionWorkersBuiltOrTested": false,
+    "existingSuite": {
+      "tests": 152,
+      "passed": 150,
+      "failed": 2
+    },
+    "sameTwoFailurePacketsWithOriginalAdapter": true,
+    "directPlanningGroupsPassed": 5,
+    "typecheckExitCode": 0,
+    "nativeOrReleaseQualified": false,
+    "completeCurrentConversionQualified": false,
+    "diagnostics": "build/diagnostics/architecture-20261115/example-occurrences"
   }
 }
