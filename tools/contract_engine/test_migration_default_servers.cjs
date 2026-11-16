@@ -45,6 +45,15 @@ for(const alias of [false,true])test(`YAML implicit Server alias=${alias} retain
  if(alias)assert(result.presentationChanges.some(change=>change.resource===root&&change.pointer==='/servers'));
  assert.equal(input.resources[0].text,text);
 });
+for(const targetVersion of ['3.1.2','3.2.1'])test(`${targetVersion} a changed anchored Info retains its independent literal alias`,async()=>{
+ const root='https://contracts.example.invalid/anchored-info.yaml',text='openapi: 3.0.4\ninfo: &details\n  title: "Terms"\n  version: "1"\n  termsOfService: /terms\nx-copy: *details # independent literal\nservers: [{url: https://api.invalid/v1}]\npaths: {}\n';
+ const input={root,snapshot:'anchored-info',resources:[{id:root,text,generation:1}],targetVersion,destination:'file:///output/anchored-info/'};
+ const result=await planMigration(input);assert.equal(result.complete,true,JSON.stringify(result.problems));
+ const resource=result.outputs.find(output=>output.id===result.outputRoot),value=YAML.parse(resource.text);
+ assert.equal(value.info.termsOfService,'https://api.invalid/terms');assert.equal(value['x-copy'].termsOfService,'/terms');
+ assert(resource.text.includes('# independent literal'));assert.equal(analyse({root:result.outputRoot,resources:result.outputs.map(output=>({id:output.id,text:output.text,generation:0}))}).complete,true);
+ assert.equal(input.resources[0].text,text);
+});
 for(const format of ['yaml','json'])test(`3.2 ${format} implicit Server uses captured retrieval rather than $self`,async()=>{
  const root='file:///approved/api.'+format,retrieval='https://retrieval.example.invalid/source/api.'+format,identity='https://logical.example.invalid/identity',value={openapi:'3.2.1',$self:identity,info:{title:'Logical identity',version:'API-1'},paths:{'/items':{get:{responses:{204:{description:'No body'}}}}}},text=format==='json'?JSON.stringify(value,null,2):YAML.stringify(value),resources=[{id:root,aliases:[retrieval],text,generation:7}],result=await planMigration({root,snapshot:'logical-default',resources,targetVersion:'3.2.1',destination:'file:///output/logical/'});
  assert.equal(result.status,'faithfully-convertible',JSON.stringify(result.problems));assert.equal(result.complete,true);

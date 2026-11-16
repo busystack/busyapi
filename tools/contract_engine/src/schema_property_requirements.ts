@@ -25,9 +25,11 @@ export class SchemaPropertyRequirements {
   if(!scope||!supportedSchemaDialect(scope))return false;
   const value=this.graph.docs.get(target.resource)?.dataNode(target.pointer)?.value;
   if(!value||typeof value!=='object'||Array.isArray(value))return false;
-  if(Array.isArray(value.required)&&value.required.includes(name)&&this.applies(scope,name))return true;
+  const replacement=this.graph.referenceObject(value,scope);
+  if(!replacement&&Array.isArray(value.required)&&value.required.includes(name)&&this.applies(scope,name))return true;
   const nested=new Set(seen).add(key);
   if(this.edges.get(key)?.some(reference=>this.requires(reference,name,nested)))return true;
+  if(replacement)return false;
   const child=(keyword:string,index:number)=>({...target,pointer:target.pointer+'/'+keyword+'/'+index});
   if(Array.isArray(value.allOf)&&value.allOf.some((_:unknown,index:number)=>this.requires(child('allOf',index),name,nested)))return true;
   for(const keyword of ['anyOf','oneOf'])if(Array.isArray(value[keyword])&&value[keyword].length&&value[keyword].every((_:unknown,index:number)=>this.requires(child(keyword,index),name,nested)))return true;

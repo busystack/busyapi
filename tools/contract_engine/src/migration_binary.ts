@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {segments,escape,RawJsonValue,SourceError} from './document';
 import {mediaTypes} from './media_types';
 import {FormSemantics,formContentType} from './form_semantics';
@@ -26,6 +27,15 @@ export type BinaryStep=Readonly<{property:string}>|'item'|'nested';
 type Use=BinaryUse;
 type Step=BinaryStep;
 type Visit=Readonly<{scope:GraphScope;path:readonly Step[]}>;
+const nestedApplication:readonly BinaryStep[]=Object.freeze(['nested']);
+/** MIME part selection ends once the value is nested ordinary data. Reuse
+ * that same finite classification in original discovery and output states. */
+export function binaryApplicationPath(path:readonly BinaryStep[]):readonly BinaryStep[] {
+    return path.includes('nested')||path.length>8||path.filter(step=>typeof step==='object').length>1?nestedApplication:path;
+}
+const rawApplicationPrefix=(path:readonly BinaryStep[],prefix:readonly BinaryStep[]):boolean=>
+    !prefix.includes('nested')&&prefix.length<=path.length&&prefix.every((step,index)=>typeof step==='object'?
+        typeof path[index]==='object'&&step.property===(path[index] as {property:string}).property:step===path[index]);
 const identity=(scope:Pick<GraphScope,'resource'|'pointer'>)=>JSON.stringify([scope.resource,scope.pointer]);
 
 /** Occurrence context comes from the canonical graph, not the schema's file
@@ -228,7 +238,7 @@ export class BinaryUses {
                 // Once more than one nested property is crossed, the value is
                 // ordinary data rather than the MIME part itself. Collapse only
                 // that classification state; recursive references remain bounded.
-                if(next.length>8||next.filter(step=>typeof step==='object').length>1)next=['nested'];
+                next=binaryApplicationPath(next);
                 pending.push({scope:ancestor,path:next});
             }
         }
@@ -429,13 +439,14 @@ function binaryReversePlan(analysis:BinaryUses,context:ReferenceGraph,scope:Grap
 }
 
 export type MigrationBinaryOutput=Readonly<{
+    program:string;
     fields:ReadonlyMap<string,MigrationOutputOccurrence>;omitted:ReadonlySet<string>;
     conjunctions:readonly MigrationOutputOccurrence[];history:readonly SourceLocation[];
     representation:MigrationBinaryRepresentation;preserved:readonly GraphScope[];
-    unapplied:readonly Readonly<{scope:GraphScope;proof:Readonly<{kind:'raw-non-string-content';representation:MigrationBinaryRepresentation}>}>[];
+    unapplied:readonly Readonly<{scope:GraphScope;proof:Readonly<{kind:'raw-non-string-content';representation:MigrationBinaryRepresentation;applicationPath?:readonly BinaryStep[]}>}>[];
     replacement?:Readonly<{context:ReferenceGraph;application:GraphScope;scope:GraphScope;
         proof:Readonly<{kind:'binary-representation';fields:readonly string[];result:BinaryPlan;
-            constraints:ReturnType<BinaryConstraintProofs['output']>;uses:readonly BinaryUse[]|undefined}>}>;
+            constraints:ReturnType<BinaryConstraintProofs['output']>;uses:readonly BinaryUse[]|undefined;applicationPath?:readonly BinaryStep[]}>}>;
 }>;
 
 /** Actual media selection carries every prepared raw path through containing
@@ -443,12 +454,16 @@ export type MigrationBinaryOutput=Readonly<{
  * data. Independent data copies select their own original sources explicitly.
  * No generated assertion is parsed or assigned an intermediate coordinate. */
 export function compileMigrationBinaryOutput(analysis:BinaryUses,context:ReferenceGraph,scope:GraphScope,target:string,issue:MigrationIssue,
-    selectedUses?:readonly BinaryUse[]):MigrationBinaryOutput|undefined {
+    selectedUses?:readonly BinaryUse[],applicationPath?:readonly BinaryStep[]):MigrationBinaryOutput|undefined {
     const original=context.docs.get(scope.resource)!.dataNode(scope.pointer)!,value=original.value,from=scope.family;
     if(!value||typeof value!=='object'||Array.isArray(value)||context.referenceObject(value,scope)||
         !(from==='2.0'&&target==='3.0'||(from==='2.0'||from==='3.0')&&modernFamily(target)||modernFamily(from)&&(target==='2.0'||target==='3.0')))return;
     const sources=selectedUses===undefined?undefined:new Set(selectedUses.map(use=>use.source));
-    const prepared=sources===undefined?undefined:analysis.constraints.usesFor(scope).filter(use=>sources.has(use.source));
+    const prefix=applicationPath===undefined?undefined:binaryApplicationPath(applicationPath);
+    // Select the original application's contributing cases, not a reduced
+    // Case.paths proof. Containing literals keep their joint raw-path evidence.
+    const prepared=sources===undefined?undefined:analysis.constraints.usesFor(scope).filter(use=>sources.has(use.source)&&
+        (prefix===undefined||rawApplicationPrefix(use.path,prefix)));
     const constraints=analysis.constraints.output(scope,from,target,issue,prepared);
     const plan=(modernFamily(from)?binaryReversePlan:binaryUpgradePlan)(analysis,context,scope,target,issue,selectedUses);if(!plan)return;
     const fields=new Map<string,MigrationOutputOccurrence>(),omitted=new Set([...constraints.omitted,...plan.omitted]);
@@ -461,30 +476,139 @@ export function compileMigrationBinaryOutput(analysis:BinaryUses,context:Referen
     const conjunctions:MigrationOutputOccurrence[]=assertions.map(raw=>migrationValueOccurrence(new RawJsonValue(raw)));
     if(plan.formatConjunct)conjunctions.push(Object.freeze({kind:'mapping',fields:new Map([['format',
         capturedMigrationOccurrence(context.docs.get(scope.resource)!,plan.formatConjunct.pointer,{context,scope})]])}));
+    // Equal effects on the same original contextual Scope are one program.
+    // Proof uses remain on the result; only this identity canonicalizes order.
+    const program=JSON.stringify({
+        fields:[...fields].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([name,field])=>{
+            const value=(field as Extract<MigrationOutputOccurrence,{kind:'value'}>).value;
+            return [name,value instanceof RawJsonValue?['raw',value.text]:['value',value]];
+        }),
+        omitted:[...omitted].sort(),assertions:[...assertions].sort(),
+        history:[...history.values()].map(at=>JSON.stringify([at.resource,at.pointer])).sort(),
+        formatConjunct:plan.formatConjunct?value.format:null,
+        preserved:plan.inactiveContent?[plan.inactiveContent.resource,plan.inactiveContent.pointer]:null,
+    });
     const changed=fields.size||omitted.size||conjunctions.length||history.size;
-    return Object.freeze({fields,omitted,conjunctions:Object.freeze(conjunctions),representation:plan.representation,
+    return Object.freeze({program,fields,omitted,conjunctions:Object.freeze(conjunctions),representation:plan.representation,
         preserved:Object.freeze(plan.inactiveContent?[plan.inactiveContent]:[]),
         unapplied:Object.freeze(plan.inactiveContent?[Object.freeze({scope:plan.inactiveContent,
-            proof:Object.freeze({kind:'raw-non-string-content' as const,representation:plan.representation})})]:[]),
+            proof:Object.freeze({kind:'raw-non-string-content' as const,representation:plan.representation,...(prefix===undefined?{}:{applicationPath:prefix})})})]:[]),
         history:Object.freeze([...history.values()]),...(changed?{replacement:Object.freeze({context,application:scope,scope,
             proof:Object.freeze({kind:'binary-representation' as const,fields:Object.freeze([...new Set([
                 ...fields.keys(),...omitted,...[...history.values()].map(location=>segments(location.pointer).at(-1)!)
             ])].filter(name=>original.children.has(name))),
-                result:plan,constraints,uses:prepared===undefined?undefined:Object.freeze(prepared)})})}:{})});
+                result:plan,constraints,uses:prepared===undefined?undefined:Object.freeze(prepared),...(prefix===undefined?{}:{applicationPath:prefix})})})}:{})});
 }
 
-/** OAS 3.0.4 §4.4.2 / 3.1.2 §§4.4.2–4.4.2.1. Encoded strings retain
- * their type and base64 spelling. Raw leaves are outside JSON types in modern
- * OAS; only proved raw occurrences can lose the legacy octet-string type.
- * Assertions with no established raw-instance mapping remain located blockers. */
+/** Propagate already-proved local effects over original Schema dependencies.
+ * SCCs give recursive applications one child-first recipe. Only components
+ * touched by an actual recipe and their ancestors receive selection keys. */
+export function compileMigrationBinaryProgramKeys(dependencies:ReadonlyMap<string,ReadonlySet<string>>,
+    effects:readonly ReadonlyMap<string,string>[],stateIdentity:(state:string)=>string=state=>state):readonly ReadonlyMap<string,string>[] {
+    let work=0,states=0;
+    const inspect=()=>{if(++work>2000000)throw new SourceError('limit.migration.binary-program','Binary program propagation exceeds 2000000 dependency states');};
+    const compare=(a:string,b:string)=>a<b?-1:a>b?1:0;
+    type Selection={effects:readonly (readonly [string,string])[];keys?:ReadonlyMap<string,string>};
+    const selections=new Map<string,Selection>(),requests:Selection[]=[];
+    for(const input of effects){
+        inspect();const entries=[...input];for(const _ of entries)inspect();entries.sort(([a],[b])=>compare(a,b));
+        const recipe=JSON.stringify(entries);let selection=selections.get(recipe);
+        if(!selection){selection={effects:entries};selections.set(recipe,selection);}requests.push(selection);
+    }
+    const seeds=new Set<string>();
+    for(const selection of selections.values())for(const [state]of selection.effects){
+        inspect();seeds.add(state);if(seeds.size>400000)throw new SourceError('limit.migration.binary-program','Binary program propagation exceeds 400000 original Schema states');
+    }
+    const empty:ReadonlyMap<string,string>=new Map();
+    if(!seeds.size)return Object.freeze(effects.map(()=>empty));
+    const parents=new Map<string,Set<string>>(),nodes=new Set<string>(seeds);
+    const admit=(state:string)=>{nodes.add(state);if(nodes.size>400000)throw new SourceError('limit.migration.binary-program','Binary program propagation exceeds 400000 original Schema states');};
+    for(const [state,children]of dependencies){
+        inspect();admit(state);
+        for(const child of children){inspect();admit(child);let incoming=parents.get(child);if(!incoming){incoming=new Set();parents.set(child,incoming);}incoming.add(state);}
+    }
+    // No other original Schema can depend on any selected effect.
+    const touched=new Set(seeds),pending=[...seeds];
+    for(let index=0;index<pending.length;index++){
+        inspect();for(const parent of parents.get(pending[index])??[]){inspect();if(!touched.has(parent)){touched.add(parent);pending.push(parent);}}
+    }
+    const visited=new Set<string>(),order:string[]=[],none:ReadonlySet<string>=new Set();
+    for(const state of touched){
+        inspect();if(visited.has(state))continue;
+        const stack:{state:string;children:Iterator<string>}[]=[{state,children:(dependencies.get(state)??none).values()}];visited.add(state);
+        while(stack.length){
+            inspect();const top=stack.at(-1)!,child=top.children.next();
+            if(child.done){order.push(top.state);stack.pop();}
+            else if(touched.has(child.value)&&!visited.has(child.value)){
+                visited.add(child.value);stack.push({state:child.value,children:(dependencies.get(child.value)??none).values()});
+            }
+        }
+    }
+    const componentOf=new Map<string,number>(),components:string[][]=[];
+    for(let index=order.length-1;index>=0;index--){
+        inspect();const state=order[index];if(componentOf.has(state))continue;
+        const component=components.length,members:string[]=[],stack=[state];componentOf.set(state,component);
+        while(stack.length){
+            inspect();const member=stack.pop()!;members.push(member);
+            for(const parent of parents.get(member)??[]){inspect();if(touched.has(parent)&&!componentOf.has(parent)){componentOf.set(parent,component);stack.push(parent);}}
+        }
+        members.sort(compare);components.push(members);
+    }
+    // Actual graph nodes retain application paths for traversal. A recipe
+    // names original scopes, so equal effects under two paths share output.
+    const componentIdentities=components.map(members=>JSON.stringify([...new Set(members.map(stateIdentity))].sort(compare)));
+    const children=new Map<number,Set<number>>(),ancestors=new Map<number,Set<number>>();
+    for(const state of touched){
+        inspect();const parent=componentOf.get(state)!;
+        for(const target of dependencies.get(state)??[]){
+            inspect();const child=componentOf.get(target);if(child===undefined||parent===child)continue;
+            let outgoing=children.get(parent);if(!outgoing){outgoing=new Set();children.set(parent,outgoing);}outgoing.add(child);
+            let incoming=ancestors.get(child);if(!incoming){incoming=new Set();ancestors.set(child,incoming);}incoming.add(parent);
+        }
+    }
+    const canonical=(entries:readonly (readonly [string,string])[])=>[...new Map(entries.map(entry=>[JSON.stringify(entry),entry])).values()]
+        .sort(([a,x],[b,y])=>compare(a,b)||compare(x,y));
+    const programs=new Map<string,Set<string>>();
+    for(const selection of selections.values()){
+        if(!selection.effects.length){selection.keys=empty;continue;}
+        const direct=new Map<number,(readonly [string,string])[]>();
+        for(const entry of selection.effects){inspect();const component=componentOf.get(entry[0])!,values=direct.get(component)??[];values.push(entry);direct.set(component,values);}
+        const affected=new Set(direct.keys()),closure=[...affected];
+        for(let index=0;index<closure.length;index++){
+            inspect();for(const parent of ancestors.get(closure[index])??[]){inspect();if(!affected.has(parent)){affected.add(parent);closure.push(parent);}}
+        }
+        const remaining=new Map<number,number>(),ready:number[]=[],keys=new Map<number,string>(),result=new Map<string,string>();
+        for(const component of affected){
+            inspect();let count=0;for(const child of children.get(component)??[]){inspect();if(affected.has(child))count++;}
+            remaining.set(component,count);if(!count)ready.push(component);
+        }
+        while(ready.length){
+            inspect();const component=ready.pop()!,descendants:(readonly [string,string])[]=[];
+            for(const child of children.get(component)??[]){inspect();const key=keys.get(child);if(key!==undefined)descendants.push([componentIdentities[child],key]);}
+            const local=canonical((direct.get(component)??[]).map(([state,recipe])=>[stateIdentity(state),recipe] as const));
+            const program=createHash('sha256').update(JSON.stringify([componentIdentities[component],local,canonical(descendants)])).digest('hex');keys.set(component,program);
+            for(const state of components[component]){
+                inspect();const original=stateIdentity(state);let known=programs.get(original);if(!known){known=new Set();programs.set(original,known);}
+                if(!known.has(program)){known.add(program);if(++states>400000)throw new SourceError('limit.migration.binary-program','Binary program propagation exceeds 400000 final Schema states');}
+                result.set(state,program);
+            }
+            for(const parent of ancestors.get(component)??[]){
+                inspect();if(!affected.has(parent))continue;const count=remaining.get(parent)!-1;remaining.set(parent,count);if(!count)ready.push(parent);
+            }
+        }
+        selection.keys=result;
+    }
+    return Object.freeze(requests.map(selection=>selection.keys!));
+}
+
+/** Temporary restricted-family adapter. Forward conversion consumes the
+ * original output above directly; only modern-to-older writes remain here. */
 export async function migrateBinarySchemas(graph:ReferenceGraph,sources:Map<string,SourcePlan>,from:string,to:string,issue:MigrationIssue,owners:MigrationSchemaOwners,contexts:readonly ReferenceGraph[]):Promise<ReadonlySet<string>> {
     const rawScopes=new Set<string>();
-    if(!((from==='2.0'||from==='3.0')&&modernFamily(to)||from==='2.0'&&to==='3.0'||modernFamily(from)&&(to==='3.0'||to==='2.0')))return rawScopes;
+    if(!modernFamily(from)||(to!=='3.0'&&to!=='2.0'))return rawScopes;
     const uses=new BinaryUses(graph,contexts);
-    if(modernFamily(from)!==modernFamily(to)){
-        await uses.prepare();
-        uses.constraints.project(sources,owners,from,to,issue);
-    }
+    await uses.prepare();
+    uses.constraints.project(sources,owners,from,to,issue);
     for(const {graph:context,scope}of migrationScopeUses(contexts)){
         if(scope.kind!=='schema')continue;
         if(scope.family!==from)continue;
@@ -492,7 +616,7 @@ export async function migrateBinarySchemas(graph:ReferenceGraph,sources:Map<stri
         if(value===null||typeof value!=='object'||Array.isArray(value)||!modernFamily(from)&&typeof value.$ref==='string')continue;
         const source=sources.get(scope.resource)!,pointer=source.current(scope.pointer);
         if(pointer===undefined)continue;
-        const plan=(modernFamily(from)?binaryReversePlan:binaryUpgradePlan)(uses,context,scope,to,issue);if(!plan)continue;
+        const plan=binaryReversePlan(uses,context,scope,to,issue);if(!plan)continue;
         if(plan.representation.originalRaw)rawScopes.add(JSON.stringify([scope.resource,scope.pointer]));
         const collection=()=>{
             const at=pointer+'/allOf';if(!source.doc.dataNode(at))source.set(at,[]);return at;

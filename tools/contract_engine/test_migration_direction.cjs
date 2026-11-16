@@ -303,7 +303,17 @@ test(`${format} directional ${composed?'allOf':'oneOf'} discriminator bindings s
             const connection=graph.references.find(reference=>reference.connection==='discriminator'&&reference.resource===selected.resource&&
                 reference.pointer===selected.pointer+'/discriminator/mapping'&&reference.keyword===name);
             assert.equal(connection?.resolution,'resolved');
-            assert.notEqual(connection.targetResource,converted.root,'The hint must select the same directional resource as its composition');
+            const mapped=terminalSchema(graph,connection.targetResource,connection.targetPointer);
+            assert(mapped);
+            const identity=scope=>JSON.stringify([scope.resource,scope.pointer]);
+            if(!composed){
+                const member=terminalSchema(graph,selected.resource,selected.pointer+'/oneOf/'+(name==='Dog'?1:0));
+                assert.equal(identity(mapped),identity(member),'The discriminator hint must select the actual composition Schema');
+            }else if(name==='Base')assert.equal(identity(mapped),identity(selected),'The parent hint must retain its selected assertion');
+            else{
+                const parent=terminalSchema(graph,mapped.resource,mapped.pointer+'/allOf/0');
+                assert.equal(identity(parent),identity(selected),'The selected child must inherit the selected parent Schema');
+            }
         }
     }
     assert.equal(input.resources[0].text,text);
@@ -382,6 +392,22 @@ function headerBinding(input,pointer){
         assert.equal(edge?.resolution,'resolved');resource=edge.targetResource;pointer=edge.targetPointer;
     }
 }
+
+for(const format of ['yaml','json'])for(const targetVersion of ['3.1.2','3.2.1'])for(const flag of ['readOnly','writeOnly'])
+test(`${format} ${targetVersion} ${flag} shares its unchanged direction with the neutral Schema`,async()=>{
+ const root='file:///direction-sharing/api.'+format,binding={$ref:'#/components/schemas/Model'};
+ const document={openapi:'3.0.4',info:{title:'Direction sharing',version:'1'},paths:{'/value':{post:{
+  requestBody:{content:{'application/json':{schema:binding}}},responses:{200:{description:'Value',content:{'application/json':{schema:binding}}}},
+ }}},components:{schemas:{Model:{type:'object',required:['value'],properties:{value:{type:'string',[flag]:true}},'x-semantic-id':'direction-sharing'}}}};
+ const text=format==='yaml'?YAML.stringify(document):JSON.stringify(document),input={root,snapshot:'direction-sharing',resources:[{id:root,text,generation:1}],targetVersion,destination:'file:///reviewed/direction-sharing/'};
+ const samples=['{}','{"value":"snow 雪"}','{"value":false}','{"value":null}'],before=await values(input,samples),review=await planMigration(input);
+ assert.equal(review.complete,true,JSON.stringify(review.problems));const output={root:review.outputRoot,snapshot:'cold-direction-sharing',resources:review.outputs.map(resource=>({id:resource.id,text:resource.text,generation:0}))};
+ assert.deepEqual(await values(output,samples),before);const {graph}=createGraph(output),identity=scope=>scope.resource+'#'+scope.pointer;
+ const neutral=terminalSchema(graph,output.root,'/components/schemas/Model'),request=terminalSchema(graph,output.root,'/paths/~1value/post/requestBody/content/application~1json/schema'),response=terminalSchema(graph,output.root,'/paths/~1value/post/responses/200/content/application~1json/schema');
+ assert.equal(identity(flag==='readOnly'?response:request),identity(neutral));assert.notEqual(identity(flag==='readOnly'?request:response),identity(neutral));
+ assert.equal([...graph.entryScopes()].filter(scope=>scope.kind==='schema'&&graph.docs.get(scope.resource).dataNode(scope.pointer+'/x-semantic-id')?.value==='direction-sharing').length,2);
+ assert.equal(input.resources[0].text,text);
+});
 
 for(const format of ['yaml','json'])for(const flag of ['readOnly','writeOnly'])
 test(`${format} shared Header alias retains separate encoding and response schema directions for ${flag}`,async()=>{

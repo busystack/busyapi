@@ -10,6 +10,8 @@ import {swaggerMedia} from './swagger_operation';
 import {migrationBodyApplicability,migrationOperationUses,migrationOperationServerField} from './migration_operation_contexts';
 import {migrationServerSignature} from './migration_servers';
 import {swaggerServers} from './swagger_servers';
+import type {MigrationOperationBodyOutput} from './migration_operation';
+import type {MigrationEncodingOutput} from './migration_encoding';
 
 type Context=ReturnType<typeof createGraph>;
 export type DocumentContext=Context;
@@ -205,7 +207,7 @@ export function migrationContextDifferences(contexts:readonly Pick<DocumentConte
  * selects the original definition. Prove its relocated physical owner for
  * every source entry, including names that intentionally vary by entry. Before
  * a family conversion/omission, ownership separation also proves static edges. */
-export function proveMigrationConnections(source:ReferenceGraph,target:ReferenceGraph,mapped:(location:SourceLocation,scope:GraphScope|undefined)=>readonly SourceLocation[],issue:MigrationIssue,includeStatic=false,conversion?:Readonly<{family:string;kind:(reference:GraphReference)=>string}>):void {
+export function proveMigrationConnections(source:ReferenceGraph,target:ReferenceGraph,mapped:(location:SourceLocation,scope:GraphScope|undefined)=>readonly SourceLocation[],issue:MigrationIssue,includeStatic=false,conversion?:Readonly<{family:string;kind:(reference:GraphReference)=>string;ignoredBodies?:readonly MigrationOperationBodyOutput['proof'][];inactiveEncodings?:readonly NonNullable<MigrationEncodingOutput['inactiveResponse']>[]} >):void {
     let work=0;
     const inspect=()=>{if(++work>2000000)throw new SourceError('limit.migration.owners','Connection ownership proof exceeds 2000000 captured states');};
     const identity=(field:SourceLocation,kind:string,connection:string|undefined)=>JSON.stringify([
@@ -216,6 +218,16 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
     const mappedSchemas=(location:SourceLocation)=>mapped(location,source.scopeAs(location.resource,location.pointer,'schema')).filter(location=>{
         const scope=target.scopeAs(location.resource,location.pointer,'schema');return scope!==undefined&&target.isEntryUse(scope);
     });
+    const ignoredScopes=new Set<GraphScope>();
+    for(const proof of conversion?.ignoredBodies??[])if(proof.context===source&&proof.operation.family==='3.0'&&
+        proof.applicability.length&&proof.applicability.every(active=>!active)){
+        const body=source.scopeAs(proof.operation.resource,proof.operation.pointer+'/requestBody','request-body');
+        if(body)for(const scope of source.containedScopes(body)){inspect();ignoredScopes.add(scope);}
+    }
+    for(const proof of conversion?.inactiveEncodings??[])if(proof.context===source&&conversion?.family==='3.2'&&
+        ['3.0','3.1'].includes(proof.occurrence.use.family)&&proof.occurrence.context.kind==='response'&&
+        proof.encoding.resource===proof.occurrence.definition.resource&&proof.encoding.pointer===proof.occurrence.definition.pointer+'/encoding')
+        for(const scope of source.containedScopes(proof.encoding)){inspect();ignoredScopes.add(scope);}
     for(const reference of source.entryReferences()){
         inspect();
         if((!reference.connection&&reference.keyword!=='$dynamicRef'&&!(includeStatic&&reference.keyword==='$ref'))||reference.resolution!=='resolved')continue;
@@ -237,6 +249,9 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
                 return scope!==undefined&&target.isEntryUse(scope)&&(conversion!==undefined?scope.family===conversion.family:
                     scope.family===expected?.family&&sameSchemaDialect(scope.dialect,expected?.dialect));
             });
+        // The accepted omission retires only this original native application.
+        // An independently delivered field still proves its actual endpoint.
+        if(!fields.length&&ignoredScopes.has(source.referenceOwner(reference)!))continue;
         if(!fields.length||fields.some(field=>{
             const connection=connectionAt(field);
             if(!connection||connection.resolution!=='resolved')return true;

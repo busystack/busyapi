@@ -21,7 +21,7 @@ const address=(location:SourceLocation)=>location.resource+pointerFragment(locat
 
 type DiscriminatorBindings=Readonly<{models:ReadonlyMap<string,GraphScope>;unbound:readonly GraphScope[];defaultMapping?:GraphReference}>;
 export type MigrationDirectionRequirement=Readonly<{
-    context:ReferenceGraph;scope:GraphScope;affected:boolean;propertySensitive:boolean;subjects:readonly Direction[];
+    context:ReferenceGraph;scope:GraphScope;affected:boolean;affectedSubjects:readonly Direction[];propertySensitive:boolean;subjects:readonly Direction[];
     flags:Readonly<{family:string;property:boolean;active:boolean;readOnly:boolean;writeOnly:boolean;required:readonly unknown[]|undefined}>;
     required?:RequiredMembership;
     children:readonly Child[];bindings?:readonly (readonly [string,GraphScope])[];defaultMapping?:GraphReference;
@@ -202,20 +202,24 @@ export function migrationDirectionRequirements(originalContexts:readonly Referen
         bindings.set(key(scope),selected);
         for(const model of selected.models.values())connect(model,scope);
     }
-    const affected=new Set<string>(),pending:string[]=[];
+    const affected=new Set<string>(),subjectChanges={request:new Set<string>(),response:new Set<string>()},pending:{id:string;subject:Direction}[]=[];
     for(const scope of scopes){
         const owner=policies.get(key(scope)),value=contextOf(scope).docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
         if(!converting.has(scope.family)||!owner||!value||typeof value!=='object'||Array.isArray(value)||contextOf(scope).referenceObject(value,scope))continue;
-        const changes=(owner.family==='2.0'||target==='2.0')?value.readOnly===true:
-            owner.required!==undefined&&(owner.required.request.length!==value.required.length||owner.required.response.length!==value.required.length);
-        if(changes){affected.add(key(scope));pending.push(key(scope));}
+        for(const subject of ['request','response'] as const){
+            const changes=(owner.family==='2.0'||target==='2.0')?subject==='request'&&value.readOnly===true:
+                owner.required!==undefined&&owner.required[subject].length!==value.required.length;
+            if(changes){const id=key(scope);affected.add(id);subjectChanges[subject].add(id);pending.push({id,subject});}
+        }
     }
     while(pending.length){
         const current=pending.pop()!;
         // Only containing or referencing assertions inherit this semantic
         // difference. An unchanged child retains its original occurrence.
-        const connected=parents.get(current)??[];
-        for(const id of connected)if(!affected.has(id)){affected.add(id);pending.push(id);}
+        const connected=parents.get(current.id)??[];
+        for(const id of connected)if(!subjectChanges[current.subject].has(id)){
+            affected.add(id);subjectChanges[current.subject].add(id);pending.push({id,subject:current.subject});
+        }
     }
     function directions(scope:GraphScope,seen=new Set<string>()):Set<Direction> {
         const identity=key(scope);if(seen.has(identity))return new Set<Direction>();
@@ -239,7 +243,7 @@ export function migrationDirectionRequirements(originalContexts:readonly Referen
             required:active&&Array.isArray(value?.required)?Object.freeze([...value.required]):undefined});
         const children=Object.freeze((descendants.get(key(scope))??[]).map(child=>Object.freeze(child)));
         const selected=bindings.get(key(scope)),mapped=selected?.models,fallback=selected?.defaultMapping;
-        return [key(scope),Object.freeze({context,scope,affected:affected.has(key(scope)),propertySensitive:propertySensitive.has(key(scope)),
+        return [key(scope),Object.freeze({context,scope,affected:affected.has(key(scope)),affectedSubjects:Object.freeze((['request','response'] as const).filter(subject=>subjectChanges[subject].has(key(scope)))),propertySensitive:propertySensitive.has(key(scope)),
             subjects:Object.freeze([...directions(scope)]),flags,children,...(required?{required}:{}),
             ...(mapped?{bindings:Object.freeze([...mapped].map(entry=>Object.freeze(entry)))}:{}),
             ...(fallback?{defaultMapping:fallback}:{})})] as const;

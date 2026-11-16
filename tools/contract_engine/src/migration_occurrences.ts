@@ -1,7 +1,7 @@
 import {escape,segments,SourceError,type SourceDocument} from './document';
 import {resolveUri,schemaResourceContextIdentity,type GraphScope,type ReferenceGraph} from './reference_graph';
 import type {SourceLocation} from './source_plan';
-import {capturedMigrationSyntax,migrationArraySyntax,migrationMappingSyntax,plannedMigrationSyntax,migrationValueJson,migrationValueText,migrationInPlaceSyntax,migrationCapturedComments,migrationJoinedSyntax} from './migration_emission';
+import {capturedMigrationSyntax,migrationArraySyntax,migrationMappingSyntax,plannedMigrationSyntax,migrationValueJson,migrationValueText,migrationInPlaceSyntax,migrationSyntaxUnchanged,migrationCapturedComments,migrationJoinedSyntax} from './migration_emission';
 
 /** A conversion occurrence names its immutable input and intended output
  * members. A source child is read only when retained; generated children and
@@ -200,6 +200,7 @@ export function layoutMigrationOccurrences(roots:readonly MigrationOutputRoot[],
     const emit=(overrides:ReadonlyMap<string,unknown>=new Map()):readonly Readonly<{resource:string;text:string}>[]=>{
     let bytes=0;
     const rendered=new Map<MigrationOutputOccurrence,ReturnType<typeof capturedMigrationSyntax>|unknown>();
+    const wholeDocuments=new Set(roots.filter(root=>root.occurrence.kind==='captured'&&root.occurrence.pointer==='').map(root=>root.occurrence));
     const raw=migrationValueJson;
     const render=(occurrence:MigrationOutputOccurrence):unknown=>{
         if(rendered.has(occurrence))return rendered.get(occurrence);
@@ -224,13 +225,14 @@ export function layoutMigrationOccurrences(roots:readonly MigrationOutputRoot[],
         }else{
             const doc=occurrence.document,node=doc.dataNode(occurrence.pointer)!;
             const childOverrides=new Map([...node.children.keys()].flatMap(name=>{const at=location(occurrence),field=JSON.stringify([at.resource,at.pointer+'/'+escape(memberName(occurrence,name))]);return overrides.has(field)?[[name,overrides.get(field)] as const]:[]}));
-            if(!occurrence.fields?.size&&!occurrence.names?.size&&!occurrence.omitted?.size&&!occurrence.members&&!childOverrides.size)value=capturedMigrationSyntax(doc,occurrence.pointer);
+            if(!occurrence.fields?.size&&!occurrence.names?.size&&!occurrence.omitted?.size&&!occurrence.members&&!childOverrides.size)value=capturedMigrationSyntax(doc,occurrence.pointer,wholeDocuments.has(occurrence));
             else if(occurrence.members)value=migrationArraySyntax(occurrence.members.map(render),doc.format,doc.newline,maximumBytes);
             else{
                 const values=new Map<string,unknown>(),names=new Map<string,string>(),omitted=new Set<string>();
                 for(const [name,value]of childOverrides)values.set(occurrence.pointer+'/'+escape(name),value);
                 for(const [name,member]of occurrence.fields??[])if(!occurrence.omitted?.has(name)){
                     const rendered=render(member),originalChild=member.kind==='captured'&&member.document===doc&&member.pointer===occurrence.pointer+'/'+escape(name);
+                    if(originalChild&&migrationSyntaxUnchanged(rendered))continue;
                     values.set(occurrence.pointer+'/'+escape(name),originalChild?migrationInPlaceSyntax(rendered):rendered);
                 }
                 for(const [before,after]of occurrence.names??[])names.set(occurrence.pointer+'/'+escape(before),nameOf(after,occurrence));
@@ -240,7 +242,7 @@ export function layoutMigrationOccurrences(roots:readonly MigrationOutputRoot[],
                 const added=[...occurrence.fields?.keys()??[]].filter(name=>!node.children.has(name)&&!occurrence.omitted?.has(name));
                 const json=node.kind==='array'?migrationJoinedSyntax(['[',migrationJoinedSyntax((function*(){for(const name of retained)yield valueAt(name);})(),',',maximumBytes),']'],'',maximumBytes):
                     node.kind==='object'?migrationJoinedSyntax(['{',migrationJoinedSyntax((function*(){for(const name of [...retained,...added])yield JSON.stringify(memberName(occurrence,name))+':'+valueAt(name);})(),',',maximumBytes),'}'],'',maximumBytes):doc.dataJson(occurrence.pointer);
-                value=plannedMigrationSyntax(doc,occurrence.pointer,values,names,omitted,json,transferredComments.get(doc));
+                value=plannedMigrationSyntax(doc,occurrence.pointer,values,names,omitted,json,transferredComments.get(doc),wholeDocuments.has(occurrence));
             }
         }
         rendered.set(occurrence,value);return value;

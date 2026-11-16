@@ -338,16 +338,6 @@ export async function migrateSchemas(graph:ReferenceGraph,sources:Map<string,Sou
         migrateInactiveSchemaAnnotations(graph,scope,source,sources,to,owners);
         for(const name of finishMigrationSchemaVocabulary(context,scope,to,issue,name=>source.doc.dataNode(pointer+'/'+escape(name))!==undefined))
             source.remove(pointer+'/'+escape(name));
-        if(!modernFamily(from)&&modernFamily(to)){
-            if(from==='3.0'){
-                if(value.nullable===true&&typeof value.type==='string'&&source.doc.dataNode(pointer+'/type'))source.set(pointer+'/type',[value.type,'null']);
-                if(Object.hasOwn(value,'nullable'))source.remove(pointer+'/nullable');
-            }
-            for(const change of primitiveSchemaBounds(context,scope,to).fields){
-                if(change.kind==='copy')source.exact(pointer+change.output.pointer.slice(scope.pointer.length),context.docs.get(change.source.resource)!.dataJson(change.source.pointer));
-                else if(change.kind==='omit')source.remove(pointer+change.source.pointer.slice(scope.pointer.length));
-            }
-        }
         if(modernFamily(from)&&!modernFamily(to)){
             for(const change of primitiveSchemaBounds(context,scope,to).fields){
                 if(change.kind==='copy')source.exact(pointer+change.output.pointer.slice(scope.pointer.length),context.docs.get(change.source.resource)!.dataJson(change.source.pointer));
@@ -377,18 +367,6 @@ export async function migrateSchemas(graph:ReferenceGraph,sources:Map<string,Sou
                 const index=source.doc.dataNode(pointer+'/allOf').children.size;
                 source.set(pointer+'/allOf/'+index,{});source.move(pointer+'/$ref',pointer+'/allOf/'+index+'/$ref');
             }
-        }
-        if(from==='2.0'&&to==='3.0'){
-            if(Array.isArray(value.type)||value.type==='null')typeComposition(Array.isArray(value.type)?value.type:['null']);
-            if(value.type==='array'&&!Object.hasOwn(value,'items'))source.set(pointer+'/items',{});
-            if(value.type==='file'){source.set(pointer+'/type','string');source.set(pointer+'/format','binary');}
-        }
-        if(from==='2.0'&&modernFamily(to)&&Array.isArray(value.items)){
-            // Draft 4 tuple items do not constrain the tail. 2020-12 prefixItems
-            // has the same assertion/annotation scope, including short arrays.
-            // An empty tuple is a no-op; prefixItems itself must be nonempty.
-            if(value.items.length)source.rename(pointer+'/items','prefixItems');
-            else source.remove(pointer+'/items');
         }
         if(from==='3.0'&&to==='2.0'){
             if(value.nullable===true&&typeof value.type==='string')source.set(pointer+'/type',[value.type,'null']);

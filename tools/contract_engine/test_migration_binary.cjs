@@ -220,7 +220,20 @@ test(`${format} ${target} mixed raw and JSON forwarding consumers retain indepen
  const output=cold(review),{graph}=createGraph(output);
  assert(graph.references.every(reference=>reference.resolution==='resolved'));
  const entry=graph.docs.get(output.root),names=[...entry.dataNode('/components/schemas').children.keys()];
- assert(names.includes(collision));assert(names.includes(collision+'_1'),'The common allocator retains an occupied native name');
+ assert(names.includes(collision));
+ const terminal=mediaType=>{
+  let resource=output.root,pointer='/paths/~1bytes/post/requestBody/content/'+escape(mediaType)+'/schema';
+  const seen=new Set();
+  while(true){
+   const id=resource+'#'+pointer;assert(!seen.has(id),'Captured Schema references must resolve without a cycle');seen.add(id);
+   const edge=graph.referenceAs(resource,pointer,'$ref','schema');
+   if(!edge)return {id,value:graph.docs.get(resource).dataNode(pointer).value};
+   assert.equal(edge.resolution,'resolved');resource=edge.targetResource;pointer=edge.targetPointer;
+  }
+ };
+ const rawTarget=terminal(type),jsonTarget=terminal('application/json');
+ assert.notEqual(rawTarget.id,jsonTarget.id,'Raw and JSON applications need distinct final Schema occurrences');
+ assert.equal(rawTarget.value.type,undefined);assert.equal(jsonTarget.value.type,'string');
  const delivered=review.changes.find(change=>change.resource===models).destination,neutral=graph.docs.get(delivered).dataNode('/Binary').value;
  assert.equal(neutral.type,'string');assert.equal(neutral.format,'binary');
  assert.equal(entry.dataNode('/components/schemas/'+collision).value.type,'integer');
@@ -682,4 +695,31 @@ for(const format of ['yaml','json'])test(`R1 ${format} a legacy forced-octet par
  input.resources[0].text=render(doc,format);const original=input.resources[0].text;
  const plan=await planMigration(input);assert.equal(plan.complete,false);assert.deepEqual(plan.outputs,[]);
  assert(plan.problems.some(problem=>problem.code==='migration.schema.binary-context'));assert.equal(input.resources[0].text,original);
+});
+
+for(const format of ['yaml','json'])for(const target of ['3.1.2','3.2.1'])
+test(`${format} ${target} recursive ordinary byte schemas share one final occurrence`,async()=>{
+ const input=capture('3.0.4',format,'application/json',{$ref:'#/components/schemas/Chain'},target);
+ const doc=YAML.parse(input.resources[0].text);
+ doc.components={schemas:{
+  Chain:{type:'object','x-neutral-occurrence':'chain',properties:{encoded:{$ref:'#/components/schemas/Encoded'},next:{$ref:'#/components/schemas/Chain'}}},
+  Encoded:{type:'string',format:'byte','x-neutral-occurrence':'encoded'},
+ }};
+ input.resources[0].text=render(doc,format);
+ const original=input.resources[0].text,review=await planMigration(input);
+ assert.equal(review.complete,true,JSON.stringify(review.problems));
+ assert.equal(input.resources[0].text,original);
+ const output=cold(review),{graph}=createGraph(output),locations=new Map();
+ for(const scope of graph.entryScopes()){
+  if(scope.kind!=='schema')continue;
+  const marker=graph.docs.get(scope.resource).dataNode(scope.pointer)?.value?.['x-neutral-occurrence'];
+  if(marker!=='chain'&&marker!=='encoded')continue;
+  const values=locations.get(marker)??new Set();values.add(scope.resource+'#'+scope.pointer);locations.set(marker,values);
+ }
+ assert.equal(locations.get('chain')?.size,1,'Neutral recursion must not acquire path-specific copies');
+ assert.equal(locations.get('encoded')?.size,1,'Equal byte conversion programs must share their original Schema occurrence');
+ for(const value of [{},{encoded:'TQ=='},{encoded:4},{next:{encoded:'snow 雪'}},{next:{next:{encoded:4}}}]){
+  const bytes=Buffer.from(JSON.stringify(value));
+  assert.deepEqual(await wire(output,'application/json',bytes),await wire(input,'application/json',bytes));
+ }
 });

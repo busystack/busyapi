@@ -439,9 +439,9 @@
       "acceptedTitle": "edit",
       "lateRetiredClientText": "edited 3.0.4",
       "lateClientId": 1,
-      "ordering": "Tab 46/47, Title focus loss 53, blur/commit 54/55, clearClient 56; complete old-client updates 59\u201373 (5\u201312 characters) arrive afterward and complete without reaching the field.",
+      "ordering": "Tab 46/47, Title focus loss 53, blur/commit 54/55, clearClient 56; complete old-client updates 59–73 (5–12 characters) arrive afterward and complete without reaching the field.",
       "widgetReconciliationWriteObserved": false,
-      "sdkBranch": "Official text_input.dart:2204 returns with no current connection; _clearClient:2337\u20132342 cleared it before update dispatch:2260.",
+      "sdkBranch": "Official text_input.dart:2204 returns with no current connection; _clearClient:2337–2342 cleared it before update dispatch:2260.",
       "allSourceCandidateSdkGuards": true,
       "originalUntracedEvidenceUnchanged": true,
       "upstreamQueueDelayCauseEstablished": false,
@@ -616,5 +616,522 @@
     "completeCurrentConversionQualified": false,
     "nativeOrReleaseQualified": false,
     "diagnostics": "build/diagnostics/architecture-20261115/forward-occurrence-cutover"
+  },
+  "formNativeConsumer": {
+    "scope": "Original native FormData consumer in a frozen do93 source cohort; whole target2 coordinator and independently retained neutral Schema publication excluded.",
+    "sourceIdentity": "0775028d6ddb8f8559323af5a65e2e0b336fe24668ba0be01a325fe75f12a998",
+    "sourceFiles": 513,
+    "sourceGuard": true,
+    "privateHelpers": 9,
+    "privateHelperGuard": true,
+    "fidelityShapesPassed": 8,
+    "escapedNameLiteralGroupsPassed": 8,
+    "fileSingletonTupleConjunctionProgramsPassed": 11,
+    "beforeAfterMultipartPredicatePairsPassed": 44,
+    "nativeOrReleaseQualified": false,
+    "completeCurrentConversionQualified": false,
+    "probeCorrections": "Initial fixture captured ownership/root shape corrected; private helper exports unified into one class cohort; tuple fixture uses actual tuple composer rather than unlowered prefixItems; initial Python indentation error before launch. Original failed setup logs retained.",
+    "diagnostics": "build/diagnostics/architecture-20261115/form-native-consumer"
+  },
+  "restrictedNativeBatch": {
+    "scope": "Frozen do93 source plus restricted native batch and media example callback modules. Actual target2 coordinator not bound.",
+    "sourceIdentity": "209570261a128655cbf9a5344cdaeb8d3ecb2fe3c7d395054bb8f64497bbc76b",
+    "sourceFiles": 513,
+    "sourceGuard": true,
+    "privateHelperGuard": true,
+    "typecheckExitCode": 0,
+    "groupsPassed": 2,
+    "behavior": "Complete ordinary and late example Schema recipes before native flat/body/response consumers; preserve actual request/response Media identity; whole-form examples retain their refusal without body coalescing.",
+    "nativeOrReleaseQualified": false,
+    "completeCurrentConversionQualified": false,
+    "diagnostics": "build/diagnostics/architecture-20261115/restricted-native-batch"
+  },
+  "binaryApplicationSelection": {
+    "scope": "Frozen restricted-native-batch source plus binary module only. Current integrated compiler and coordinator excluded.",
+    "sourceIdentity": "35ad939cf100705339fcbe92a3c258fd2643ccc0e0a00819f65fb30a5f1f72f8",
+    "sourceFiles": 513,
+    "sourceGuard": true,
+    "privateHelperGuard": true,
+    "groupsPassed": 4,
+    "behavior": "Absorbing nested-data classification; distinct raw and ordinary uses within one actual Media; unchanged joint containing-literal Case.paths; equal acyclic/recursive original-scope effects share while unequal routed child effects remain distinct.",
+    "remainingAudit": "Contextual classifier still needs to omit neutral baseline effects to avoid identity differences from finite path prefixes. No complete program-sharing claim.",
+    "probeCorrections": "JavaScript fixture brace typo before execution; raw leaf expects one selected contributing use, with joint two-path literal certificate checked separately. Original logs retained.",
+    "nativeOrReleaseQualified": false,
+    "completeCurrentConversionQualified": false,
+    "diagnostics": "build/diagnostics/architecture-20261115/binary-application-selection"
+  },
+  "serverRouteOccurrences": {
+    "scope": "Frozen restricted-native source plus original server-domain/final-route modules; final target2 coordinator and independent native target publication not bound.",
+    "sourceIdentity": "28121eeece6dc03366f62e33359af7b1102e585e3a067b674e92da015c1ac6da",
+    "sourceFiles": 513,
+    "sourceGuard": true,
+    "privateHelperGuard": true,
+    "typecheckExitCode": 0,
+    "wholeSplitMergeProgramsPassed": 12,
+    "referencedPathItemProgramsPassed": 2,
+    "exactLargeNumberMetadataCasesPassed": 2,
+    "checks": "Original bytes unchanged; emitted JSON/YAML independently native-valid; actual request operation inventory preserves effective URLs, methods and required/local/inherited Parameters; exact large-number metadata agrees or retains refusal.",
+    "oldCoordinateWriterRemoved": false,
+    "completeCurrentConversionQualified": false,
+    "nativeOrReleaseQualified": false,
+    "diagnostics": "build/diagnostics/architecture-20261115/server-occurrences"
+  },
+  "native30ForwardPublication": {
+    "scope": "Corrected original3.0 forward route: actual reviewed publication and multipart HTTP behavior. Not full conversion/native/release qualification.",
+    "sourceIdentity": "3b3e9f50867dce432db9f062426aa7af926476ec0b5b48d9412ee33e4a4f41d4",
+    "engineSourceIdentity": "b055c415cf65d4f331a7c2f5527a9b9c4b70fa8b8d10e2f29ce21df517ea4ad0",
+    "sourceFiles": 1478,
+    "corePublication": {
+      "pass": 5,
+      "fail": 0,
+      "previousRealFailure": "Priorfl02 migration.invariant.request on source3.0 ignored multipart style; retained unchanged. Existing Encoding policy bound to final occurrences.",
+      "actualHttpMultipart": true
+    },
+    "coreActualWorkerAdmission": {
+      "pass": 4,
+      "fail": 0
+    },
+    "cliJourneys": {
+      "pass": 3,
+      "steps": 13,
+      "originalInputsHidden": true,
+      "withoutManifest": true,
+      "actualRequestDiscriminatorDefaultDecision": true
+    },
+    "matchedEngineEncodingCases": [
+      {
+        "label": "form-defaults",
+        "file": "test_migration_form_defaults.cjs",
+        "pattern": null,
+        "exitCode": 0,
+        "elapsedSeconds": 0.979,
+        "tests": 20,
+        "pass": 20,
+        "fail": 0
+      },
+      {
+        "label": "response-encoding",
+        "file": "test_migration_swagger_media.cjs",
+        "pattern": "response encoding|formerly ignored response encoding",
+        "exitCode": 0,
+        "elapsedSeconds": 1.049,
+        "tests": 8,
+        "pass": 8,
+        "fail": 0
+      },
+      {
+        "label": "encoding-entries",
+        "file": "test_migration_entry_routes.cjs",
+        "pattern": "encoding|multipart",
+        "exitCode": 0,
+        "elapsedSeconds": 1.474,
+        "tests": 5,
+        "pass": 5,
+        "fail": 0
+      }
+    ],
+    "priorFullDiscriminator": {
+      "sourceIdentity": "425d70130831b30f8f88bc0ddbd36b789d7c3c561bdc2ea3bee8416cea3fba6b",
+      "pass": 127,
+      "fail": 0,
+      "rerun": false
+    },
+    "postGuards": {
+      "source": true,
+      "privateHelpers": true,
+      "productionRuntime": true,
+      "cli": true,
+      "packageConfig": true
+    },
+    "completeCurrentConversionQualified": false,
+    "nativeOrReleaseQualified": false,
+    "diagnostics": "build/diagnostics/architecture-20261115/forward-publication-encoding",
+    "priorFailureDiagnostics": "build/diagnostics/architecture-20261115/forward-publication-fl02"
+  },
+  "native30ForwardWork": {
+    "scope": "Private copied instrumentation: original3.0 forward conversion before/after final occurrence binding. No qualified helper/source/limit changed; original and moved cold predicates checked independently.",
+    "helpers": {
+      "before": {
+        "original": "/tmp/busyapi-final-occurrence-review-do93dq7n/tools/contract_engine/dist/migration.cjs",
+        "originalSha256": "4ba87c53b918fe6c72b09554af42a66db9e5a573eb78e63040f22e9019272f11",
+        "measured": "/tmp/busyapi-forward-work-rymvqbfp/before.cjs",
+        "measuredSha256": "48b9c3ea6b88b7f1c9e43369e827447f0718b7019d99c76d91bfa52002fb4630",
+        "instrumentationMatches": {
+          "documents": 1,
+          "graphs": 1,
+          "sourcePlans": 1,
+          "sourceUpdates": 1
+        }
+      },
+      "after": {
+        "original": "/tmp/busyapi-final-occurrence-review-aw3ez2x8/tools/contract_engine/dist/migration.cjs",
+        "originalSha256": "b4b669d2b62bd1dfe5792c539f78881b467a842d0643c5ddc63550a6d8ffb064",
+        "measured": "/tmp/busyapi-forward-work-rymvqbfp/after.cjs",
+        "measuredSha256": "70679f70d287beb2934e30fa4b6adb74b4dc491ad2526ad5b440eda00849dd77",
+        "instrumentationMatches": {
+          "documents": 1,
+          "graphs": 1,
+          "sourcePlans": 1,
+          "sourceUpdates": 1
+        }
+      }
+    },
+    "rows": [
+      {
+        "variant": "before",
+        "scale": 1,
+        "format": "json",
+        "exitCode": 0,
+        "inputUtf8Bytes": 628,
+        "inputSha256": "747704949ce807fd4a79b1b803bf8c508913305bf7ce1e8a71269c08a77c5271",
+        "reviewComplete": true,
+        "outputFiles": 1,
+        "outputUtf8Bytes": 613,
+        "durationMs": 269.093552,
+        "counts": {
+          "documents": 8,
+          "documentUtf16Bytes": 9898,
+          "graphs": 9,
+          "sourcePlans": 4,
+          "sourcePlanCopies": 1,
+          "sourceUpdates": 4,
+          "updatedUtf16Bytes": 4964,
+          "dataJsonCalls": 16,
+          "dataJsonOutputUtf16Bytes": 326,
+          "byDocument": {
+            "file:///measure/source/api.json": 7,
+            "file:///measure/published/openapi.json": 1
+          },
+          "compiler": []
+        },
+        "independentMovedColdWithoutAliases": true,
+        "bodyBeforeAfter": [
+          true,
+          true,
+          false,
+          false,
+          false
+        ],
+        "originalInputUnchanged": true,
+        "peakRssKiB": 196008
+      },
+      {
+        "variant": "after",
+        "scale": 1,
+        "format": "json",
+        "exitCode": 0,
+        "inputUtf8Bytes": 628,
+        "inputSha256": "747704949ce807fd4a79b1b803bf8c508913305bf7ce1e8a71269c08a77c5271",
+        "reviewComplete": true,
+        "outputFiles": 1,
+        "outputUtf8Bytes": 613,
+        "durationMs": 255.914177,
+        "counts": {
+          "documents": 2,
+          "documentUtf16Bytes": 2482,
+          "graphs": 3,
+          "sourcePlans": 0,
+          "sourcePlanCopies": 0,
+          "sourceUpdates": 0,
+          "updatedUtf16Bytes": 0,
+          "dataJsonCalls": 41,
+          "dataJsonOutputUtf16Bytes": 6366,
+          "byDocument": {
+            "file:///measure/source/api.json": 1,
+            "file:///measure/published/openapi.json": 1
+          },
+          "compiler": [
+            {
+              "documents": 0,
+              "graphs": 0,
+              "sourcePlans": 0,
+              "sourcePlanCopies": 0,
+              "sourceUpdates": 0,
+              "updatedUtf16Bytes": 0,
+              "dataJsonCalls": 3,
+              "dataJsonOutputUtf16Bytes": 48
+            }
+          ]
+        },
+        "independentMovedColdWithoutAliases": true,
+        "bodyBeforeAfter": [
+          true,
+          true,
+          false,
+          false,
+          false
+        ],
+        "originalInputUnchanged": true,
+        "peakRssKiB": 194224
+      },
+      {
+        "variant": "before",
+        "scale": 1,
+        "format": "yaml",
+        "exitCode": 0,
+        "inputUtf8Bytes": 736,
+        "inputSha256": "51534c96ee2b4b2a3be3d437a943cb467a19e927793ce681041c6f6038f16670",
+        "reviewComplete": true,
+        "outputFiles": 1,
+        "outputUtf8Bytes": 710,
+        "durationMs": 324.888932,
+        "counts": {
+          "documents": 8,
+          "documentUtf16Bytes": 11494,
+          "graphs": 9,
+          "sourcePlans": 4,
+          "sourcePlanCopies": 1,
+          "sourceUpdates": 4,
+          "updatedUtf16Bytes": 5762,
+          "dataJsonCalls": 20,
+          "dataJsonOutputUtf16Bytes": 5320,
+          "byDocument": {
+            "file:///measure/source/api.yaml": 7,
+            "file:///measure/published/openapi.yaml": 1
+          },
+          "compiler": []
+        },
+        "independentMovedColdWithoutAliases": true,
+        "bodyBeforeAfter": [
+          true,
+          true,
+          false,
+          false,
+          false
+        ],
+        "originalInputUnchanged": true,
+        "peakRssKiB": 199308
+      },
+      {
+        "variant": "after",
+        "scale": 1,
+        "format": "yaml",
+        "exitCode": 0,
+        "inputUtf8Bytes": 736,
+        "inputSha256": "51534c96ee2b4b2a3be3d437a943cb467a19e927793ce681041c6f6038f16670",
+        "reviewComplete": true,
+        "outputFiles": 1,
+        "outputUtf8Bytes": 774,
+        "durationMs": 241.95316,
+        "counts": {
+          "documents": 2,
+          "documentUtf16Bytes": 3020,
+          "graphs": 3,
+          "sourcePlans": 0,
+          "sourcePlanCopies": 0,
+          "sourceUpdates": 0,
+          "updatedUtf16Bytes": 0,
+          "dataJsonCalls": 49,
+          "dataJsonOutputUtf16Bytes": 6830,
+          "byDocument": {
+            "file:///measure/source/api.yaml": 1,
+            "file:///measure/published/openapi.yaml": 1
+          },
+          "compiler": [
+            {
+              "documents": 0,
+              "graphs": 0,
+              "sourcePlans": 0,
+              "sourcePlanCopies": 0,
+              "sourceUpdates": 0,
+              "updatedUtf16Bytes": 0,
+              "dataJsonCalls": 3,
+              "dataJsonOutputUtf16Bytes": 48
+            }
+          ]
+        },
+        "independentMovedColdWithoutAliases": true,
+        "bodyBeforeAfter": [
+          true,
+          true,
+          false,
+          false,
+          false
+        ],
+        "originalInputUnchanged": true,
+        "peakRssKiB": 196964
+      },
+      {
+        "variant": "before",
+        "scale": 64,
+        "format": "json",
+        "exitCode": 0,
+        "inputUtf8Bytes": 31273,
+        "inputSha256": "2e527ee5e0db6ae987f51259586036c6eba8b92bf35172c0481628c9fd8097b8",
+        "reviewComplete": true,
+        "outputFiles": 1,
+        "outputUtf8Bytes": 30313,
+        "durationMs": 1814.441337,
+        "counts": {
+          "documents": 134,
+          "documentUtf16Bytes": 8250604,
+          "graphs": 9,
+          "sourcePlans": 4,
+          "sourcePlanCopies": 1,
+          "sourceUpdates": 130,
+          "updatedUtf16Bytes": 8006180,
+          "dataJsonCalls": 1024,
+          "dataJsonOutputUtf16Bytes": 20864,
+          "byDocument": {
+            "file:///measure/source/api.json": 133,
+            "file:///measure/published/openapi.json": 1
+          },
+          "compiler": []
+        },
+        "independentMovedColdWithoutAliases": true,
+        "bodyBeforeAfter": [
+          true,
+          true,
+          false,
+          false,
+          false
+        ],
+        "originalInputUnchanged": true,
+        "peakRssKiB": 519508
+      },
+      {
+        "variant": "after",
+        "scale": 64,
+        "format": "json",
+        "exitCode": 0,
+        "inputUtf8Bytes": 31273,
+        "inputSha256": "2e527ee5e0db6ae987f51259586036c6eba8b92bf35172c0481628c9fd8097b8",
+        "reviewComplete": true,
+        "outputFiles": 1,
+        "outputUtf8Bytes": 30313,
+        "durationMs": 860.560015,
+        "counts": {
+          "documents": 2,
+          "documentUtf16Bytes": 123172,
+          "graphs": 3,
+          "sourcePlans": 0,
+          "sourcePlanCopies": 0,
+          "sourceUpdates": 0,
+          "updatedUtf16Bytes": 0,
+          "dataJsonCalls": 2246,
+          "dataJsonOutputUtf16Bytes": 381072,
+          "byDocument": {
+            "file:///measure/source/api.json": 1,
+            "file:///measure/published/openapi.json": 1
+          },
+          "compiler": [
+            {
+              "documents": 0,
+              "graphs": 0,
+              "sourcePlans": 0,
+              "sourcePlanCopies": 0,
+              "sourceUpdates": 0,
+              "updatedUtf16Bytes": 0,
+              "dataJsonCalls": 192,
+              "dataJsonOutputUtf16Bytes": 3072
+            }
+          ]
+        },
+        "independentMovedColdWithoutAliases": true,
+        "bodyBeforeAfter": [
+          true,
+          true,
+          false,
+          false,
+          false
+        ],
+        "originalInputUnchanged": true,
+        "peakRssKiB": 298780
+      },
+      {
+        "variant": "before",
+        "scale": 64,
+        "format": "yaml",
+        "exitCode": 0,
+        "inputUtf8Bytes": 37674,
+        "inputSha256": "24f4171688a13c50e5dd45b811fa37eee0fbac61f9383953e13a0089aa99c5da",
+        "reviewComplete": true,
+        "outputFiles": 1,
+        "outputUtf8Bytes": 36010,
+        "durationMs": 5043.603869,
+        "counts": {
+          "documents": 134,
+          "documentUtf16Bytes": 9868920,
+          "graphs": 9,
+          "sourcePlans": 4,
+          "sourcePlanCopies": 1,
+          "sourceUpdates": 130,
+          "updatedUtf16Bytes": 9577512,
+          "dataJsonCalls": 1028,
+          "dataJsonOutputUtf16Bytes": 269128,
+          "byDocument": {
+            "file:///measure/source/api.yaml": 133,
+            "file:///measure/published/openapi.yaml": 1
+          },
+          "compiler": []
+        },
+        "independentMovedColdWithoutAliases": true,
+        "bodyBeforeAfter": [
+          true,
+          true,
+          false,
+          false,
+          false
+        ],
+        "originalInputUnchanged": true,
+        "peakRssKiB": 527044
+      },
+      {
+        "variant": "after",
+        "scale": 64,
+        "format": "yaml",
+        "exitCode": 0,
+        "inputUtf8Bytes": 37674,
+        "inputSha256": "24f4171688a13c50e5dd45b811fa37eee0fbac61f9383953e13a0089aa99c5da",
+        "reviewComplete": true,
+        "outputFiles": 1,
+        "outputUtf8Bytes": 40050,
+        "durationMs": 2040.41833,
+        "counts": {
+          "documents": 2,
+          "documentUtf16Bytes": 155448,
+          "graphs": 3,
+          "sourcePlans": 0,
+          "sourcePlanCopies": 0,
+          "sourceUpdates": 0,
+          "updatedUtf16Bytes": 0,
+          "dataJsonCalls": 2758,
+          "dataJsonOutputUtf16Bytes": 411632,
+          "byDocument": {
+            "file:///measure/source/api.yaml": 1,
+            "file:///measure/published/openapi.yaml": 1
+          },
+          "compiler": [
+            {
+              "documents": 0,
+              "graphs": 0,
+              "sourcePlans": 0,
+              "sourcePlanCopies": 0,
+              "sourceUpdates": 0,
+              "updatedUtf16Bytes": 0,
+              "dataJsonCalls": 192,
+              "dataJsonOutputUtf16Bytes": 3072
+            }
+          ]
+        },
+        "independentMovedColdWithoutAliases": true,
+        "bodyBeforeAfter": [
+          true,
+          true,
+          false,
+          false,
+          false
+        ],
+        "originalInputUnchanged": true,
+        "peakRssKiB": 319800
+      }
+    ],
+    "originalHelpersUnchanged": true,
+    "measuredHelpersUnchanged": true,
+    "sampleCountPerCell": 1,
+    "interpretation": "Work-count fixture; wall time and peak RSS are single cold-process observations, not latency qualification. dataJson output bytes count returned JSON projections, not independently established physical copying; those counts and volumes increased.",
+    "diagnostics": "build/diagnostics/architecture-20261115/forward-native-work",
+    "completeCurrentConversionQualified": false,
+    "nativeOrReleaseQualified": false
   }
 }

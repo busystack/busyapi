@@ -1,13 +1,18 @@
 import {independentTermsDestination} from './migration_terms_base';
 import {finiteServerVariableValues,resolveServerUrl,serverUrlValidity} from './server_semantics';
 import {documentUriBase,resolveUri,type GraphScope,type ReferenceGraph} from './reference_graph';
-import type {SourcePlan} from './source_plan';
+import type {SourcePlan,SourceLocation} from './source_plan';
 import type {MigrationIssue} from './migration_schema';
+
+export type MigrationTermsOutput=Readonly<{
+    context:ReferenceGraph;scope:GraphScope;source:SourceLocation;uri:string;
+}>;
 
 /** Terms links change from Server-relative URLs in 3.0 (§4.6) to document
  * URIs in 3.1 (§4.6). Capture their meaning before changing family. Distinct
  * Server choices cannot be collapsed to one arbitrary default URI. */
-export function migrateTerms(graph:ReferenceGraph,sources:Map<string,SourcePlan>,families:readonly string[],captured:Map<string,string>,issue:MigrationIssue):void {
+export function compileMigrationTerms(graph:ReferenceGraph,families:readonly string[],issue:MigrationIssue):readonly MigrationTermsOutput[] {
+    const outputs:MigrationTermsOutput[]=[];
     for(const scope of graph.entryScopes()){
         if(scope.kind!=='info'||scope.family==='2.0'||!families.includes(scope.family))continue;
         const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value?.termsOfService;
@@ -35,9 +40,18 @@ export function migrateTerms(graph:ReferenceGraph,sources:Map<string,SourcePlan>
         if(targets.size!==1){
             issue(location,'migration.info.terms-bases',targets.size?'The source Terms of Service URL has different destinations for its Server choices; one target URI cannot retain them all':'The source Terms of Service URL has no proved Server base','target-representation');continue;
         }
-        const uri=[...targets][0],key=JSON.stringify([scope.resource,location.pointer]),prior=captured.get(key);
-        if(prior!==undefined&&prior!==uri){issue(location,'migration.info.terms-contexts','This shared Terms of Service field has different destinations in captured descriptions','implementation');continue;}
-        captured.set(key,uri);sources.get(scope.resource)!.set(location.pointer,uri);
+        outputs.push(Object.freeze({context:graph,scope,source:Object.freeze({resource:scope.resource,pointer:location.pointer}),uri:[...targets][0]}));
+    }
+    return Object.freeze(outputs);
+}
+
+/** Temporary material writer. The shared original proof above owns URI
+ * meaning; this guard belongs only to its single physical output slot. */
+export function migrateTerms(graph:ReferenceGraph,sources:Map<string,SourcePlan>,families:readonly string[],captured:Map<string,string>,issue:MigrationIssue):void {
+    for(const {source,uri}of compileMigrationTerms(graph,families,issue)){
+        const key=JSON.stringify([source.resource,source.pointer]),prior=captured.get(key);
+        if(prior!==undefined&&prior!==uri){issue(source,'migration.info.terms-contexts','This shared Terms of Service field has different destinations in captured descriptions','implementation');continue;}
+        captured.set(key,uri);sources.get(source.resource)!.set(source.pointer,uri);
     }
 }
 

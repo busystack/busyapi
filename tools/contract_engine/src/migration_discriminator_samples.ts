@@ -2,13 +2,14 @@ import {escape,SourceDocument,SourceError} from './document';
 import {record} from './engine_worker_client';
 import type {GraphScope,ReferenceGraph} from './reference_graph';
 import {SchemaSampleCandidates,type SchemaSample,type SchemaSampleLocation,type SchemaSampleSource} from './schema_sample_candidates';
-import {evaluateSchemas,schemaProducer} from './schema_evaluation';
+import {evaluateSchemas} from './schema_evaluation';
 import type {MigrationInput} from './migration';
 import type {DocumentContext} from './migration_documents';
 
 export type DiscriminatorFallbackCandidate=Readonly<{
     parent:GraphScope;
     alternative:GraphScope;
+    subject?:'request-body'|'response-body';
     samples:readonly string[];
     limited:boolean;
 }>;
@@ -52,7 +53,7 @@ export class MigrationDiscriminatorSamples {
         this.suggestionsByScope.set(id,result);
         return result;
     }
-    suggest(parent:GraphScope,alternative:GraphScope,name:string):DiscriminatorFallbackCandidate {
+    suggest(parent:GraphScope,alternative:GraphScope,name:string,subject?:DiscriminatorFallbackCandidate['subject']):DiscriminatorFallbackCandidate {
         const own=this.proposals(alternative),whole=this.proposals(parent);
         const samples=new Set<string>();let limited=own.limit!==undefined||whole.limit!==undefined,bytes=0;
         const object=(raw:string)=>{
@@ -77,7 +78,7 @@ export class MigrationDiscriminatorSamples {
                 fields.push(JSON.stringify(property)+':'+right.dataJson(value.pointer));
             add('{'+fields.join(',')+'}');
         }
-        return {parent,alternative,samples:[...samples],limited};
+        return {parent,alternative,samples:[...samples],limited,...(subject?{subject}:{})};
     }
 }
 
@@ -100,7 +101,7 @@ export async function proveDiscriminatorFallbacks(input:MigrationInput,context:D
             throw new SourceError('limit.migration.discriminator.samples','Fallback proof exceeds 4096 instance checks or 8 MiB');
         pairs.push({candidate,index:runtimeInstances.length});
         for(const schema of [candidate.alternative,candidate.parent])runtimeInstances.push({
-            subject:'response-body',location:'migration-discriminator-'+runtimeInstances.length,text,
+            subject:candidate.subject??'response-body',location:'migration-discriminator-'+runtimeInstances.length,text,
             schema:{resource:schema.resource,pointer:schema.pointer},
         });
     }
@@ -108,8 +109,7 @@ export async function proveDiscriminatorFallbacks(input:MigrationInput,context:D
     const pendingFinding=(finding:unknown)=>record(finding)&&
         typeof finding.code==='string'&&['discriminator.default-mapping.required','discriminator.required.incomplete'].includes(finding.code)&&
         typeof finding.resource==='string'&&typeof finding.pointer==='string'&&pending.has(key({resource:finding.resource,pointer:finding.pointer}));
-    if(checked.snapshot!==input.snapshot||checked.producer!==schemaProducer.name||checked.producerVersion!==schemaProducer.version||
-        checked.configuration!==schemaProducer.configuration||checked.runtimeEvaluations.length!==runtimeInstances.length)
+    if(checked.runtimeEvaluations.length!==runtimeInstances.length)
         throw new SourceError('migration.discriminator.proof','Fallback evaluation returned an unrelated proof');
     if(checked.coverage.schemaAssertions.complete!==true||checked.coverage.schemaAssertions.valid!==true||checked.skipped.length||
         checked.coverage.serializedMediaExamples.complete!==true||checked.coverage.authoredData.complete!==true||

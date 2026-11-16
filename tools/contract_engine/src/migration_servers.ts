@@ -35,24 +35,6 @@ export function migrationServerVariableDefaults(graph:ReferenceGraph,from:string
  return Object.freeze(defaults);
 }
 
-export function migrateServerVariableDefaults(graph:ReferenceGraph,sources:Map<string,SourcePlan>,from:string,target:string,issue:MigrationIssue):void {
- for(const {scope,value}of migrationServerVariableDefaults(graph,from,target)){
-  // A shared variable can have several material uses after common ownership.
-  // Update only live Server-variable roles; historical/literal copies retain
-  // the original authored enum. No second owner table is required.
-  const original=scope.pointer+'/enum';let retained=false;
-  for(const [resource,source]of sources){
-   const locations=resource===scope.resource?source.origins.get(original):source.foreignOrigins.get(scope.resource+'#'+original);
-   for(const pointer of [...locations??[]]){
-    if(!graph.scopeAs(resource,pointer.slice(0,-5),'server-variable'))continue;
-    const node=source.doc.dataNode(pointer);if(node?.kind!=='array')continue;
-    retained=true;if(!node.value.includes(value))source.set(pointer+'/'+node.children.size,value);
-   }
-  }
-  if(!retained)issue({...scope,pointer:original},'migration.server.variable-owner','No captured material Server-variable enum survives common ownership','unavailable-proof');
- }
-}
-
 /** Request invariants compare exhaustive effective URL choices when finite.
  * Unbounded templates keep the established template/variable proof instead. */
 export function migrationServerSignature(servers:readonly {url:string;base:string;variables:unknown}[]):unknown {

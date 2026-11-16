@@ -9,7 +9,7 @@ const inside=(pointer:string,parent:string)=>pointer===parent||pointer.startsWit
 // local to final conversion emission; it is neither a parsed working document
 // nor an object/number reconstruction of the source.
 const capturedSyntax=Symbol('captured conversion syntax');
-type MigrationSyntax=Readonly<{[capturedSyntax]:true;text:string;json:string;format:string;indent:number;block:boolean;blockScalar:boolean;flowSafe:boolean;leading:readonly string[];comments:readonly string[];flowText?:string}>;
+type MigrationSyntax=Readonly<{[capturedSyntax]:true;text:string;json:string;format:string;indent:number;block:boolean;blockScalar:boolean;flowSafe:boolean;leading:readonly string[];comments:readonly string[];flowText?:string;unchanged?:boolean}>;
 const syntax=(value:unknown):value is MigrationSyntax=>typeof value==='object'&&value!==null&&capturedSyntax in value;
 const rawValue=(value:unknown):string=>syntax(value)?value.json:value instanceof RawJsonValue?value.text:JSON.stringify(value);
 const syntaxByteLimit=128*1024*1024;
@@ -92,13 +92,13 @@ function exactDataIdentity(raw:string):string {
 /** Capture syntax once for a final occurrence. Cloned anchors are removed
  * and aliases expanded against their original definitions by the same byte
  * renderer, before any source is emitted or parsed again. */
-export function capturedMigrationSyntax(doc:SourceDocument,pointer:string):MigrationSyntax {
+export function capturedMigrationSyntax(doc:SourceDocument,pointer:string,wholeDocument=false):MigrationSyntax {
  const node=doc.nodes.get(pointer),data=doc.dataNode(pointer);
  if(!data)throw new SourceError('migration.emission','A planned copy has no captured value');
- if(!node||node.alias)return {[capturedSyntax]:true,text:doc.dataJson(pointer),json:doc.dataJson(pointer),format:'json',indent:0,block:false,blockScalar:false,flowSafe:true,leading:[],comments:[]};
- const emitted=emitMigrationDocument(doc,new Map(),new Map(),new Map(),new Set(),pointer);
+ if(!node||node.alias){const json=doc.dataJson(pointer);return {[capturedSyntax]:true,text:json,json,format:'json',indent:0,block:false,blockScalar:false,flowSafe:true,leading:[],comments:[],unchanged:true};}
+ const emitted=emitMigrationDocument(doc,new Map(),new Map(),new Map(),new Set(),pointer,undefined,wholeDocument);
  const prefix=node.tagRange?doc.text.slice(...node.tagRange)+' ':'';
- return {[capturedSyntax]:true,text:prefix+emitted.text,json:doc.dataJson(pointer),format:doc.format,indent:doc.indent(node.range[0]),
+ return {[capturedSyntax]:true,text:prefix+emitted.text,json:doc.dataJson(pointer),format:doc.format,indent:doc.indent(node.range[0]),unchanged:true,
   block:!node.flow&&['object','array'].includes(node.kind),blockScalar:node.style?.startsWith('BLOCK_')===true,
   flowSafe:node.flow||node.style?.startsWith('QUOTE_')===true||node.kind==='scalar'&&typeof node.value!=='string',
   leading:outerCommentRanges(doc,pointer,true).map(range=>doc.text.slice(...range)),
@@ -108,12 +108,12 @@ export function capturedMigrationSyntax(doc:SourceDocument,pointer:string):Migra
  * output compiler's CST boundary; it returns exact syntax/data without a
  * working SourceDocument, source update or provenance advancement. */
 export function plannedMigrationSyntax(doc:SourceDocument,pointer:string,values:ReadonlyMap<string,unknown>,
- names:ReadonlyMap<string,string>,omissions:ReadonlySet<string>,json:string,transferredComments?:ReadonlySet<number>):ReturnType<typeof capturedMigrationSyntax> {
- const original=capturedMigrationSyntax(doc,pointer),node=doc.nodes.get(pointer);
- if(!node||node.alias)return {...original,text:json,json,format:'json',indent:0,block:false,blockScalar:false,flowSafe:true,leading:[],comments:[]};
- const emitted=emitMigrationDocument(doc,values,names,new Map(),omissions,pointer,transferredComments);
+ names:ReadonlyMap<string,string>,omissions:ReadonlySet<string>,json:string,transferredComments?:ReadonlySet<number>,wholeDocument=false):ReturnType<typeof capturedMigrationSyntax> {
+ const original=capturedMigrationSyntax(doc,pointer,wholeDocument),node=doc.nodes.get(pointer);
+ if(!node||node.alias)return {...original,text:json,json,format:'json',indent:0,block:false,blockScalar:false,flowSafe:true,leading:[],comments:[],unchanged:json===original.json};
+ const emitted=emitMigrationDocument(doc,values,names,new Map(),omissions,pointer,transferredComments,wholeDocument);
  const fragment=doc.format==='yaml'?emitted.text.replace(new RegExp('^[ \\t]{1,'+Math.max(1,doc.indent(node.range[0]))+'}'),''):emitted.text;
- return {...original,text:(node.tagRange?doc.text.slice(...node.tagRange)+' ':'')+fragment,json};
+ return {...original,text:(node.tagRange?doc.text.slice(...node.tagRange)+' ':'')+fragment,json,unchanged:json===original.json};
 }
 /** A delivered captured subtree owns these actual CST comment tokens. Parent
  * omissions retain only comments that no final subtree has already taken. */
@@ -123,6 +123,7 @@ export function migrationCapturedComments(doc:SourceDocument,pointer:string):rea
 }
 // The captured parent already retains comments before its original child.
 export const migrationInPlaceSyntax=(value:unknown):unknown=>syntax(value)?{...value,leading:[]}:value;
+export const migrationSyntaxUnchanged=(value:unknown):boolean=>syntax(value)&&value.unchanged===true;
 export const migrationValueJson=rawValue;
 export const migrationValueText=(value:unknown,newline='\n',leading=false,relative=true):string=>syntax(value)?
  (leading&&value.leading.length?value.leading.join(newline)+newline:'')+(relative&&value.format==='yaml'?relativeSyntax(value,newline):value.text):rawValue(value);
@@ -237,7 +238,8 @@ function migrationSequenceEdit(doc:SourceDocument,pointer:string,members:readonl
 /** Emit relocation fields from one immutable capture. Alias copies receive
  * their requested descendants while being emitted; there is no expanded
  * working document, intermediate parse or coordinate repair. */
-export function emitMigrationDocument(doc:SourceDocument,values:ReadonlyMap<string,unknown>,names:ReadonlyMap<string,string>=new Map(),sequences:ReadonlyMap<string,readonly MigrationArrayOccurrence[]>=new Map(),omissions:ReadonlySet<string>=new Set(),capture?:string,transferredComments?:ReadonlySet<number>):Readonly<{text:string;changed:readonly string[]}> {
+export function emitMigrationDocument(doc:SourceDocument,values:ReadonlyMap<string,unknown>,names:ReadonlyMap<string,string>=new Map(),sequences:ReadonlyMap<string,readonly MigrationArrayOccurrence[]>=new Map(),omissions:ReadonlySet<string>=new Set(),capture?:string,transferredComments?:ReadonlySet<number>,wholeDocument=false):Readonly<{text:string;changed:readonly string[]}> {
+    if(wholeDocument&&capture!=='')throw new SourceError('migration.emission','Only a complete delivered document can retain untouched YAML aliases');
     if(omissions.has('')){
         if([...values.keys(),...names.keys(),...sequences.keys()].some(pointer=>pointer!==''))throw new SourceError('migration.emission','A retired fragment root cannot also own live child edits');
         return {text:doc.replace(...doc.root.range,'{}'),changed:['']};
@@ -305,12 +307,14 @@ export function emitMigrationDocument(doc:SourceDocument,values:ReadonlyMap<stri
     const requests=[...desired.keys(),...renamed.keys(),...sequences.keys(),...omissions];
     for(const pointer of requests)doc.assertSafe(pointer);
     const replaced=(pointer:string)=>[...desired.keys()].some(parent=>inside(pointer,parent));
-    const anchors=doc.sourceAnchors().filter(anchor=>!replaced(anchor.node.pointer)&&(capture!==undefined&&inside(anchor.node.pointer,capture)||requests.some(pointer=>anchor.node.key?
+    const sourceAnchors=doc.sourceAnchors(),detached=capture!==undefined&&!wholeDocument;
+    const anchors=sourceAnchors.filter(anchor=>!replaced(anchor.node.pointer)&&(detached&&inside(anchor.node.pointer,capture!)||requests.some(pointer=>anchor.node.key?
         renamed.has(pointer)&&anchor.node.pointer===pointer||[...sequences.keys(),...omissions].some(root=>inside(anchor.node.pointer,root)):
         inside(pointer,anchor.node.pointer)||[...sequences.keys(),...omissions].some(root=>inside(anchor.node.pointer,root)))));
     const definitions=new Set(anchors.map(anchor=>anchor.node));
+    const replacedDefinitions=new Set(wholeDocument?sourceAnchors.filter(anchor=>replaced(anchor.node.pointer)).map(anchor=>anchor.node):[]);
     const aliases=[...doc.nodes.values()].filter(node=>node.alias&&!replaced(node.pointer)&&![...sequences.keys(),...omissions].some(root=>inside(node.pointer,root))&&
-        (capture!==undefined?inside(node.pointer,capture):definitions.has(node.alias)||requests.some(pointer=>inside(pointer,node.pointer))));
+        (detached?inside(node.pointer,capture!):definitions.has(node.alias)||replacedDefinitions.has(node.alias)||requests.some(pointer=>inside(pointer,node.pointer))));
     const copied=new Set(aliases.map(node=>node.pointer));
     const withinCopy=(pointer:string)=>[...copied].some(parent=>inside(pointer,parent));
     let expandedBytes=0;

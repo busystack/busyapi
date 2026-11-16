@@ -5,7 +5,7 @@ import type {SourceLocation,SourcePlan} from './source_plan';
 import {ignoresRequestBody} from './operation_semantics';
 import {modernFamily} from './specification';
 import {standardOperationMethods} from './contexts';
-import {migrationBodyApplicability,migrationOperationUses} from './migration_operation_contexts';
+import {migrationOperationUses} from './migration_operation_contexts';
 import {ParameterSemantics} from './parameter_semantics';
 
 /** Swagger 2.0 Path Item fixed fields cannot retain TRACE or additional
@@ -24,13 +24,6 @@ export function checkOperationTarget(graph:ReferenceGraph,target:string,issue:Mi
 /** Check effective bodies before structural mappings can hide their original
  * meaning. OAS 3.0's ignored declaration cannot represent an active body. */
 export function checkRequestBodyTarget(context:ReturnType<typeof createGraph>,_resources:Resource[],target:string,issue:MigrationIssue):void {
-    if(target!=='3.0')for(const scope of context.graph.entryScopes()){
-        if(scope.kind==='operation'&&scope.family==='3.0'&&
-            context.docs.get(scope.resource)!.dataNode(scope.pointer)?.children.has('requestBody')&&
-            !migrationBodyApplicability(context.graph,scope).length)
-            issue({...scope,pointer:scope.pointer+'/requestBody'},'migration.body.method-context',
-                'This referenced operation has no captured HTTP method with which to prove whether the source request body is applicable','unavailable-proof');
-    }
     if(target!=='3.0')return;
     const parameters=new ParameterSemantics(context.graph);
     for(const operation of migrationOperationUses(context.graph)){
@@ -46,6 +39,33 @@ export function checkRequestBodyTarget(context:ReturnType<typeof createGraph>,_r
     }
 }
 
+export type MigrationOperationBodyOutput=Readonly<{
+    omitted:'requestBody';history:SourceLocation;
+    proof:Readonly<{kind:'oas3.0-ignored-request-body';context:ReferenceGraph;operation:GraphScope;applicability:readonly boolean[]}>;
+}>;
+
+/** Select an omission against the original operation and its actual captured
+ * method uses. No generated declaration participates in applicability. */
+export function migrationOperationBodyOutput(context:ReferenceGraph,scope:GraphScope,target:string,
+    applicability:readonly boolean[],issue:MigrationIssue):MigrationOperationBodyOutput|undefined {
+    if(scope.kind!=='operation'||scope.family!=='3.0'||target==='3.0'||
+        !context.docs.get(scope.resource)!.dataNode(scope.pointer)?.children.has('requestBody'))return;
+    const location={resource:scope.resource,pointer:scope.pointer+'/requestBody'};
+    if(!applicability.length){
+        issue(location,'migration.body.method-context','This referenced operation has no captured HTTP method with which to prove whether the source request body is applicable','unavailable-proof');return;
+    }
+    if(!applicability.includes(false))return;
+    // A mixed binding includes an active use, so dropping its body is not an
+    // equivalence. The actual compiler must represent the native uses first.
+    if(applicability.includes(true)){
+        issue(location,'migration.body.method-context','The captured operation still has conflicting method bindings after native ownership specialization; request-body equivalence is unproved','unavailable-proof');return;
+    }
+    if(!issue(location,'migration.body.ignored-activation','The target would activate a request body ignored by OpenAPI 3.0 consumers. Explicitly omit that declaration from the migrated copy to preserve effective request semantics','decision',['omit-ignored-body']))return;
+    return Object.freeze({omitted:'requestBody',history:Object.freeze(location),proof:Object.freeze({
+        kind:'oas3.0-ignored-request-body',context,operation:scope,applicability:Object.freeze([...applicability]),
+    })});
+}
+
 /** A source 3.0 ignored body must not become active in another family.
  * A composed Swagger upgrade retains its originally active body instead. */
 export function migrateOperationBodies(graph:ReferenceGraph,sources:Map<string,SourcePlan>,from:string,to:string,
@@ -55,21 +75,9 @@ export function migrateOperationBodies(graph:ReferenceGraph,sources:Map<string,S
     for(const scope of graph.entryScopes()) {
         if(scope.kind!=='operation'||scope.family!==from||!graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.children.has('requestBody'))continue;
         const captured=original(scope);if(captured.family!=='3.0')continue;
-        const applicability=captured.applicability;
-        const location={resource:scope.resource,pointer:scope.pointer+'/requestBody'};
-        if(!applicability.length){
-            issue(location,'migration.body.method-context','This referenced operation has no captured HTTP method with which to prove whether the source request body is applicable','unavailable-proof');continue;
-        }
-        if(!applicability.includes(false))continue;
-        // Native fixed slots (including logical YAML aliases) have one method.
-        // Refuse an unproved graph binding rather than omit an active use.
-        if(applicability.includes(true)){
-            issue(location,'migration.body.method-context','The captured operation still has conflicting method bindings after native ownership specialization; request-body equivalence is unproved','unavailable-proof');continue;
-        }
-        if(issue(location,'migration.body.ignored-activation','The target would activate a request body ignored by OpenAPI 3.0 consumers. Explicitly omit that declaration from the migrated copy to preserve effective request semantics','decision',['omit-ignored-body'])) {
-            const source=sources.get(scope.resource)!,pointer=source.current(location.pointer);
-            if(pointer!==undefined){source.remove(pointer);omitted.push(location);}
-        }
+        const selected=migrationOperationBodyOutput(graph,scope,to,captured.applicability,issue);if(!selected)continue;
+        const source=sources.get(scope.resource)!,pointer=source.current(selected.history.pointer);
+        if(pointer!==undefined){source.remove(pointer);omitted.push(selected.history);}
     }
     return omitted;
 }
