@@ -1,6 +1,7 @@
 import {graphInput} from './source_capture';
-import {SourceDocument,SourceError} from './document';
-import {SourcePlan,type SourceLocation} from './source_plan';
+import {SourceDocument,SourceError,RawJsonValue} from './document';
+import type {SourceLocation} from './source_plan';
+import {migrationMappingSyntax,migrationValueJson} from './migration_emission';
 import {requestOperation} from './execution';
 import {evaluateSchemas} from './schema_evaluation';
 import {NamedMultipartEquivalence,namedMultipartFields,projectNamedMultipartValue} from './migration_named_multipart';
@@ -73,8 +74,10 @@ export async function projectMigrationMultipartConfiguration(entries:readonly Mi
    if(!await check(entry.source,sourceInstances)||!await check(entry.target,[instance(projected,destination.schema,'saved-named-multipart')])){
     fail('The saved multipart inverse is outside the complete captured source or target schema language');continue;
    }
-   const output=new SourcePlan(configuration);output.exact(value.pointer,projected);
-   const text=output.doc.dataJson(body.pointer);proposals.set(text,{after:text,...(c.fields?{names}:{name:c.name})});
+   const fields=new Map<string,unknown>([...body.children].map(([name,node])=>[name,new RawJsonValue(configuration.dataJson(node.pointer))]));
+   fields.set('value',new RawJsonValue(projected));
+   const text=migrationValueJson(migrationMappingSyntax(fields,'json',configuration.newline));
+   proposals.set(text,{after:text,...(c.fields?{names}:{name:c.name})});
   }
   if(!applies)continue;
   if(proposals.size!==1){issue({resource:configuration.id,pointer:body.pointer},'migration.multipart.saved-context','The same saved body has incompatible positional and named interpretations across captured entries','target-representation');continue;}

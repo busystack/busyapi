@@ -1,8 +1,8 @@
-import {independentTermsDestination} from './migration_terms_base';
-import {finiteServerVariableValues,resolveServerUrl,serverUrlValidity} from './server_semantics';
-import {documentUriBase,resolveUri,type GraphScope,type ReferenceGraph} from './reference_graph';
-import type {SourcePlan,SourceLocation} from './source_plan';
-import type {MigrationIssue} from './migration_schema';
+import { independentTermsDestination } from './migration_terms_base';
+import { finiteServerVariableValues, resolveServerUrl, serverUrlValidity } from './server_semantics';
+import { documentUriBase, resolveUri, type GraphScope, type ReferenceGraph } from './reference_graph';
+import type { SourceLocation } from './source_plan';
+import type { MigrationIssue } from './migration_schema';
 
 export type MigrationTermsOutput=Readonly<{
     context:ReferenceGraph;scope:GraphScope;source:SourceLocation;uri:string;
@@ -43,16 +43,6 @@ export function compileMigrationTerms(graph:ReferenceGraph,families:readonly str
         outputs.push(Object.freeze({context:graph,scope,source:Object.freeze({resource:scope.resource,pointer:location.pointer}),uri:[...targets][0]}));
     }
     return Object.freeze(outputs);
-}
-
-/** Temporary material writer. The shared original proof above owns URI
- * meaning; this guard belongs only to its single physical output slot. */
-export function migrateTerms(graph:ReferenceGraph,sources:Map<string,SourcePlan>,families:readonly string[],captured:Map<string,string>,issue:MigrationIssue):void {
-    for(const {source,uri}of compileMigrationTerms(graph,families,issue)){
-        const key=JSON.stringify([source.resource,source.pointer]),prior=captured.get(key);
-        if(prior!==undefined&&prior!==uri){issue(source,'migration.info.terms-contexts','This shared Terms of Service field has different destinations in captured descriptions','implementation');continue;}
-        captured.set(key,uri);sources.get(source.resource)!.set(source.pointer,uri);
-    }
 }
 
 /** A finite enum plus its declared default covers the permitted substitutions.

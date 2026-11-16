@@ -353,7 +353,7 @@ The same source-capture owner retains at most four ordinary contextual graphs
 per worker, with a 64 MiB estimated retention bound. The key includes the root,
 complete ordered resource membership, actual text, transaction metadata and URI
 aliases. Changed derived text cannot hit through an inherited generation.
-Explicit occurrence/planning captures stay separate; internal callers declare
+Explicit authoring occurrences stay separate; internal callers declare
 ordinary or planner intent. Example byte packets are validated for each call
 rather than cached with the graph. Dependency acquisition uses the existing
 reference interpretation and returns only acquisition requirements and early
@@ -378,9 +378,9 @@ removed; trusted meta-schema validation remains.
 Folding captures and parses only the selected physical resource, including an
 incomplete declaration or an approved unopened fragment. It does not acquire a
 project graph; other assistance retains its captured semantic context. SourcePlan
-construction and forks share immutable syntax and copy mutable provenance without
-another parse. Captured syntax issues retain their strict admission error; edits
-replace the parsed document without changing the capture.
+owns only refactoring syntax and alias separation. It starts from the captured
+document without another parse; accepted edits replace its current syntax.
+Conversion does not use SourcePlan or mutable provenance maps.
 Source proposals also reuse the original immutable syntax capture. The intrinsic
 path-parameter repair checks its active role, exact source span and shared native
 condition directly; it does not rerun full analysis to validate that finding.
@@ -419,14 +419,12 @@ former executable Path Item. Reference annotation overrides and ignored siblings
 retain their original interpretation; a separate Schema role at the same
 physical pointer remains distinct.
 
-This boundary now runs for all modern targets, including unchanged 3.0/3.1
-families. Scoped publication and cold-reopen checks pass; retained shared-entry
-failures still prevent complete conversion qualification. Target-2 still uses
-`SourcePlan` mutation,
-`MigrationSchemaOwners`, context reseeding and provenance composition. Those are
-superseded stage adapters to remove with their actual consumer cutovers, not a
-second permanent converter. A pure helper or final emitter alone does not
-complete that deletion. Current scope and retained failures are recorded in the
+This boundary runs for every target family. The staged converter, temporary
+owners, coordinate repair, context reseeding and provenance composition are
+deleted. Configuration projections operate on captured exact JSON values, and
+the existing sparse manifest emitter applies them once. Ordinary final graphs
+and an independent cold reopen prove the delivered result. Source cutover does
+not establish acceptance; current qualification and retained failures are in the
 [implementation status](implementation/native-openapi-support.md).
 
 Canonical schema evaluation shares one compiler AST across its captured roots,
@@ -446,7 +444,7 @@ All offsets use **UTF-16 code units**, half-open `[start,end)` intervals, and ex
 YAML scalar copies retain literal/folded block chomping and their terminating
 line breaks, including serialized examples whose exact entity bytes use them.
 
-IPC version **1** uses a four-byte big-endian UTF-8 payload length followed by a JSON envelope with protocol, request ID, method and parameters. Responses distinguish structured success/error. Analysis/edit IPC carries generation-bound snapshot identity. Public check snapshots normalize the same canonical bytes and helper asset hash, while retaining the request context separately; saved GUI/CLI findings therefore agree after authoring, not only on newly opened generation-one buffers. Physical resources include generation/content identity. Resource reads are bounded to 16 MiB, snapshot collection to a conservative 48 MiB escaped-text budget, frames to 64 MiB, and jobs to two workers. Node’s WorkerDispatcher owns execution admission and priority. Dart immediately
+IPC version **2** uses a four-byte big-endian UTF-8 payload length followed by a JSON envelope with protocol, request ID, method and parameters. Responses distinguish structured success/error. Analysis/edit IPC carries generation-bound snapshot identity. Public check snapshots normalize the same canonical bytes and helper asset hash, while retaining the request context separately; saved GUI/CLI findings therefore agree after authoring, not only on newly opened generation-one buffers. Physical resources include generation/content identity. Resource reads are bounded to 16 MiB, snapshot collection to a conservative 48 MiB escaped-text budget, frames to 64 MiB, and jobs to two workers. Node’s WorkerDispatcher owns execution admission and priority. Dart immediately
 encodes bounded immutable requests and owns transport correlation, deadlines,
 cancellation and process epochs, with separate reserved control capacity. Awaited
 stdout decoding applies stream backpressure; retired-process continuations cannot

@@ -1,19 +1,17 @@
-import type {GraphScope,ReferenceGraph} from './reference_graph';
-import {escape,SourceError,RawJsonValue} from './document';
-import type {SourceLocation,SourcePlan} from './source_plan';
-import type {MigrationFieldPlan} from './migration_emission';
-import type {MigrationIssue} from './migration_schema';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import {planFlatSchema,planFlatOccurrence,migrationFlatValueJson,type MigrationFlatPlan,type MigrationFlatValue} from './migration_flat_items';
-import {planFormObject,planFormObjectOccurrence,mediaSchemaIdentity,mediaSchemaOccurrenceIdentity,planRetainFormHeaderOwners,type MigrationFormObjectOutput} from './migration_media_schema';
-import {BinaryUses,rawBinaryUse} from './migration_binary';
-import {modernFamily} from './specification';
-import {planFormFile,planSingletonFormFile,planFormFileOccurrence,planSingletonFormFileOccurrence} from './migration_form_files';
-import {MigrationSchemaProofs} from './migration_schema_proofs';
-import {FormSemantics} from './form_semantics';
-import {schemaExampleCandidates} from './schema_examples';
-import {migrationMediaOccurrences,type MigrationMediaOccurrence} from './migration_media_objects';
-import {capturedMigrationOccurrence,migrationValueOccurrence,type MigrationOutputOccurrence,type MigrationSchemaProjection} from './migration_occurrences';
+import type { GraphScope, GraphReference, ReferenceGraph } from './reference_graph';
+import { escape, SourceError, RawJsonValue } from './document';
+import type { SourceLocation } from './source_plan';
+import type { MigrationIssue } from './migration_schema';
+import { planFlatOccurrence, migrationFlatValueJson, type MigrationFlatPlan } from './migration_flat_items';
+import { planFormObjectOccurrence, mediaSchemaOccurrenceIdentity, type MigrationFormObjectOutput } from './migration_media_schema';
+import { BinaryUses, rawBinaryUse } from './migration_binary';
+import { modernFamily } from './specification';
+import { planFormFileOccurrence, planSingletonFormFileOccurrence } from './migration_form_files';
+import { MigrationSchemaProofs } from './migration_schema_proofs';
+import { FormSemantics } from './form_semantics';
+import { schemaExampleCandidates } from './schema_examples';
+import { migrationMediaOccurrences, type MigrationMediaOccurrence } from './migration_media_objects';
+import { capturedMigrationOccurrence, migrationValueOccurrence, type MigrationOutputOccurrence, type MigrationSchemaProjection } from './migration_occurrences';
 
 const flatFields:ReadonlySet<string>=new Set(['type','format','description','default','enum','maximum','exclusiveMaximum','minimum','exclusiveMinimum','maxLength','minLength','pattern','multipleOf']);
 const arrayFields:ReadonlySet<string>=new Set([...flatFields,'items','minItems','maxItems','uniqueItems']);
@@ -23,8 +21,6 @@ type Value=MigrationOutputOccurrence;
 type FormMedia=Readonly<{mediaType:string;occurrence?:MigrationMediaOccurrence;planned:Value;schema?:Value}>;
 type FormField=MigrationFormObjectOutput['fields'] extends ReadonlyMap<string,infer T>?T:never;
 type FormParameter<Value>=Readonly<{name:string;scope:GraphScope;schema:MigrationFlatPlan<Value>;required:boolean;allowEmptyValue?:boolean;collectionFormat?:string}>;
-export type MigrationFormParameter=Omit<FormParameter<MigrationFlatValue>,'scope'>;
-export type MigrationFormBodyPlan=Readonly<{parameters:readonly MigrationFormParameter[];fields:readonly MigrationFieldPlan[]}>;
 
 /** Read only immediate intended native members, retaining captured operands. */
 function formMembers(at:Value|undefined):ReadonlyMap<string,Value> {
@@ -160,6 +156,7 @@ export type MigrationFormDataOutput=Readonly<{
         kind:'request-body-form-data';chain:readonly GraphScope[];media:readonly MigrationMediaOccurrence[];
         required:boolean;parameters:readonly FormParameter<Value>[];
     }>}>;
+    inlinedReferences:readonly Readonly<{context:ReferenceGraph;reference:GraphReference;target:GraphScope;complete:false}>[];
 }>;
 
 /** Emit actual final formData Parameters from original captured declarations.
@@ -171,14 +168,15 @@ export function compileMigrationFormData(context:ReferenceGraph,bodyScope:GraphS
     media?:readonly Readonly<{occurrence:MigrationMediaOccurrence;planned:Value;schema?:Value}>[];
 }>):MigrationFormDataOutput|undefined {
     if(bodyScope.kind!=='request-body')return;
-    let scope=bodyScope;const chain:GraphScope[]=[],seen=new Set<string>();
+    let scope=bodyScope;const chain:GraphScope[]=[],seen=new Set<string>(),references:{reference:GraphReference;target:GraphScope}[]=[];
     while(true){
         const id=scope.resource+'#'+scope.pointer;
         if(seen.has(id)||seen.size>=128){issue(bodyScope,'migration.body.reference','The body reference chain has no bounded concrete owner','source-incomplete');return;}
         seen.add(id);chain.push(scope);
         if(typeof context.docs.get(scope.resource)!.dataNode(scope.pointer)?.value?.$ref!=='string')break;
         const edge=context.referenceAs(scope.resource,scope.pointer,'$ref','request-body'),target=edge?.resolution==='resolved'?context.scopeAs(edge.targetResource!,edge.targetPointer!,'request-body'):undefined;
-        if(!target){issue(bodyScope,'migration.body.reference','The body reference chain has no bounded concrete owner','source-incomplete');return;}scope=target;
+        if(!target){issue(bodyScope,'migration.body.reference','The body reference chain has no bounded concrete owner','source-incomplete');return;}
+        references.push({reference:edge!,target});scope=target;
     }
     const capture=(at:GraphScope)=>capturedMigrationOccurrence(context.docs.get(at.resource)!,at.pointer,{context,scope:at});
     const supplied=callbacks.media??[...migrationMediaOccurrences(context)].filter(at=>at.context.kind==='request-body'&&at.context.resource===scope.resource&&at.context.pointer===scope.pointer).map(occurrence=>{
@@ -237,40 +235,8 @@ export function compileMigrationFormData(context:ReferenceGraph,bodyScope:GraphS
         }
     }
     return Object.freeze({parameters:Object.freeze(output),history:Object.freeze(chain.map(source=>Object.freeze({source,label:'form_body'}))),preserved:Object.freeze([...preserved]),
+        inlinedReferences:Object.freeze(references.map(({reference,target})=>Object.freeze({context,reference,target,complete:false as const}))),
         replacement:Object.freeze({context,application:bodyScope,scope,proof:Object.freeze({kind:'request-body-form-data',chain:Object.freeze(chain),media:Object.freeze(media.map(at=>at.occurrence!)),
             required:context.docs.get(scope.resource)!.dataNode(scope.pointer)!.value.required===true,parameters})}),
     });
-}
-
-/** Temporary material admission only. The original form language, presence,
- * file/cardinality and serialization checks above are shared with final output. */
-export function planDowngradeFormBody(graph:ReferenceGraph,source:SourcePlan,scope:GraphScope,pointer:string,media:string,issue:MigrationIssue,
-    owners:MigrationSchemaOwners,sources:ReadonlyMap<string,SourcePlan>):MigrationFormBodyPlan|undefined {
-    const capture=(at:SourceLocation)=>capturedMigrationOccurrence(sources.get(at.resource)!.doc,at.pointer);
-    const captured=[...migrationMediaOccurrences(graph)];
-    const alternatives=[...source.doc.dataNode(pointer+'/content')?.children.keys()??[]],ordered=[media,...alternatives.filter(name=>name!==media)];
-    const input:FormMedia[]=ordered.map(name=>({mediaType:name,
-        occurrence:captured.find(at=>at.use.resource===scope.resource&&at.use.pointer===scope.pointer+'/content/'+escape(name)),
-        planned:capture({resource:source.doc.id,pointer:pointer+'/content/'+escape(name)}),schema:capture({resource:source.doc.id,pointer:pointer+'/content/'+escape(name)+'/schema'})}));
-    const into=(plan:MigrationFlatPlan|undefined):MigrationFlatPlan<Value>|undefined=>plan?{type:plan.type,fields:new Map([...plan.fields].map(([name,field])=>[name,'source'in field?capture(field.source):migrationValueOccurrence(new RawJsonValue(field.raw))])),...(plan.items?{items:into(plan.items)}:{})}:undefined;
-    const locations=(field:FormField)=>field.inputs.map(at=>{if(at.kind!=='captured')throw new SourceError('migration.form.capture','A material form field lost its captured input');return {resource:at.document.id,pointer:at.pointer};});
-    const result=formBody(graph,scope,capture({resource:source.doc.id,pointer}),input,issue,{
-        identity:(at,omit)=>mediaSchemaIdentity(source,pointer+'/content/'+escape(at.mediaType)+'/schema',sources,owners,false,omit),
-        object:(at,omit)=>{
-            const original=graph.scopeAs(scope.resource,scope.pointer+'/content/'+escape(at.mediaType)+'/schema','schema');
-            const selected=planFormObject(graph,sources,owners,source,pointer+'/content/'+escape(at.mediaType)+'/schema',scope,issue,original,omit);
-            return selected?{scope:selected.scope,required:selected.required,fields:new Map([...selected.fields].map(([name,field])=>[name,{scope:field.scope,inputs:field.inputs.map(capture)}]))}:undefined;
-        },
-        flat:field=>into(planFlatSchema(graph,sources,owners,locations(field),issue,[field.scope])),
-        file:(field,_at,singleton,tuple)=>into(singleton?planSingletonFormFile(sources,owners,locations(field),!tuple):planFormFile(sources,owners,locations(field))),
-    });
-    if(!result)return;
-    const out=(plan:MigrationFlatPlan<Value>):MigrationFlatPlan=>({type:plan.type,fields:new Map<string,MigrationFlatValue>([...plan.fields].map(([name,field])=>[name,
-        field.kind==='captured'?{source:{resource:field.document.id,pointer:field.pointer}}:{raw:migrationFlatValueJson(field)}])),...(plan.items?{items:out(plan.items)}:{})});
-    const fields:MigrationFieldPlan[]=[...planRetainFormHeaderOwners(graph,owners,source,scope,pointer)];
-    for(const alternative of alternatives){
-        const at=pointer+'/content/'+escape(alternative)+'/schema',captured=owners.capturedSchema({resource:source.doc.id,pointer:at})??graph.scopeAs(scope.resource,scope.pointer+'/content/'+escape(alternative)+'/schema','schema');
-        if(captured)fields.push({kind:'preserve',source:{resource:source.doc.id,pointer:at},scope:captured,context:owners.contextOf(captured)??graph,layout:'array-item',label:alternative===media?'form_object':'form_alternative'});
-    }
-    return {parameters:Object.freeze(result.map(({scope,...parameter})=>({...parameter,schema:out(parameter.schema)}))),fields:Object.freeze(fields)};
 }

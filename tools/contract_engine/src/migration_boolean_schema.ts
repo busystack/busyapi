@@ -1,10 +1,8 @@
-import {SourceError} from './document';
-import type {GraphScope,ReferenceGraph} from './reference_graph';
-import type {SourcePlan} from './source_plan';
-import {MigrationSchemaOwners} from './migration_schema_owners';
-import {restrictedBooleanSchema} from './migration_schema_values';
-import {projectSchemaReference} from './schema_reference_projection';
-import {modernFamily} from './specification';
+import { SourceError } from './document';
+import type { GraphScope, ReferenceGraph } from './reference_graph';
+import { restrictedBooleanSchema } from './migration_schema_values';
+import { projectSchemaReference } from './schema_reference_projection';
+import { modernFamily } from './specification';
 
 export type MigrationBooleanSchema=Readonly<{
     context:ReferenceGraph;scope:GraphScope;value:boolean;assertion:boolean|Readonly<Record<string,unknown>>;
@@ -40,37 +38,4 @@ export function migrationBooleanSchemas(contexts:readonly ReferenceGraph[],targe
         facts.push(Object.freeze({context,scope,value,assertion,...(field?{additionalPropertiesParent:field}:{}),independentlyReferenced:referenced.has(scope)}));
     }
     return Object.freeze(facts);
-}
-
-// The existing restricted-family writer remains until its occurrence consumer
-// lands. It is not moved into the coordinator or used by native output planning.
-export class BooleanSchemaMigration {
-    private readonly referenced=new Set<string>();
-    constructor(private readonly graph:ReferenceGraph,
-        private readonly target:string,private readonly owners:MigrationSchemaOwners,contexts:readonly ReferenceGraph[]){
-        for(const reference of contexts.flatMap(context=>context.entryReferences())){
-            if(reference.kind==='schema'&&!reference.connection&&reference.resolution==='resolved')
-                this.referenced.add(JSON.stringify([reference.targetResource,reference.targetPointer]));
-        }
-    }
-
-    lower(scope:GraphScope,source:SourcePlan,pointer:string,value:boolean):void {
-        const context=this.owners.contextOf(scope)??this.graph;
-        const parent=scope.pointer.slice(0,scope.pointer.lastIndexOf('/'));
-        const field=scope.pointer.endsWith('/additionalProperties')&&
-            pointer===source.current(parent,scope.resource)+'/additionalProperties'&&
-            context.scopeAs(scope.resource,parent,'schema')!==undefined;
-        if(!field){source.set(pointer,restrictedBooleanSchema(value,this.target));return;}
-        if(!this.referenced.has(JSON.stringify([scope.resource,scope.pointer])))return;
-
-        const owner=this.owners.reserve(scope,'additional'),entry=owner.source,destination=owner.location.pointer;
-        this.owners.admit(source,4);if(entry!==source)this.owners.admit(entry,4);
-        this.owners.copyInto(source,pointer,owner.location);
-        // The copy now owns incoming schema references. Leaving this physical
-        // field in its target set would make reference repair ambiguous. Its
-        // containing object's provenance still retains the unchanged field.
-        for(const locations of source.originSets())locations.delete(pointer);
-        entry.set(destination,restrictedBooleanSchema(value,this.target));
-        entry.presentationChanges.push(destination);
-    }
 }

@@ -28,9 +28,6 @@ export type PlanningOccurrence = Readonly<GraphTarget & {
     /** Index a captured resource frame without applying its assertions. */
     metadataOnly?:true;
 }>;
-// Symbols cannot arrive over the engine's JSON transport. Only an explicit
-// planning copy can supply captured interpretation while its owners move.
-export const planningOccurrences=Symbol.for('busyapi-planning-occurrences');
 export type GraphScope = Readonly<GraphTarget & {
     base: string; resourcePointer: string; dialect: string|null; family: string; sourceKind?:string;
     /** Equal URI strings can still have different relocation authority. */

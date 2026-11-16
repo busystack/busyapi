@@ -1,26 +1,25 @@
-import {createHash} from 'node:crypto';
-import {segments,escape,RawJsonValue,SourceError} from './document';
-import {mediaTypes} from './media_types';
-import {FormSemantics,formContentType} from './form_semantics';
-import {runtimeMediaKind} from './runtime_media';
-import {runtimeBinaryMedia} from './runtime_binary';
-import {type GraphScope,type ReferenceGraph} from './reference_graph';
-import type {SourceLocation,SourcePlan} from './source_plan';
-import type {MigrationIssue} from './migration_schema';
-import {modernFamily} from './specification';
-import {ParameterSemantics} from './parameter_semantics';
-import {swaggerMedia} from './swagger_operation';
-import {migrationScopes,migrationScopeUses} from './migration_documents';
-import {MigrationSchemaProofs} from './migration_schema_proofs';
-import {MigrationSchemaOwners} from './migration_schema_owners';
-import {MultipartEncoding,type MultipartSchemaStep} from './multipart_encoding';
-import {projectSchemaReference} from './schema_reference_projection';
-import {rawConstraintBlocker,rawConstraintProjection,rawContainerLiteralUnchanged,rawConstraintReason,type RawConstraintProjection} from './migration_binary_constraints';
-import {BinaryConstraintProofs} from './migration_binary_proofs';
-import {wholeBodyEncoding} from './whole_body_encoding';
-import {migrationOperationUses} from './migration_operation_contexts';
-import {migrationMediaOccurrences,type MigrationMediaOccurrence} from './migration_media_objects';
-import {capturedMigrationOccurrence,migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
+import { createHash } from 'node:crypto';
+import { segments, escape, RawJsonValue, SourceError } from './document';
+import { mediaTypes } from './media_types';
+import { FormSemantics, formContentType } from './form_semantics';
+import { runtimeMediaKind } from './runtime_media';
+import { runtimeBinaryMedia } from './runtime_binary';
+import { type GraphScope, type ReferenceGraph } from './reference_graph';
+import type { SourceLocation } from './source_plan';
+import type { MigrationIssue } from './migration_schema';
+import { modernFamily } from './specification';
+import { ParameterSemantics } from './parameter_semantics';
+import { swaggerMedia } from './swagger_operation';
+import { migrationScopes } from './migration_documents';
+import { MigrationSchemaProofs } from './migration_schema_proofs';
+import { MultipartEncoding, type MultipartSchemaStep } from './multipart_encoding';
+import { projectSchemaReference } from './schema_reference_projection';
+import { rawConstraintBlocker, rawConstraintProjection, rawContainerLiteralUnchanged, rawConstraintReason, type RawConstraintProjection } from './migration_binary_constraints';
+import { BinaryConstraintProofs } from './migration_binary_proofs';
+import { wholeBodyEncoding } from './whole_body_encoding';
+import { migrationOperationUses } from './migration_operation_contexts';
+import { migrationMediaOccurrences, type MigrationMediaOccurrence } from './migration_media_objects';
+import { capturedMigrationOccurrence, migrationValueOccurrence, type MigrationOutputOccurrence } from './migration_occurrences';
 
 export type BinaryUse=Readonly<{kind:'body'|'part'|'data';representation?:'data'|'unknown';mediaType?:string;source:GraphScope;schema:GraphScope;path:readonly BinaryStep[]}>;
 export type BinaryStep=Readonly<{property:string}>|'item'|'nested';
@@ -599,37 +598,4 @@ export function compileMigrationBinaryProgramKeys(dependencies:ReadonlyMap<strin
         selection.keys=result;
     }
     return Object.freeze(requests.map(selection=>selection.keys!));
-}
-
-/** Temporary restricted-family adapter. Forward conversion consumes the
- * original output above directly; only modern-to-older writes remain here. */
-export async function migrateBinarySchemas(graph:ReferenceGraph,sources:Map<string,SourcePlan>,from:string,to:string,issue:MigrationIssue,owners:MigrationSchemaOwners,contexts:readonly ReferenceGraph[]):Promise<ReadonlySet<string>> {
-    const rawScopes=new Set<string>();
-    if(!modernFamily(from)||(to!=='3.0'&&to!=='2.0'))return rawScopes;
-    const uses=new BinaryUses(graph,contexts);
-    await uses.prepare();
-    uses.constraints.project(sources,owners,from,to,issue);
-    for(const {graph:context,scope}of migrationScopeUses(contexts)){
-        if(scope.kind!=='schema')continue;
-        if(scope.family!==from)continue;
-        const doc=context.docs.get(scope.resource)!,value=doc.dataNode(scope.pointer)?.value;
-        if(value===null||typeof value!=='object'||Array.isArray(value)||!modernFamily(from)&&typeof value.$ref==='string')continue;
-        const source=sources.get(scope.resource)!,pointer=source.current(scope.pointer);
-        if(pointer===undefined)continue;
-        const plan=binaryReversePlan(uses,context,scope,to,issue);if(!plan)continue;
-        if(plan.representation.originalRaw)rawScopes.add(JSON.stringify([scope.resource,scope.pointer]));
-        const collection=()=>{
-            const at=pointer+'/allOf';if(!source.doc.dataNode(at))source.set(at,[]);return at;
-        };
-        if(plan.formatConjunct){
-            const at=collection(),branch=at+'/'+source.doc.dataNode(at)!.children.size;
-            source.set(branch,{});source.move(pointer+plan.formatConjunct.pointer.slice(scope.pointer.length),branch+'/format');
-        }
-        for(const location of plan.history)owners.retainLiteralValue(location,source,pointer+location.pointer.slice(scope.pointer.length),'binary_constraint');
-        if(plan.inactiveContent)owners.move(plan.inactiveContent,source,pointer+'/contentSchema','raw_inactive_content',{context,layout:'array-item'});
-        for(const name of plan.omitted)source.remove(pointer+'/'+escape(name));
-        for(const [name,value]of plan.fields)source.set(pointer+'/'+escape(name),value);
-        for(const assertion of plan.assertions){const at=collection();source.exact(at+'/'+source.doc.dataNode(at)!.children.size,assertion);}
-    }
-    return rawScopes;
 }

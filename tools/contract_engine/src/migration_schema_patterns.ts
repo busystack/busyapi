@@ -1,14 +1,11 @@
-import {escape,SourceError} from './document';
-import type {GraphScope,GraphReference,ReferenceGraph} from './reference_graph';
-import type {SourcePlan} from './source_plan';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import type {MigrationIssue} from './migration_schema';
-import {finitePropertyNameSet} from './migration_schema_property_names';
-import type {MigrationPropertyDomains} from './migration_schema_name_domains';
-import {MigrationSchemaProofs} from './migration_schema_proofs';
-import {universalNamePatterns as universalPatterns,finiteRegexNameSuperset} from './migration_schema_regex';
-import {discardInactiveMigrationSchema} from './migration_schema_conditions';
-import {capturedMigrationOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
+import { escape, SourceError } from './document';
+import type { GraphScope, ReferenceGraph } from './reference_graph';
+import type { MigrationIssue } from './migration_schema';
+import { finitePropertyNameSet } from './migration_schema_property_names';
+import type { MigrationPropertyDomains } from './migration_schema_name_domains';
+import { MigrationSchemaProofs } from './migration_schema_proofs';
+import { universalNamePatterns as universalPatterns, finiteRegexNameSuperset } from './migration_schema_regex';
+import { capturedMigrationOccurrence, type MigrationOutputOccurrence } from './migration_occurrences';
 
 type PatternUse=Readonly<{pointer:string;names:readonly string[]|undefined}>;
 
@@ -20,7 +17,6 @@ type PatternUse=Readonly<{pointer:string;names:readonly string[]|undefined}>;
 export class MigrationPatternProperties {
     private readonly plans=new Map<GraphScope,readonly PatternUse[]|null>();
     private matchWork=0;
-    private generatedBytes=0;
     constructor(private readonly graph:ReferenceGraph,private readonly issue:MigrationIssue,
         private readonly domains?:MigrationPropertyDomains){}
 
@@ -110,77 +106,5 @@ export class MigrationPatternProperties {
             }:mapping(placeholders));
         }
         return Object.freeze({fields,omitted,conjunctions:Object.freeze(conjunctions),preserved:Object.freeze(preserved)});
-    }
-
-    private materialAvailable(scope:GraphScope):boolean {
-        const original=scope.pointer+'/patternProperties';
-        if(this.graph.docs.get(scope.resource)!.dataNode(original)?.kind!=='object')return true;
-        if(this.graph.literalContainer(scope.resource,scope.pointer)!==undefined||this.graph.hasOverlappingScope(scope.resource,scope.pointer)||
-            this.graph.scopeAs(scope.resource,original,'schema')!==undefined){
-            this.issue({...scope,pointer:original},'migration.schema.pattern-owner','This pattern map still has an independent literal or Schema interpretation requiring its material owner','implementation');return false;
-        }
-        for(const name of this.graph.docs.get(scope.resource)!.dataNode(original)?.children.keys()??[]){
-            const pointer=original+'/'+escape(name);
-            if(this.graph.literalContainer(scope.resource,pointer)!==undefined||this.graph.hasOverlappingScope(scope.resource,pointer)){
-                this.issue({...scope,pointer},'migration.schema.pattern-owner','This pattern value still requires an independent material Schema owner','implementation');return false;
-            }
-        }
-        return true;
-    }
-
-    discardInactive(scope:GraphScope,source:SourcePlan,owners:MigrationSchemaOwners,references:readonly GraphReference[]):void {
-        if(!this.materialAvailable(scope))return;
-        const patterns=this.graph.docs.get(scope.resource)!.dataNode(scope.pointer+'/patternProperties');
-        if(patterns?.kind==='object'&&[...patterns.children.keys()].some(pattern=>universalPatterns.has(pattern))&&
-            this.graph.literalContainer(scope.resource,scope.pointer)===undefined&&!this.graph.hasOverlappingScope(scope.resource,scope.pointer)){
-            const original={resource:scope.resource,pointer:scope.pointer+'/additionalProperties'};
-            discardInactiveMigrationSchema(this.graph,original,source,owners,references);
-            const at=source.current(original.pointer,scope.resource);
-            if(at!==undefined)owners.move(original,source,at,'pattern_excluded_additional',{context:this.graph,layout:'array-item'});
-        }
-        for(const use of this.plan(scope)??[]){
-            const at=source.current(use.pointer,scope.resource);
-            if(at!==undefined&&use.names?.length===0&&!owners.hasConsumers({resource:scope.resource,pointer:use.pointer},references)){
-                owners.admit(source,4);source.remove(at,true,true,true);
-            }
-        }
-    }
-
-    lower(scope:GraphScope,source:SourcePlan,pointer:string,target:string,owners:MigrationSchemaOwners,references:readonly GraphReference[]):void {
-        if(!this.materialAvailable(scope))return;
-        const uses=this.plan(scope);if(!uses)return;
-        const context=owners.contextOf(scope);
-        if(!context){this.issue(scope,'migration.schema.pattern-context','Finite pattern values require their captured entry and schema resource context','implementation');return;}
-        const properties=pointer+'/properties',allOf=pointer+'/allOf';
-        if(uses.some(use=>use.names===undefined)){
-            const original={resource:scope.resource,pointer:scope.pointer+'/additionalProperties'},at=source.current(original.pointer,scope.resource);
-            if(at!==undefined){
-                if(owners.hasConsumers(original,references))owners.move(original,source,at,'pattern_excluded_additional',{context,layout:'array-item'});
-                else {owners.admit(source,4);source.remove(at,true,true,true);}
-            }
-        }
-        for(const use of uses){
-            const at=source.current(use.pointer,scope.resource);if(at===undefined)continue;
-            const owner=owners.move({resource:scope.resource,pointer:use.pointer},source,at,'pattern',{layout:'array-item',context});
-            if(use.names?.length===0)continue;
-            const reference=owners.reference(owner,target);
-            if(use.names===undefined){
-                owners.admit(source,3);if(!source.doc.dataNode(allOf))source.set(allOf,[]);
-                const branch=allOf+'/'+source.doc.dataNode(allOf).children.size;
-                source.set(branch,{additionalProperties:{$ref:reference}});source.presentationChanges.push(branch);continue;
-            }
-            const values=Object.fromEntries(use.names.map(name=>[name,{$ref:reference}]));
-            this.generatedBytes+=Buffer.byteLength(JSON.stringify(values));
-            if(this.generatedBytes>8*1024*1024)throw new SourceError('limit.migration.pattern-properties','Finite pattern output exceeds 8 MiB');
-            for(const name of use.names){
-                const property=properties+'/'+escape(name);
-                if(!source.doc.dataNode(property)){owners.admit(source,2);source.set(property,{});}
-            }
-            owners.admit(source,3);if(!source.doc.dataNode(allOf))source.set(allOf,[]);
-            const branch=allOf+'/'+source.doc.dataNode(allOf).children.size;
-            source.set(branch,{properties:values});source.presentationChanges.push(branch);
-        }
-        const at=source.current(scope.pointer+'/patternProperties',scope.resource);
-        if(at!==undefined){owners.admit(source,4);source.remove(at,true,true,true);}
     }
 }

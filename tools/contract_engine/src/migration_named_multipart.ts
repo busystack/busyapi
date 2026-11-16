@@ -1,25 +1,23 @@
-import {graphInput} from './source_capture';
-import {escape,SourceDocument,SourceError,RawJsonValue,valueType} from './document';
-import {proveFiniteNamedLanguage,multipartFieldName,type FiniteNamedLanguage,type NamedPart} from './migration_multipart_language';
-import {proveFiniteNamedTuples} from './migration_multipart_tuples';
-import {evaluateSchemas} from './schema_evaluation';
-import type {ExternalExampleResourcePacket} from './external_examples';
-import {pointerFragment,type GraphScope,type ReferenceGraph} from './reference_graph';
-import {MigrationArrayBounds} from './migration_schema_arrays';
-import {MigrationSchemaProofs,migrationExactValueIdentity} from './migration_schema_proofs';
-import {PositionalEncodingEquivalence,type PositionalEncodingProof} from './migration_positional_encoding';
-import {mediaTypes} from './media_types';
-import {mimeParts,mimeSingleton} from './mime_parts';
-import {MultipartEncoding} from './multipart_encoding';
-import {FormSemantics,formContentType,formLiteralType,type FormShape} from './form_semantics';
-import {runtimeMediaKind} from './runtime_media';
-import {migrationScopeUses} from './migration_documents';
-import {migrationMediaTypes,migrationMediaDefinition,migrationMediaOccurrence,migrationMediaOccurrences} from './migration_media_objects';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import type {SourceLocation,SourcePlan} from './source_plan';
-import type {MigrationIssue} from './migration_schema';
-import {migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
-import {migrationValueJson} from './migration_emission';
+import { graphInput } from './source_capture';
+import { escape, SourceDocument, SourceError, RawJsonValue, valueType } from './document';
+import { proveFiniteNamedLanguage, multipartFieldName, type FiniteNamedLanguage, type NamedPart } from './migration_multipart_language';
+import { proveFiniteNamedTuples } from './migration_multipart_tuples';
+import { evaluateSchemas } from './schema_evaluation';
+import type { ExternalExampleResourcePacket } from './external_examples';
+import { pointerFragment, type GraphScope, type ReferenceGraph } from './reference_graph';
+import { MigrationArrayBounds } from './migration_schema_arrays';
+import { MigrationSchemaProofs, migrationExactValueIdentity } from './migration_schema_proofs';
+import { PositionalEncodingEquivalence, type PositionalEncodingProof } from './migration_positional_encoding';
+import { mediaTypes } from './media_types';
+import { mimeParts, mimeSingleton } from './mime_parts';
+import { MultipartEncoding } from './multipart_encoding';
+import { FormSemantics, formContentType, formLiteralType, type FormShape } from './form_semantics';
+import { runtimeMediaKind } from './runtime_media';
+import { migrationMediaTypes, migrationMediaDefinition, migrationMediaOccurrence, migrationMediaOccurrences } from './migration_media_objects';
+import type { SourceLocation } from './source_plan';
+import type { MigrationIssue } from './migration_schema';
+import { migrationValueOccurrence, type MigrationOutputOccurrence } from './migration_occurrences';
+import { migrationValueJson } from './migration_emission';
 
 type Part=NamedPart;
 export type NamedMultipartField=Readonly<{name:string;parts:readonly Part[];required:boolean;
@@ -575,55 +573,6 @@ export async function prepareNamedMultipart(graphs:readonly ReferenceGraph[],tar
    }
   }
  }
-}
-
-/** Selected consumers are edited locally. Whole schemas and independent part
- * Headers move through A01–A03, retaining neutral references and CST values. */
-export function migrateNamedMultipart(graphs:readonly ReferenceGraph[],sources:ReadonlyMap<string,SourcePlan>,
- target:string,owners:MigrationSchemaOwners,issue:MigrationIssue):boolean {
- if(!['3.0','3.1'].includes(target))return false;
- const types=migrationMediaTypes(graphs);let changed=false;
- for(const {graph,scope}of migrationScopeUses(graphs)){
-  if(scope.kind!=='media'||scope.family!=='3.2')continue;
-  const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
-  if(!value||value.prefixEncoding===undefined&&value.itemEncoding===undefined)continue;
-  const media=[...types.get(JSON.stringify([scope.resource,scope.pointer]))??[]];
-  if(!media.some(type=>type.split(';')[0].trim().toLowerCase()==='multipart/form-data'))continue;
-  const proof=new NamedMultipartEquivalence(graph),result=proof.prove(scope,media,target);
-  if(!result.certificate)continue; // Ordinary positional path reports the refusal.
-  const c=result.certificate,source=sources.get(scope.resource)!,pointer=source.current(scope.pointer);
-  if(pointer===undefined||!source.doc.dataNode(pointer))continue;
-  // Inline schema/Headers retain their independent identities before the
-  // old declaration becomes history. Generated uses carry no duplicate IDs.
-  for(const child of [c.schema,c.item].filter((scope):scope is GraphScope=>!!scope)){
-   const at=source.current(child.pointer,child.resource);
-   if(at!==undefined&&at.startsWith(pointer+'/'))owners.move(child,source,at,'positional_named_schema',{context:graph,layout:'array-item'});
-  }
-  for(const field of ['prefixEncoding','itemEncoding']){
-   const parent=scope.pointer+'/'+field;
-   for(const header of graph.entryScopes())if(header.kind==='header'&&header.resource===scope.resource&&header.pointer.startsWith(parent+'/')){
-    const at=source.current(header.pointer,header.resource);
-    if(at!==undefined&&at.startsWith(pointer+'/')){
-     const retained=owners.move(header,source,at,'positional_named_header',{context:graph,layout:'response-header'});
-     source.set(at,{$ref:owners.reference(retained,target)});
-    }
-   }
-  }
-  source.exact(pointer+'/schema',proof.schema(c,scope=>owners.reference(owners.uniqueLocation(scope).location,target),target));
-  for(const field of namedMultipartFields(c))if(field.rule){
-   const at=source.current(field.rule.pointer,field.rule.resource);
-   if(at===undefined){issue(scope,'migration.encoding.named-owner','The captured positional Encoding lost its material owner','unavailable-proof');continue;}
-   source.copy(source.fork(),at,pointer+'/encoding/'+escape(field.name),true);
-   // Only the new named use may follow these Header references. The original
-   // Encoding and all other aliased consumers retain their own provenance.
-  }
-  for(const field of ['prefixEncoding','itemEncoding']){
-   const at=source.current(scope.pointer+'/'+field,scope.resource);
-   if(at!==undefined&&at.startsWith(pointer+'/'))owners.retainNativeHistory({...scope,pointer:scope.pointer+'/'+field},source,at,'named_'+field,graph);
-  }
-  source.presentationChanges.push(pointer);changed=true;
- }
- return changed;
 }
 
 /** Compare delivered owners, including every array assertion and the exact

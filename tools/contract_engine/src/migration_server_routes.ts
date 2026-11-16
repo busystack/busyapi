@@ -1,9 +1,10 @@
-import {escape,SourceError} from './document';
-import type {ReferenceGraph,OperationOccurrence} from './reference_graph';
-import type {MigrationIssue} from './migration_schema';
-import {sourceValueIdentity,type SourcePlan,type SourceLocation} from './source_plan';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import {ParameterSemantics} from './parameter_semantics';
+import { escape, SourceError } from './document';
+import type { ReferenceGraph, OperationOccurrence, GraphScope } from './reference_graph';
+import type { MigrationIssue } from './migration_schema';
+import { sourceValueIdentity } from './source_plan';
+import { ParameterSemantics } from './parameter_semantics';
+import { capturedMigrationOccurrence, type MigrationOutputOccurrence } from './migration_occurrences';
+import type { MigrationServerDomain } from './migration_servers';
 
 export type MigrationServerRoute={context:ReferenceGraph;operation:OperationOccurrence;path:string};
 /** The request assembler appends paths; it does not resolve a route as a URI
@@ -52,104 +53,104 @@ export function checkMigrationServerRoutes(routes:readonly MigrationServerRoute[
  return valid;
 }
 
-/** Split effective Path Items after object conversion. The common allocator
- * keeps referenced Path Items as neutral native fragments; executable copies
- * carry the original operation/child provenance. Parameter inheritance is
- * bound locally before methods from different Path Items can meet. */
-export function relocateMigrationServerRoutes(routes:readonly MigrationServerRoute[],sources:Map<string,SourcePlan>,
- owners:MigrationSchemaOwners,issue:MigrationIssue,contexts:readonly ReferenceGraph[]):Map<string,SourceLocation> {
- const references=new Map<string,SourceLocation>();
- if(!checkMigrationServerRoutes(routes,issue))return references;
- const changed=new Set(routes.filter(route=>route.path!==route.operation.path).map(route=>JSON.stringify([
-  route.context.root,route.operation.pathItem.resource,route.operation.pathItem.pointer])));
- if(!changed.size)return references;
- // A destination may already contain another method. Rebuild that Path Item
- // too, so its inherited parameters cannot leak into an incoming operation.
- let expanded=true;
- while(expanded){
-  expanded=false;
-  const destinations=new Set(routes.filter(route=>changed.has(JSON.stringify([route.context.root,route.operation.pathItem.resource,route.operation.pathItem.pointer])))
-   .map(route=>JSON.stringify([route.context.root,route.path])));
-  for(const route of routes){
-   const id=JSON.stringify([route.context.root,route.operation.pathItem.resource,route.operation.pathItem.pointer]);
-   if(destinations.has(JSON.stringify([route.context.root,route.operation.path]))&&!changed.has(id)){changed.add(id);expanded=true;}
-  }
- }
- const groups=new Map<string,MigrationServerRoute[]>();
+export type MigrationServerPathsOutput=Readonly<{
+ context:ReferenceGraph;root:string;paths:MigrationOutputOccurrence;preserved:readonly GraphScope[];
+}>;
+
+/** Compose final executable memberships from original route facts. Whole
+ * Path Item moves keep their native occurrence; only actual splits/merges
+ * bind inherited Parameters locally. Independent native targets keep their
+ * own occurrence through the caller's existing placement, never a holder. */
+export function compileMigrationServerRoutes(domains:readonly MigrationServerDomain[],issue:MigrationIssue,callbacks:Readonly<{
+ native:(context:ReferenceGraph,scope:GraphScope)=>MigrationOutputOccurrence;
+ operation:(context:ReferenceGraph,operation:OperationOccurrence,inherited:readonly GraphScope[])=>MigrationOutputOccurrence;
+}>):readonly MigrationServerPathsOutput[] {
+ const routes=domains.flatMap(domain=>domain.routes);
+ if(!checkMigrationServerRoutes(routes,issue))return Object.freeze([]);
+ const groupKey=(route:MigrationServerRoute)=>JSON.stringify([route.context.root,route.operation.pathItem.resource,route.operation.pathItem.pointer]);
+ const groups=new Map<string,MigrationServerRoute[]>(),sourcePaths=new Map<string,Set<string>>(),changed=new Set<string>();
+ const pathKey=(context:ReferenceGraph,path:string)=>JSON.stringify([context.root,path]);
  for(const route of routes){
-  const id=JSON.stringify([route.context.root,route.operation.pathItem.resource,route.operation.pathItem.pointer]);
-  if(!changed.has(id))continue;const values=groups.get(id)??[];values.push(route);groups.set(id,values);
+  const id=groupKey(route),group=groups.get(id)??[];group.push(route);groups.set(id,group);
+  const path=pathKey(route.context,route.operation.path),owners=sourcePaths.get(path)??new Set<string>();owners.add(id);sourcePaths.set(path,owners);
+  if(route.path!==route.operation.path)changed.add(id);
  }
- // A whole Path Item with an unoccupied target needs only a CST key move.
- // This retains aliases, reference envelopes, parameters and entry trivia.
- for(const [id,group]of [...groups]){
-  const {context,operation,path}=group[0],output=sources.get(context.root)!;
-  const target='/paths/'+escape(path),at=output.current(operation.pathItem.pointer);
-  if(group.every(route=>route.path===path)&&path!==operation.path&&!output.doc.dataNode(target)&&
-      routes.filter(route=>route.context.root===context.root&&route.path===path).length===group.length&&at!==undefined){
-   owners.admit(output);output.rename(at,path);groups.delete(id);
+ // Methods arriving at an occupied key must not inherit its Parameters.
+ const pending=[...changed];
+ for(let index=0;index<pending.length;index++)for(const route of groups.get(pending[index])!)
+  for(const id of sourcePaths.get(pathKey(route.context,route.path))??[])if(!changed.has(id)){changed.add(id);pending.push(id);}
+ const results:MigrationServerPathsOutput[]=[];
+ for(const domain of domains){
+  const context=domain.graph,selected=[...changed].filter(id=>groups.get(id)![0].context===context);
+  const document=context.docs.get(domain.root)!,pathsScope=context.scopeAs(domain.root,'/paths','path-map')!,original=document.dataNode('/paths')!;
+  if(!original){
+   results.push(Object.freeze({context,root:domain.root,paths:{kind:'mapping' as const,fields:new Map(),nativeKind:'path-map'},preserved:Object.freeze([])}));
+   continue;
   }
+  const fields=new Map<string,MigrationOutputOccurrence>(),omitted=new Set(selected.map(id=>groups.get(id)![0].operation.path)),preserved=new Set<GraphScope>();
+  for(const [name,node]of original.children){
+   if(omitted.has(name))continue;
+   const scope=context.scopeAs(domain.root,node.pointer,'path-item');
+   fields.set(name,scope?callbacks.native(context,scope):capturedMigrationOccurrence(document,node.pointer,{context,scope:pathsScope,opaque:true}));
+  }
+  const destinations=new Map<string,MigrationServerRoute[]>();
+  for(const id of selected)for(const route of groups.get(id)!){
+   const group=destinations.get(route.path)??[];group.push(route);destinations.set(route.path,group);
+  }
+  const parameters=new ParameterSemantics(context);
+  const entering=new Set(context.entryReferences().filter(edge=>edge.kind==='path-item'&&edge.resolution==='resolved')
+   .map(edge=>JSON.stringify([edge.targetResource,edge.targetPointer])));
+  for(const id of selected){
+   const item=groups.get(id)![0].operation.pathItem,scope=context.scopeAs(item.resource,item.pointer,'path-item')!;
+   if(entering.has(JSON.stringify([item.resource,item.pointer])))preserved.add(scope);
+  }
+  for(const [path,group]of destinations){
+   const first=group[0],item=first.operation.pathItem,scope=context.scopeAs(item.resource,item.pointer,'path-item')!;
+   if(item.resource!==domain.root||!item.pointer.startsWith('/paths/')){
+    issue(item,'migration.server.route-owner','The executable route has no captured entry Path Item owner','unavailable-proof');continue;
+   }
+   const complete=groups.get(groupKey(first))!;
+   if(group.length===complete.length&&group.every(route=>groupKey(route)===groupKey(first)&&route.path===path)&&
+       !original.children.has(path)&&context.pathItem(scope).chain.length===1){
+    const native=callbacks.native(context,scope);
+    if(native.kind==='captured'||native.kind==='mapping'){
+     const members=new Map(native.fields);
+     for(const route of group)members.set(route.operation.method,callbacks.operation(context,route.operation,[]));
+     fields.set(path,{...native,fields:members});omitted.delete(path);continue;
+    }
+   }
+   const members=new Map<string,MigrationOutputOccurrence>(),metadata=new Map<string,string>();
+   const addMetadata=(item:GraphScope)=>{
+    for(const [name,field]of context.pathItem(item).fields){
+     if(['operation','operation-map'].includes(field.kind)||['servers','parameters','$ref','summary','description'].includes(name))continue;
+     const input=context.docs.get(field.resource)!,identity=sourceValueIdentity(input,field.pointer),previous=metadata.get(name),
+      owner=context.scopeAs(field.resource,field.pointer.slice(0,field.pointer.lastIndexOf('/')),'path-item')??item;
+     if(previous!==undefined){
+      if(previous!==identity)issue(field,'migration.server.route-metadata','Relocated methods require conflicting Path Item metadata at '+path,'target-representation');
+      else {const member=members.get(name)!;members.set(name,{...member,origins:[...member.origins??[],{document:input,pointer:field.pointer,context,scope:owner,opaque:true}]});}
+     }else {metadata.set(name,identity);members.set(name,capturedMigrationOccurrence(input,field.pointer,{context,scope:owner,...(field.kind==='data'?{opaque:true as const}:{})}));}
+    }
+   };
+   // An otherwise empty destination can still own extension metadata.
+   const occupied=context.scopeAs(domain.root,'/paths/'+escape(path),'path-item');
+   if(occupied&&!sourcePaths.has(pathKey(context,path)))addMetadata(occupied);
+   const seenItems=new Set<GraphScope>();
+   for(const route of group){
+    const source=context.scopeAs(route.operation.pathItem.resource,route.operation.pathItem.pointer,'path-item')!;
+    if(!seenItems.has(source)){seenItems.add(source);addMetadata(source);}
+    if(members.has(route.operation.method)){
+     issue(route.operation.source,'migration.server.route-collision','A relocated method already occupies '+path,'target-representation');continue;
+    }
+    const inherited=parameters.operation(route.operation.source.resource,route.operation.source.pointer,route.operation.pathItem).visible
+     .filter(parameter=>parameter.inherited).map(parameter=>context.scopeAs(parameter.source.resource,parameter.source.pointer,'parameter')!);
+    members.set(route.operation.method,callbacks.operation(context,route.operation,Object.freeze(inherited)));
+   }
+   const captured=context.docs.get(scope.resource)!,node=captured.dataNode(scope.pointer)!;
+   fields.set(path,{...capturedMigrationOccurrence(captured,scope.pointer,{context,scope}) as Extract<MigrationOutputOccurrence,{kind:'captured'}>,fields:members,
+    omitted:new Set([...node.children.keys()].filter(name=>!members.has(name))),nativeKind:'path-item',
+    application:{identity:JSON.stringify(['server-route',context.root,path])}});omitted.delete(path);
+  }
+  results.push(Object.freeze({context,root:domain.root,paths:{...capturedMigrationOccurrence(document,'/paths',{context,scope:pathsScope}) as Extract<MigrationOutputOccurrence,{kind:'captured'}>,fields,omitted,nativeKind:'path-map'},preserved:Object.freeze([...preserved])}));
  }
- // A reference to one Schema child does not retain an entire executable
- // Path Item. Give that assertion its final owner before copying the routes,
- // so the old operation cannot survive merely to hold a body schema.
- for(const group of groups.values()){
-  const {context,operation}=group[0],item=operation.pathItem,source=sources.get(item.resource)!,pointer=source.current(item.pointer);
-  if(pointer===undefined)continue;
-  for(const entry of contexts)for(const edge of entry.entryReferences()){
-   if(edge.kind!=='schema'||edge.resolution!=='resolved'||edge.targetResource!==item.resource)continue;
-   const at=source.current(edge.targetPointer!);if(at===undefined||!at.startsWith(pointer+'/'))continue;
-   const schema=entry.scopeAs(edge.targetResource!,edge.targetPointer!,'schema');if(!schema)continue;
-   const owner=owners.move(schema,source,at,'server_route_schema',{context:entry,layout:'array-item'});
-   owners.referenceUse(source,at,owner);references.set(edge.resource+'#'+edge.pointer,owner);
-  }
- }
- const captured=new Map([...sources].map(([id,source])=>[id,source.fork()]));
- // Vacate source keys first, including keys another operation will acquire.
- for(const group of groups.values()){
-  const {context,operation}=group[0],item=operation.pathItem;
-  if(item.resource!==context.root||!item.pointer.startsWith('/paths/')){
-   issue(item,'migration.server.route-owner','The executable route has no captured entry Path Item owner','unavailable-proof');continue;
-  }
-  const source=sources.get(item.resource)!,pointer=source.current(item.pointer);
-  if(pointer===undefined)throw new SourceError('migration.server.route-owner','A captured route lost its material Path Item');
-  const incoming=contexts.flatMap(context=>context.entryReferences()).filter(edge=>edge.resolution==='resolved'&&edge.targetResource===item.resource)
-   .map(edge=>({edge,at:source.current(edge.targetPointer!)})).filter(({at})=>at!==undefined&&(at===pointer||at.startsWith(pointer+'/')));
-  if(incoming.length){
-   const holder=owners.move(context.scopeAs(item.resource,item.pointer,'path-item')!,source,pointer,'server_route');
-   // Child schemas/bodies may already have moved inside the converted Path
-   // Item. Repair their terminal material coordinates, never authored suffixes.
-   for(const {edge,at}of incoming)references.set(edge.resource+'#'+edge.pointer,{
-    resource:holder.resource,pointer:holder.pointer+at!.slice(pointer.length)});
-  }else source.remove(pointer,true,true,true);
- }
- for(const group of groups.values())for(const route of group){
-  const {context,operation,path}=route,item=operation.pathItem,output=sources.get(context.root)!;
-  const target='/paths/'+escape(path),destination=target+'/'+escape(operation.method),view=context.pathItem(item);
-  output.ensure(target);
-  const itemSource=captured.get(item.resource)!,originalItem=itemSource.current(item.pointer);
-  if(originalItem!==undefined)output.associate(itemSource,originalItem,target);
-  for(const [name,field]of view.fields){
-   if(field.kind==='operation'||field.kind==='operation-map'||name==='servers'||name==='parameters'||name==='$ref'||name==='summary'||name==='description')continue;
-   const source=captured.get(field.resource)!,pointer=source.current(field.pointer);if(pointer===undefined)continue;
-   const to=target+'/'+escape(name),existing=output.doc.dataNode(to);
-   if(existing){if(sourceValueIdentity(output.doc,to)!==sourceValueIdentity(source.doc,pointer))
-    issue(field,'migration.server.route-metadata','Relocated methods require conflicting Path Item metadata at '+path,'target-representation');}
-   else {owners.admit(output);output.copy(source,pointer,to,true);}
-  }
-  const source=captured.get(operation.source.resource)!,pointer=source.current(operation.source.pointer);
-  if(pointer===undefined)throw new SourceError('migration.server.route-operation','A relocated operation lost its converted material owner');
-  if(output.doc.dataNode(destination)){issue(operation.source,'migration.server.route-collision','A relocated method already occupies '+path,'target-representation');continue;}
-  owners.admit(output,4);output.copy(source,pointer,destination,true);
-  // Copy only unoverridden inherited parameters, using the canonical visible
-  // parameter inventory. Converted bodies already live in local parameters.
-  const parameters=new ParameterSemantics(context).operation(operation.source.resource,operation.source.pointer,item).visible;
-  for(const parameter of parameters){
-   if(parameter.source.resource===operation.source.resource&&parameter.source.pointer.startsWith(operation.source.pointer+'/parameters/'))continue;
-   const holder=captured.get(parameter.source.resource)!,at=holder.current(parameter.source.pointer);if(at===undefined)continue;
-   const list=destination+'/parameters';if(!output.doc.dataNode(list))output.set(list,[]);
-   output.copy(holder,at,list+'/'+output.doc.dataNode(list)!.children.size,true);
-  }
- }
- return references;
+ return Object.freeze(results);
 }

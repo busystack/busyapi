@@ -1,4 +1,4 @@
-import {SourceDocument,SourceError,type Node,type Range} from './document';
+import {SourceDocument,SourceError,type Range} from './document';
 
 type Ownership=Readonly<{document:SourceDocument;changed:readonly string[]}>;
 const inside=(pointer:string,parent:string)=>pointer===parent||pointer.startsWith(parent+'/');
@@ -53,13 +53,4 @@ export function separateYamlOwnership(doc:SourceDocument,pointer:string,descenda
     if(result.issues.length||result.dataJson('')!==expected)
         fail(pointer,'Separating YAML ownership changed another exact logical data value');
     return {document:result,changed:[...changed]};
-}
-
-/** Alias-expanded paths keep their logical source owner through later CST
- * moves and copies. Reading provenance does not make virtual nodes editable. */
-export function logicalSourcePointers(doc:SourceDocument):readonly string[] {
-    if(![...doc.nodes.values()].some(node=>node.alias))return [...doc.nodes.keys()];
-    const pointers=new Set(doc.nodes.keys());
-    doc.dataJson('',(_node:Node,pointer:string)=>{pointers.add(pointer);return undefined;});
-    return [...pointers];
 }

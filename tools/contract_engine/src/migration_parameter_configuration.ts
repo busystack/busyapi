@@ -1,6 +1,5 @@
-import {escape,SourceDocument,valueType} from './document';
+import {escape,SourceDocument,SourceError,valueType,limits} from './document';
 import {ParameterSemantics} from './parameter_semantics';
-import {SourcePlan} from './source_plan';
 import type {MigrationIssue} from './migration_schema';
 import {migrationConfiguredOperations,type MigrationConfigurationProjection,type MigrationServerSelectionContext} from './migration_server_configuration';
 import {projectMigrationRawQuery,sameMigrationParameterValue,sameMigrationQueryFields} from './migration_parameter_serialization';
@@ -15,6 +14,7 @@ export async function projectMigrationParameterConfiguration(entries:readonly Mi
  const result:MigrationConfigurationProjection[]=[];
  for(const test of configuration.dataNode('/tests')?.children.values()??[]){
   const pointer=test.pointer+'/parameters';if(!configuration.dataNode(pointer))continue;
+  let before:string,captured:Map<string,string>;
   const proposals=new Map<string,{after:string;rawQueries:NonNullable<MigrationConfigurationProjection['rawQueries']>;cookieGroups:NonNullable<MigrationConfigurationProjection['cookieGroups']>;cookieUnwraps:string[];emptyQueries:string[]}>();let changed=false;
   for(const entry of entries){
    const operations=migrationConfiguredOperations(configuration,entry.source,test.value?.operation);
@@ -23,7 +23,33 @@ export async function projectMigrationParameterConfiguration(entries:readonly Mi
    const source=new ParameterSemantics(entry.source),target=new ParameterSemantics(entry.target);
    const old=source.operation(pair.before.source.resource,pair.before.source.pointer,pair.before.pathItem).visible;
    const next=target.operation(pair.after.source.resource,pair.after.source.pointer,pair.after.pathItem).visible;
-   const projected=new SourcePlan(configuration),rawQueries:NonNullable<MigrationConfigurationProjection['rawQueries']>[number][]=[];
+   if(configuration.issues.length){const error=configuration.issues[0];throw new SourceError(error.code,error.message,error.range,error.kind,error.source);}
+   if(before===undefined){
+    before=configuration.dataJson(pointer);captured=new Map();
+    const parameters=configuration.dataNode(pointer)!;
+    if(parameters.kind==='object')for(const name of parameters.children.keys())captured.set(name,configuration.dataJson(pointer+'/'+escape(name)));
+   }
+   const projected=new Map<string,Map<string,string>|string>(captured);let edited=false;
+   const mutableGroup=(name:string):Map<string,string>=>{
+    const current=projected.get(name);if(current instanceof Map)return current;
+    if(current!==undefined){
+     const at=pointer+'/'+escape(name),node=configuration.dataNode(at)!;
+     if(node.kind!=='object')throw new SourceError('edit.container','Target is not a mapping',node.range,undefined,{resource:configuration.id,pointer:at,range:node.range});
+     const values=new Map<string,string>([...node.children.keys()].map(member=>[member,configuration.dataJson(at+'/'+escape(member))]));
+     projected.set(name,values);return values;
+    }
+    const values=new Map<string,string>();projected.set(name,values);return values;
+   };
+   const put=(name:string,member:string,raw:string,move=false)=>{
+    const values=mutableGroup(name);
+    if(move&&values.has(member))throw new SourceError('migration.collision','A migration destination already exists at '+pointer+'/'+escape(name)+'/'+escape(member));
+    values.set(member,raw);edited=true;
+   };
+   const removeWhole=(name:string)=>{
+    if(!projected.has('querystring'))return;
+    const values=mutableGroup('querystring');edited=values.delete(name)||edited;if(!values.size)projected.delete('querystring');
+   };
+   const rawQueries:NonNullable<MigrationConfigurationProjection['rawQueries']>[number][]=[];
    const cookieGroups:NonNullable<MigrationConfigurationProjection['cookieGroups']>[number][]=[];
    const cookieUnwraps:string[]=[];
    const emptyQueries:string[]=[];
@@ -42,8 +68,7 @@ export async function projectMigrationParameterConfiguration(entries:readonly Mi
       continue;
      }
      if(configuration.dataNode(to)){issue({resource:configuration.id,pointer:to},'migration.parameter.saved-collision','The saved target query name already has an independent selection','target-representation');continue;}
-     projected.exact(to,'[]');projected.remove(from);emptyQueries.push(parameter.name!);
-     if(projected.doc.dataNode(pointer+'/querystring')?.children.size===0)projected.remove(pointer+'/querystring');continue;
+     put('query',parameter.name!,'[]');removeWhole(parameter.name!);emptyQueries.push(parameter.name!);continue;
     }
     if(cookie&&profile&&JSON.parse(profile).projection==='cookie-singleton'){
      const saved=pointer+'/cookie/'+escape(parameter.name!),value=configuration.dataNode(saved);if(!value)continue;
@@ -51,7 +76,7 @@ export async function projectMigrationParameterConfiguration(entries:readonly Mi
      if(!output||value.kind!=='array'||value.children.size!==1||!sameMigrationParameterValue(entry.source,parameter.source,entry.target,output.source,configuration.dataJson(saved))){
       issue({resource:configuration.id,pointer:saved},'migration.parameter.saved-proof','The saved cookie has no exact singleton-array projection preserving its literal octets','unavailable-proof');continue;
      }
-     projected.exact(saved,configuration.dataJson(saved+'/0'));cookieUnwraps.push(parameter.name!);continue;
+     put('cookie',parameter.name!,configuration.dataJson(saved+'/0'));cookieUnwraps.push(parameter.name!);continue;
     }
     const group=profile&&JSON.parse(profile).fields?next.filter(next=>entry.parameters?.after.get(JSON.stringify([next.definition?.resource,next.definition?.pointer]))===profile):undefined;
     if(cookie&&group){
@@ -63,10 +88,12 @@ export async function projectMigrationParameterConfiguration(entries:readonly Mi
      if(names.some(name=>!name||name!==parameter.name&&configuration.dataNode(cookiePointer+'/'+escape(name)))){
       issue({resource:configuration.id,pointer:saved},'migration.parameter.saved-collision','A target cookie selection already owns a projected name or the saved consumer cannot address it','target-representation');continue;
      }
-     const members=[...projected.doc.dataNode(cookiePointer)!.children.keys()].flatMap(name=>name===parameter.name?
-      names.map(field=>JSON.stringify(field)+':'+configuration.dataJson(saved+'/'+escape(field))):
-      [JSON.stringify(name)+':'+projected.doc.dataJson(cookiePointer+'/'+escape(name))]);
-     projected.exact(cookiePointer,'{'+members.join(',')+'}');cookieGroups.push({name:parameter.name!,destinations:names});continue;
+     const members=new Map<string,string>();
+     for(const [name,raw]of mutableGroup('cookie'))for(const [field,value]of name===parameter.name?
+      names.map(field=>[field,configuration.dataJson(saved+'/'+escape(field))] as const):[[name,raw] as const]){
+      if(members.has(field))throw new SourceError('migration.syntax','The planned CST change is ambiguous');members.set(field,value);
+     }
+     projected.set('cookie',members);edited=true;cookieGroups.push({name:parameter.name!,destinations:names});continue;
     }
     const queries=next.filter(next=>next.location==='query');
     const savedWhole=pointer+'/querystring/'+escape(parameter.name!);
@@ -78,9 +105,8 @@ export async function projectMigrationParameterConfiguration(entries:readonly Mi
      const collision=inverse.selections.find(selection=>!selection.name||configuration.dataNode(pointer+'/query/'+escape(selection.name)));
      if(collision){issue({resource:configuration.id,pointer:savedWhole},collision.name?'migration.parameter.saved-collision':'migration.parameter.saved-proof',
       collision.name?'A saved target query selection already owns this name':'The saved-case consumer cannot address an empty query selection name',collision.name?'target-representation':'unavailable-proof');continue;}
-     for(const selection of inverse.selections)projected.exact(pointer+'/query/'+escape(selection.name),selection.raw);
-     projected.remove(savedWhole);
-     if(projected.doc.dataNode(pointer+'/querystring')?.children.size===0)projected.remove(pointer+'/querystring');
+     for(const selection of inverse.selections)put('query',selection.name,selection.raw);
+     removeWhole(parameter.name!);
      rawQueries.push({name:parameter.name!,data:inverse.data,destinations:inverse.selections.map(selection=>selection.name),targets:inverse.targets});
      continue;
     }
@@ -103,9 +129,8 @@ export async function projectMigrationParameterConfiguration(entries:readonly Mi
      }
      const collision=destinations.find(({to})=>configuration.dataNode(to));
      if(collision){issue({resource:configuration.id,pointer:collision.to},'migration.parameter.saved-collision','A saved target query value already owns this name; neither selection can be overwritten','target-representation');continue;}
-     for(const {name,to}of destinations)projected.move(savedWhole+'/'+escape(name),to);
-     projected.remove(savedWhole);
-     if(projected.doc.dataNode(pointer+'/querystring')?.children.size===0)projected.remove(pointer+'/querystring');
+     for(const {name}of destinations)put('query',name,configuration.dataJson(savedWhole+'/'+escape(name)),true);
+     removeWhole(parameter.name!);
      continue;
     }
     const output=next.find(next=>next.location===(whole||reserved?'query':'cookie')&&next.name===parameter.name)??(whole&&queries.length===1?queries[0]:undefined);
@@ -134,18 +159,20 @@ export async function projectMigrationParameterConfiguration(entries:readonly Mi
      if(!selected){
       issue({resource:configuration.id,pointer:from},'migration.parameter.saved-proof','An explicitly saved empty object has no extracted field owner; preserving that saved selection requires a separate presence certificate','unavailable-proof');continue;
      }
-     projected.move(field,to);
-     projected.remove(from);
-    }else projected.move(from,to);
-    if(projected.doc.dataNode(pointer+'/querystring')?.children.size===0)projected.remove(pointer+'/querystring');
+     put('query',output.name!,configuration.dataJson(field),true);
+    }else put('query',output.name!,configuration.dataJson(from),true);
+    removeWhole(parameter.name!);
    }
-   const after=projected.doc.dataJson(pointer);proposals.set(JSON.stringify([after,rawQueries,cookieGroups,cookieUnwraps,emptyQueries]),{after,rawQueries,cookieGroups,cookieUnwraps,emptyQueries});changed=changed||after!==configuration.dataJson(pointer);
+   const object=(members:ReadonlyMap<string,string>)=>'{'+[...members].map(([name,raw])=>JSON.stringify(name)+':'+raw).join(',')+'}';
+   const after=edited?object(new Map<string,string>([...projected].map(([name,values])=>[name,typeof values==='string'?values:object(values)]))):before;
+   if(Buffer.byteLength(after)>limits.bytes)throw new SourceError('limit.bytes','Document exceeds the 16 MiB analysis limit');
+   proposals.set(JSON.stringify([after,rawQueries,cookieGroups,cookieUnwraps,emptyQueries]),{after,rawQueries,cookieGroups,cookieUnwraps,emptyQueries});changed=changed||after!==before;
   }
   if(changed&&proposals.size!==1){
    issue({resource:configuration.id,pointer},'migration.parameter.saved-context','One shared saved case requires incompatible parameter locations in its captured entry contexts','target-representation');continue;
   }
   if(changed){const {after,rawQueries,cookieGroups,cookieUnwraps,emptyQueries}=[...proposals.values()][0];
-   result.push({pointer,before:configuration.dataJson(pointer),after,...(rawQueries.length?{rawQueries}:{}),...(cookieGroups.length?{cookieGroups}:{}),...(cookieUnwraps.length?{cookieUnwraps}:{}),...(emptyQueries.length?{emptyQueries}:{})});}
+   result.push({pointer,before,after,...(rawQueries.length?{rawQueries}:{}),...(cookieGroups.length?{cookieGroups}:{}),...(cookieUnwraps.length?{cookieUnwraps}:{}),...(emptyQueries.length?{emptyQueries}:{})});}
  }
  return result;
 }

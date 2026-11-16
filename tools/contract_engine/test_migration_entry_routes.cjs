@@ -404,3 +404,40 @@ test(`${format} conflicting named and ${field} encoding is a located source refu
   problem.pointer.endsWith('/'+field)&&problem.reason==='source-incomplete'),JSON.stringify(result.problems));
  assert.deepEqual(input.resources.map(resource=>resource.text),before);
 });
+
+const retainedHeaderGroup='{  "Keep" : 9007199254740993.000 , "Tail" : [ 1.2300e+42 , -0 ]  }';
+const retainedFutureGroup='[ 9007199254740995e-3 , { "literal" : "untouched" } ]';
+function exactSavedConfiguration(){
+ const input=require('./migration_b05_r3c3_fixture.cjs')('3.2.1','json','3.1.2',true).configure('q=a%2Bb&q=%2520');
+ input.configuration.id='file:///captured/busyapi.json';
+ input.configuration.text=input.configuration.text.replace('"header":{"Keep":"literal%2B"}',
+  '"header":'+retainedHeaderGroup+',"x-future":'+retainedFutureGroup);
+ input.configuration.identity=configurationIdentity(input.configuration.text);return input;
+}
+test('saved parameter relocation retains exact unknown values and unchanged group whitespace',async()=>{
+ const input=exactSavedConfiguration(),before=input.configuration.text,review=await planMigration(input);
+ assert.equal(review.complete,true,JSON.stringify(review.problems));
+ const projection=review.configurationProjections.find(change=>change.pointer==='/tests/0/parameters');assert(projection);
+ const after=new SourceDocument(projection.after,'file:///after.json',false,'json');
+ assert.equal(after.dataJson('/header'),retainedHeaderGroup);assert.equal(after.dataJson('/x-future'),retainedFutureGroup);
+ assert.deepEqual(after.dataNode('/query/q').value,['a+b','%20']);assert.equal(after.dataNode('/querystring'),undefined);
+ assert.deepEqual([...after.root.children.keys()],['header','x-future','query']);
+ assert.equal(input.configuration.text,before);
+ assert(review.configurationProjections.every(change=>!Object.hasOwn(change,'selector')));
+});
+test('an unmatched saved parameter selection produces no parameter rewrite',async()=>{
+ const input=exactSavedConfiguration();
+ input.configuration.text=input.configuration.text.replace('"querystring":{"descriptionOnly":"q=a%2Bb&q=%2520"},','');
+ input.configuration.identity=configurationIdentity(input.configuration.text);
+ const before=input.configuration.text,review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
+ assert(!review.configurationProjections.some(change=>change.pointer==='/tests/0/parameters'));
+ assert.equal(input.configuration.text,before);
+});
+test('a malformed occupied saved query group refuses conversion without changing input',async()=>{
+ const input=exactSavedConfiguration();
+ input.configuration.text=input.configuration.text.replace('"header":'+retainedHeaderGroup,'"query":false,"header":'+retainedHeaderGroup);
+ input.configuration.identity=configurationIdentity(input.configuration.text);
+ const before=input.configuration.text,review=await planMigration(input);assert.equal(review.complete,false);assert.deepEqual(review.outputs,[]);
+ assert(review.problems.some(problem=>problem.code==='edit.container'&&problem.resource===input.configuration.id),JSON.stringify(review.problems));
+ assert.equal(input.configuration.text,before);
+});

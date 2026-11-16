@@ -1,8 +1,6 @@
-import {MigrationSchemaProofs} from './migration_schema_proofs';
-import {discardInactiveMigrationSchema} from './migration_schema_conditions';
-import type {GraphScope,GraphReference,ReferenceGraph} from './reference_graph';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import type {SourcePlan,SourceLocation} from './source_plan';
+import { MigrationSchemaProofs } from './migration_schema_proofs';
+import type { GraphScope, ReferenceGraph } from './reference_graph';
+import type { SourceLocation } from './source_plan';
 
 export type MigrationContentOutput=Readonly<{
     omitted:ReadonlySet<string>;conjunctions:readonly never[];preserved:readonly never[];
@@ -32,21 +30,4 @@ export function compileMigrationContentOutput(context:ReferenceGraph,scope:Graph
     }
     return omitted.size?Object.freeze({omitted,conjunctions:Object.freeze([] as const),preserved:Object.freeze([] as const),
         history:Object.freeze(history),unapplied:Object.freeze(unapplied)}):undefined;
-}
-
-/** The remaining staged writer uses the same original applicability proof.
- * Physical overlap checks belong only to this temporary mutable adapter. */
-export function discardInactiveContent(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan,
-    owners:MigrationSchemaOwners,references:readonly GraphReference[]):void {
-    if(graph.hasOverlappingScope(scope.resource,scope.pointer)||graph.literalContainer(scope.resource,scope.pointer)!==undefined)return;
-    const output=compileMigrationContentOutput(graph,scope,'3.0');if(!output)return;
-    for(const {scope:original}of output.unapplied){
-        discardInactiveMigrationSchema(graph,original,source,owners,references);
-        const at=source.current(original.pointer,scope.resource);
-        if(at!==undefined)owners.move(original,source,at,'content_schema',{context:graph,layout:'array-item'});
-    }
-    for(const original of output.history){
-        const at=source.current(original.pointer,scope.resource);
-        if(at!==undefined)owners.retainLiteralValue(original,source,at,'inactive_content');
-    }
 }

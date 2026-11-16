@@ -42,10 +42,10 @@ Publication rechecks the captured bytes, including unsaved buffers, along with
 the documents. Missing, denied or unsupported interpretation still blocks the
 conversion. See the [support matrix](implementation/native-openapi-support.md) for coverage and verification status.
 
-Swagger upgrades convert directly to the selected 3.x family, preserving
-representable Draft 4 constraints without a narrower 3.0 intermediate. Modern
-upgrades retain their existing staged routes. Downgrades
-check whether the actual declarations can be represented in the selected target.
+Conversion plans directly from the original interpretation to the selected
+target family. Swagger upgrades preserve representable Draft 4 constraints
+without a narrower 3.0 intermediate. Downgrades check whether the actual
+declarations can be represented in the selected target.
 A target choice does not guarantee that every source construct can be converted.
 Missing dependencies, unsupported mappings and unresolved decisions produce
 located findings and no publishable output. Target validation and request

@@ -2,7 +2,7 @@ import {createGraph,type Resource} from './engine';
 import type {MigrationIssue} from './migration_schema';
 import {sourceValueIdentity,type SourceLocation} from './source_plan';
 import {supportedSchemaDialect,schemaResourceContextIdentity,sameSchemaDialect,type ReferenceGraph,type GraphScope,type GraphReference} from './reference_graph';
-import {escape,SourceError} from './document';
+import {escape,segments,SourceError} from './document';
 import {modernFamily} from './specification';
 import {projectSchemaReference} from './schema_reference_projection';
 import {DiscriminatorModels} from './discriminator_models';
@@ -16,6 +16,10 @@ import type {MigrationMediaOccurrence} from './migration_media_objects';
 import type {MigrationParameterOutput} from './migration_parameter_serialization';
 import type {MigrationContentOutput} from './migration_schema_content';
 import type {MigrationBinaryOutput} from './migration_binary';
+import type {MigrationFlatNativeOutput,MigrationNativeMediaOutput} from './migration_downgrade';
+import type {MigrationFormDataOutput} from './migration_form_downgrade';
+import type {MigrationSecurityDefinition} from './migration_security_flows';
+import type {MigrationMediaExamplesOutput} from './migration_object_metadata';
 import {ParameterSemantics} from './parameter_semantics';
 
 type Context=ReturnType<typeof createGraph>;
@@ -212,8 +216,11 @@ export type MigrationConnectionSubstitution=Readonly<{
     context:ReferenceGraph;reference:GraphReference;outputs:readonly SourceLocation[];
 }&(
     {kind:'security-definition';target:GraphScope;complete:boolean}|
+    {kind:'security-flow';definition:MigrationSecurityDefinition}|
     {kind:'media-envelope';occurrence:MigrationMediaOccurrence}|
     {kind:'media-declaration';declaration:GraphScope;chain:readonly GraphScope[]}|
+    {kind:'example-literal';chain:readonly GraphScope[];proof:MigrationMediaExamplesOutput['literalProofs'][number]}|
+    {kind:'native-declaration';replacement:NonNullable<MigrationFlatNativeOutput['replacement']>|MigrationNativeMediaOutput['replacement']|MigrationFormDataOutput['replacement'];occurrence?:MigrationMediaOccurrence}|
     {kind:'parameter-serialization';fact:MigrationParameterOutput}|
     {kind:'parameter-application';fact:MigrationParameterOutput;occurrence?:MigrationMediaOccurrence}
 )>;
@@ -266,6 +273,16 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
     }
     let parameters:ParameterSemantics|undefined;
     const declarationChains=new WeakSet<readonly GraphScope[]>();
+    const capturedChain=(chain:readonly GraphScope[],kind:string):boolean=>{
+        if(!chain.length||chain.length>128||chain[0].kind!==kind)return false;
+        if(declarationChains.has(chain))return true;
+        const valid=chain.every((scope,index)=>{
+            inspect();if(source.scopeAs(scope.resource,scope.pointer,kind)!==scope)return false;
+            const edge=source.referenceAs(scope.resource,scope.pointer,'$ref',kind),next=chain[index+1];
+            return next?edge?.resolution==='resolved'&&source.scopeAs(edge.targetResource!,edge.targetPointer!,kind)===next:edge===undefined;
+        });
+        if(valid)declarationChains.add(chain);return valid;
+    };
     // These native consumers already prove the transformation. Here the
     // original edge and actual final native membership remain independent of
     // that semantic proof; no generated text is interpreted as source input.
@@ -281,8 +298,26 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
         return selected.every(substitution=>{
             inspect();
             if(!substitution.outputs.length||new Set(substitution.outputs.map(at=>JSON.stringify([at.resource,at.pointer]))).size!==substitution.outputs.length)return false;
-            const kind=substitution.kind==='security-definition'?'security':substitution.kind==='media-envelope'||substitution.kind==='media-declaration'?'media':'parameter';
-            if((substitution.kind==='parameter-application'?!['schema','media'].includes(reference.kind):reference.kind!==kind)||!substitution.outputs.every(at=>{
+            if(substitution.kind==='example-literal'){
+                const {chain,proof}=substitution,index=chain.indexOf(owner);
+                if(conversion!.family!=='2.0'||reference.kind!=='example'||index<0||chain[index+1]!==captured||
+                    !proof.examples.includes(chain)||!source.isEntryUse(chain[0])||!capturedChain(chain,'example'))return false;
+                // The coordinator has checked this producer's literal bytes.
+                // Bind the consumed Example edge to that actual native field;
+                // literal payload refs and Schema edges retain their own proof.
+                return substitution.outputs.length===1&&substitution.outputs.every(at=>{
+                    const parent=at.pointer.slice(0,at.pointer.lastIndexOf('/'));
+                    const schema=at.pointer.endsWith('/example')?target.scopeAs(at.resource,parent,'schema'):undefined;
+                    const response=parent.endsWith('/examples')&&segments(at.pointer).at(-1)===proof.media?
+                        target.scopeAs(at.resource,parent.slice(0,parent.lastIndexOf('/')),'response'):undefined;
+                    const scope=schema??response;
+                    return scope?.family==='2.0'&&target.isEntryUse(scope)&&target.docs.get(at.resource)?.dataNode(at.pointer)!==undefined;
+                });
+            }
+            const native=substitution.kind==='native-declaration'?substitution.replacement:undefined;
+            const kind=native?native.proof.kind==='flat-native-declaration'?native.application.kind:native.proof.kind==='native-response'?'response':'parameter':
+                substitution.kind==='security-definition'||substitution.kind==='security-flow'?'security':substitution.kind==='media-envelope'||substitution.kind==='media-declaration'?'media':'parameter';
+            if((native?![native.application.kind,'media'].includes(reference.kind):substitution.kind==='parameter-application'?!['schema','media'].includes(reference.kind):reference.kind!==kind)||!substitution.outputs.every(at=>{
                 inspect();const scope=target.scopeAs(at.resource,at.pointer,kind);
                 return scope!==undefined&&target.isEntryUse(scope)&&scope.family===conversion!.family;
             }))return false;
@@ -290,6 +325,13 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
                 if(substitution.target!==captured)return false;
                 const complete=substitution.complete?mapped(captured!,captured):undefined;
                 return complete===undefined||substitution.outputs.every(at=>complete.some(expected=>expected.resource===at.resource&&expected.pointer===at.pointer));
+            }
+            if(substitution.kind==='security-flow'){
+                const definition=substitution.definition,edge=definition.inlinedReferences.find(edge=>edge.reference===reference);
+                return conversion!.family==='2.0'&&definition.context===source&&edge?.context===source&&
+                    edge.application===definition.sourceScope&&edge.scope===owner&&edge.target===captured&&
+                    source.isEntryUse(definition.sourceScope)&&edge.chain[0]===definition.sourceScope&&
+                    edge.chain.at(-1)===definition.definitionScope&&capturedChain(edge.chain,'security');
             }
             if(substitution.kind==='media-envelope'){
                 return mediaEdge(substitution.occurrence);
@@ -299,13 +341,31 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
                 if(declaration.family!=='3.2'||!/^\/components\/mediaTypes\/[^/]+$/.test(declaration.pointer)||
                     source.scopeAs(declaration.resource,declaration.pointer,'media')!==declaration||!source.isEntryUse(declaration)||
                     chain.length<2||chain.length>128||chain[0]!==declaration||index<0||chain[index+1]!==captured)return false;
-                if(declarationChains.has(chain))return true;
-                const valid=chain.every((scope,index)=>{
-                    inspect();if(source.scopeAs(scope.resource,scope.pointer,'media')!==scope)return false;
-                    const edge=source.referenceAs(scope.resource,scope.pointer,'$ref','media'),next=chain[index+1];
-                    return next?edge?.resolution==='resolved'&&source.scopeAs(edge.targetResource!,edge.targetPointer!,'media')===next:edge===undefined;
+                return capturedChain(chain,'media');
+            }
+            if(substitution.kind==='native-declaration'){
+                const {replacement,occurrence}=substitution,{application,scope,proof}=replacement,chain=proof.chain;
+                if(conversion!.family!=='2.0'||replacement.context!==source||
+                    !(proof.kind==='flat-native-declaration'?['header','parameter'].includes(application.kind):
+                        application.kind===(proof.kind==='native-response'?'response':'request-body'))||
+                    source.scopeAs(application.resource,application.pointer,application.kind)!==application||!source.isEntryUse(application)||
+                    chain[0]!==application||chain.at(-1)!==scope||!capturedChain(chain,application.kind))return false;
+                if(reference.kind==='media'){
+                    if(!occurrence||occurrence.context!==scope||!mediaEdge(occurrence))return false;
+                    if(proof.kind==='flat-native-declaration'){
+                        if(occurrence.schema!==('schema'in replacement?replacement.schema:undefined))return false;
+                    }else if(proof.kind==='request-body-form-data'){
+                        if(!proof.media.includes(occurrence))return false;
+                    }else if(!proof.media.some(media=>media.occurrence===occurrence))return false;
+                }else{
+                    const index=chain.indexOf(owner);
+                    if(index<0||chain[index+1]!==captured)return false;
+                }
+                if(proof.kind==='request-body-form-data')return substitution.outputs.length===proof.parameters.length&&substitution.outputs.every((at,index)=>{
+                    inspect();const value=target.docs.get(at.resource)!.dataNode(at.pointer)!.value,parameter=proof.parameters[index];
+                    return value.in==='formData'&&value.name===parameter.name&&(value.required===true)===parameter.required;
                 });
-                if(valid)declarationChains.add(chain);return valid;
+                return proof.kind!=='request-body-parameter'||substitution.outputs.every(at=>target.docs.get(at.resource)!.dataNode(at.pointer)!.value.in==='body');
             }
             const fact=substitution.fact;
             let applied:boolean;

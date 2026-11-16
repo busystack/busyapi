@@ -40,7 +40,9 @@ export function migrationOperationPairs(source:ReferenceGraph,target:ReferenceGr
  for(const operation of operations){const id=key(operation,operation.source),values=index.get(id)??[];values.push(operation);index.set(id,values);}
  for(const before of source.operations()){
   const owners=mapped(before.source,source.scopeAs(before.source.resource,before.source.pointer,'operation'));
-  const items=new Set(mapped(before.pathItem,source.scopeAs(before.pathItem.resource,before.pathItem.pointer,'path-item')).map(at=>JSON.stringify([at.resource,at.pointer])));
+  // A route can split its parent container while retaining this complete
+  // typed Operation. Whole Path Item target equivalence is proved separately.
+  const items=new Set(mapped(before.pathItem,undefined).map(at=>JSON.stringify([at.resource,at.pointer])));
   const candidates=new Map<string,typeof operations[number]>();
   for(const at of owners)for(const after of index.get(key(before,at))??[]){
    if(++work>2000000)throw new SourceError('limit.migration.operations','Operation identity proof exceeds 2000000 owner states');

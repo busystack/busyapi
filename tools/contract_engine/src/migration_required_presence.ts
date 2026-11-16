@@ -1,8 +1,7 @@
-import {segments,SourceError} from './document';
-import type {GraphScope,ReferenceGraph} from './reference_graph';
-import type {SourcePlan} from './source_plan';
-import {modernFamily} from './specification';
-import {migrationScopes,migrationReferences} from './migration_documents';
+import { segments, SourceError } from './document';
+import type { GraphScope, ReferenceGraph } from './reference_graph';
+import { modernFamily } from './specification';
+import { migrationScopes, migrationReferences } from './migration_documents';
 
 const key=(scope:Pick<GraphScope,'resource'|'pointer'>)=>JSON.stringify([scope.resource,scope.pointer]);
 
@@ -71,32 +70,4 @@ export function migrationRequiredPresence(graph:ReferenceGraph,from:string,to:st
         splitAccessFlags.push(scope);
     }
     return Object.freeze({graph,annotations:Object.freeze(annotations),assertions:Object.freeze(assertions),splitAccessFlags:Object.freeze(splitAccessFlags)});
-}
-
-export function migrateRequiredPresence(graph:ReferenceGraph,sources:Map<string,SourcePlan>,from:string,to:string,contexts:readonly ReferenceGraph[]=[graph]):ReadonlySet<string> {
-    const facts=migrationRequiredPresence(graph,from,to,contexts);
-    for(const {scope,names}of facts.assertions){
-        const source=sources.get(scope.resource)!,pointer=source.current(scope.pointer);
-        if(pointer===undefined){
-            const required=graph.docs.get(scope.resource)!.dataNode(scope.pointer+'/required')!;
-            throw new SourceError('migration.direction.owner','The required-property schema has no surviving source owner for its presence mapping',required.range,'unsupported',{resource:scope.resource,pointer:scope.pointer+'/required',range:required.range});
-        }
-        const collection=pointer+'/allOf';
-        if(!source.doc.dataNode(collection))source.set(collection,[]);
-        for(const name of names)source.set(collection+'/'+source.doc.dataNode(collection).children.size,
-            {not:{type:'object',properties:{[name]:{not:{}}}}});
-    }
-    for(const scope of facts.splitAccessFlags){
-        const source=sources.get(scope.resource)!,pointer=source.current(scope.pointer);
-        if(pointer===undefined)continue;
-        // Modern annotations can coexist. Restricted 3.0 forbids this pair
-        // on one Schema Object; retain both in applicable allOf schemas.
-        // Presence assertions above retain modern required semantics even
-        // when a property now exposes only one flag directly to 3.0.
-        const collection=pointer+'/allOf';
-        if(!source.doc.dataNode(collection))source.set(collection,[]);
-        const branch=collection+'/'+source.doc.dataNode(collection).children.size;
-        source.set(branch,{});source.move(pointer+'/writeOnly',branch+'/writeOnly');
-    }
-    return new Set(facts.annotations.map(key));
 }

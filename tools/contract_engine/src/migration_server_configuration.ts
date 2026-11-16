@@ -1,4 +1,4 @@
-import {escape,SourceDocument,SourceError} from './document';
+import {escape,SourceDocument,SourceError,RawJsonValue} from './document';
 import type {Resource} from './engine';
 import {requestOperation} from './execution';
 import {finiteServerUrls,finiteServerVariableValues,serverTemplateParts} from './server_semantics';
@@ -6,13 +6,15 @@ import type {ReferenceGraph} from './reference_graph';
 import type {MigrationIssue} from './migration_schema';
 import type {MigrationOperationPair} from './migration_invariants';
 import {migrationJoinedPath} from './migration_server_routes';
-import {SourcePlan} from './source_plan';
+import {migrationMappingSyntax,migrationValueJson} from './migration_emission';
 import {serverTemplate} from './derived_bundle';
 import type {ParameterWireProfiles} from './migration_parameter_serialization';
 
 /** Exact leaf edits in the existing captured configuration, reviewed and
  * published with the contract. These records never contain credentials. */
+type ConfigurationSelector=Readonly<Partial<Record<'occurrence'|'method'|'path'|'entry',unknown>>>;
 export type MigrationConfigurationProjection=Readonly<{pointer:string;before:string|null;after:string;required?:boolean;
+ selector?:ConfigurationSelector;
  multipart?:Readonly<{name:string}|{names:readonly string[]}>;
  rawQueries?:readonly Readonly<{name:string;data:string;destinations:readonly string[];
   targets:readonly Readonly<{name:string;resource:string;pointer:string}>[]}>[];
@@ -20,6 +22,22 @@ export type MigrationConfigurationProjection=Readonly<{pointer:string;before:str
  cookieUnwraps?:readonly string[];emptyQueries?:readonly string[]}>;
 export type MigrationServerSelectionContext=Readonly<{source:ReferenceGraph;target:ReferenceGraph;pairs:readonly MigrationOperationPair[];targetEntryName:string;
  parameters?:Readonly<{before:ParameterWireProfiles;after:ParameterWireProfiles}>}>;
+
+/** Only selector fields change. Unknown captured values retain their exact
+ * tokens, while the same selected fields feed the final operation proof. */
+function projectedSelector(configuration:SourceDocument,pointer:string,
+ updates:Readonly<Partial<Record<keyof ConfigurationSelector,string>>>,omitted:readonly (keyof ConfigurationSelector)[]=[]):Readonly<{after:string;selector:ConfigurationSelector}> {
+ const node=configuration.dataNode(pointer);
+ if(node?.kind!=='object')throw new SourceError('edit.container','Target is not a mapping or sequence',node?.range??configuration.root.range,
+  'unsupported',{resource:configuration.id,pointer,range:node?.range??configuration.root.range});
+ const selector:Partial<Record<keyof ConfigurationSelector,unknown>>={};
+ for(const name of ['occurrence','method','path','entry'] as const)if(node.children.has(name))selector[name]=node.children.get(name)!.value;
+ if(!Object.keys(updates).length&&!omitted.length)return Object.freeze({after:configuration.dataJson(pointer),selector:Object.freeze(selector)});
+ const fields=new Map<string,unknown>([...node.children].map(([name,child])=>[name,new RawJsonValue(configuration.dataJson(child.pointer))]));
+ for(const name of omitted){fields.delete(name);delete selector[name];}
+ for(const [name,value]of Object.entries(updates)){fields.set(name,value);selector[name]=value;}
+ return Object.freeze({after:migrationValueJson(migrationMappingSyntax(fields,'json',configuration.newline)),selector:Object.freeze(selector)});
+}
 function configurationEntryName(configuration:SourceDocument,graph:ReferenceGraph):string {
  const roots=configuration.dataNode('/roots')?.value;
  return (Array.isArray(roots)?roots.find((entry:any)=>typeof entry?.path==='string'&&new URL(entry.path,configuration.id).href===graph.root)?.name:undefined)??graph.root;
@@ -42,17 +60,18 @@ export function migrationConfiguredOperations(configuration:SourceDocument,graph
 export function projectMigrationServerSelections(source:ReferenceGraph,target:ReferenceGraph,resources:Resource[],delivered:Resource[],
  configuration:SourceDocument|undefined,issue:MigrationIssue,pairs:readonly MigrationOperationPair[],targetEntryName:string,allEntries:readonly MigrationServerSelectionContext[]):MigrationConfigurationProjection[] {
  if(!configuration)return [];
- const changes=new Map<string,MigrationConfigurationProjection>();let work=0;
- const putExact=(pointer:string,after:string,required=true)=>{
+ const changes=new Map<string,MigrationConfigurationProjection&Readonly<{selection?:number}>>();let work=0;
+ const putExact=(pointer:string,after:string,required=true,selector?:ConfigurationSelector,selection?:number)=>{
   const node=configuration.dataNode(pointer),before=node?configuration.dataJson(pointer):null;
   required=required&&before!==after;
   if(!changes.has(pointer)&&changes.size>=4096)throw new SourceError('limit.migration.configuration','Server configuration review exceeds 4096 captured leaves');
   const previous=changes.get(pointer);
   if(previous&&previous.after!==after){issue({resource:configuration.id,pointer},'migration.server.configured-selection',
    'One saved selection requires different target settings in its captured operation contexts','target-representation');return;}
-  changes.set(pointer,{pointer,before,after,required:required||previous?.required===true});
+  changes.set(pointer,{pointer,before,after,required:required||previous?.required===true,
+   ...(selector?{selector}:previous?.selector?{selector:previous.selector}:{}),...(selection===undefined?{}:{selection})});
  };
- const put=(pointer:string,value:unknown,required=true)=>putExact(pointer,JSON.stringify(value),required);
+ const put=(pointer:string,value:unknown,required=true)=>putExact(pointer,JSON.stringify(value),required,undefined,typeof value==='number'?value:undefined);
  const integer=(pointer:string,fallback:number):number=>{
   const node=configuration.dataNode(pointer);if(!node)return fallback;
   // Core ignores decimal selectors. Do not activate a rounded/exponent value.
@@ -160,12 +179,15 @@ export function projectMigrationServerSelections(source:ReferenceGraph,target:Re
    const value=entry.value as Record<string,any>;if(!matches(value.operation,operation))continue;
    const entries=selectedEntries(value.operation);
    if(entries.length===1||value.operation.occurrence||operation.path!==output.path||value.operation.entry){
-    const selector=new SourcePlan(configuration),pointer=entry.pointer+'/operation';
-    selector.set(pointer+'/path',output.path);
-    if(value.operation.occurrence){selector.remove(pointer+'/occurrence');selector.set(pointer+'/method',wire(output));}
-    if(value.operation.entry||entries.length===1)selector.set(pointer+'/entry',targetEntryName);
-    putExact(pointer,selector.doc.dataJson(pointer));
-   }else putExact(entry.pointer+'/operation',configuration.dataJson(entry.pointer+'/operation'),false);
+    const pointer=entry.pointer+'/operation',projection=projectedSelector(configuration,pointer,{
+     path:output.path,...(value.operation.occurrence?{method:wire(output)}:{}),
+     ...(value.operation.entry||entries.length===1?{entry:targetEntryName}:{}),
+    },value.operation.occurrence?['occurrence']:[]);
+    putExact(pointer,projection.after,true,projection.selector);
+   }else{
+    const pointer=entry.pointer+'/operation',projection=projectedSelector(configuration,pointer,{});
+    putExact(pointer,projection.after,false,projection.selector);
+   }
 
    const nativeSelector=(pointer:string,minimum=0,maximum=2047)=>{
     const node=configuration.dataNode(pointer);return !node||typeof node.value==='number'&&Number.isSafeInteger(node.value)&&
@@ -184,8 +206,8 @@ export function projectMigrationServerSelections(source:ReferenceGraph,target:Re
     const selection=project(original,environment,variables,entry.pointer);
     const global=changes.get(entry.pointer+'/server');
     const environmentDefault=environment.name?changes.get(environment.pointer+'/servers/'+escape(targetKey(output))):undefined;
-    const fallback=global?.required?JSON.parse(global.after):configuration.dataNode(entry.pointer+'/server')?defaultIndex:
-     environmentDefault?JSON.parse(environmentDefault.after):0;
+    const fallback=global?.required?global.selection!:configuration.dataNode(entry.pointer+'/server')?defaultIndex:
+     environmentDefault?environmentDefault.selection!:0;
     const targetDefault=environment.name?integer(perEnvironment,fallback):original;
     put(perEnvironment,selection,selection!==targetDefault);
    }
@@ -197,13 +219,14 @@ export function projectMigrationServerSelections(source:ReferenceGraph,target:Re
   const value=entry.value as Record<string,any>;
   if(selectedEntries(value.operation).length)continue;
   if(target.operations().some(operation=>matches(value.operation,operation,targetEntryName,target))){
-   const selector=new SourcePlan(configuration),pointer=entry.pointer+'/operation';
-   selector.set(pointer+'/occurrence','busyapi-invalid-operation:'+configuration.id+'#'+entry.pointer);
-   putExact(pointer,selector.doc.dataJson(pointer));
+   const pointer=entry.pointer+'/operation',projection=projectedSelector(configuration,pointer,{
+    occurrence:'busyapi-invalid-operation:'+configuration.id+'#'+entry.pointer,
+   });
+   putExact(pointer,projection.after,true,projection.selector);
   }
 
  }
- return [...changes.values()];
+ return [...changes.values()].map(({selection,...change})=>change);
 }
 
 /** Validate the final shared selector against every captured entry, including
@@ -212,11 +235,15 @@ export function projectMigrationServerSelections(source:ReferenceGraph,target:Re
 export function proveMigrationConfiguredOperationSelections(entries:readonly MigrationServerSelectionContext[],configuration:SourceDocument|undefined,
  projections:readonly MigrationConfigurationProjection[],issue:MigrationIssue):void {
  if(!configuration)return;
- const projected=new SourcePlan(configuration);
- for(const change of projections)projected.exact(change.pointer,change.after);
+ const projected=new Map(projections.map(change=>[change.pointer,change]));
  for(const entry of entries)for(const node of configuration.dataNode('/tests')?.children.values()??[]){
+  const pointer=node.pointer+'/operation',change=projected.get(pointer);
+  if(change&&!change.selector){
+   issue({resource:configuration.id,pointer},'migration.server.case-identity',
+    'The final operation selector has no captured semantic projection','implementation');continue;
+  }
   const before=migrationConfiguredOperations(configuration,entry.source,node.value?.operation);
-  const after=migrationConfiguredOperations(configuration,entry.target,projected.doc.dataNode(node.pointer)?.value?.operation,entry.targetEntryName);
+  const after=migrationConfiguredOperations(configuration,entry.target,change?change.selector:node.value?.operation,entry.targetEntryName);
   if((before.length===1)!==(after.length===1)||before.length===1&&after.length===1&&
       !entry.pairs.some(pair=>pair.before.occurrence===before[0].occurrence&&pair.after.occurrence===after[0].occurrence))
    issue({resource:configuration.id,pointer:node.pointer+'/operation'},'migration.server.case-identity',

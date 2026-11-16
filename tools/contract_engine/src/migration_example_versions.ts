@@ -1,20 +1,18 @@
-import {escape,segments,RawJsonValue,SourceDocument,SourceError} from './document';
-import type {GraphScope,ReferenceGraph} from './reference_graph';
-import {sourceValueIdentity,type SourcePlan,type SourceLocation} from './source_plan';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import type {MigrationFieldPlan} from './migration_emission';
-import {capturedMigrationOccurrence,migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
-import type {MigrationIssue} from './migration_schema';
-import {migrationScopeUses} from './migration_documents';
-import {runtimeMediaKind} from './runtime_media';
-import {migrationExampleBytes,migrationModeledExampleBytes} from './migration_examples';
-import type {ExternalExampleResourcePacket} from './external_examples';
-import {capturedRuntimeMedia} from './runtime_media_owner';
-import {exampleRepresentation} from './example_representation';
-import {xmlCharacters} from './xml_wire';
-import {mediaTypes} from './media_types';
-import {MigrationSchemaProofs} from './migration_schema_proofs';
-import {decodeMigrationParameterExample,migrationParameterExampleWire,migrationFormExampleWire} from './migration_parameter_serialization';
+import { escape, segments, RawJsonValue, SourceDocument, SourceError } from './document';
+import type { GraphScope, ReferenceGraph } from './reference_graph';
+import { sourceValueIdentity, type SourceLocation } from './source_plan';
+import { capturedMigrationOccurrence, migrationValueOccurrence, type MigrationOutputOccurrence } from './migration_occurrences';
+import type { MigrationIssue } from './migration_schema';
+import { migrationScopeUses } from './migration_documents';
+import { runtimeMediaKind } from './runtime_media';
+import { migrationExampleBytes, migrationModeledExampleBytes } from './migration_examples';
+import type { ExternalExampleResourcePacket } from './external_examples';
+import { capturedRuntimeMedia } from './runtime_media_owner';
+import { exampleRepresentation } from './example_representation';
+import { xmlCharacters } from './xml_wire';
+import { mediaTypes } from './media_types';
+import { MigrationSchemaProofs } from './migration_schema_proofs';
+import { decodeMigrationParameterExample, migrationParameterExampleWire, migrationFormExampleWire } from './migration_parameter_serialization';
 
 type Use=Readonly<{graph:ReferenceGraph;owner:GraphScope;media?:string}>;
 type Follow=(graph:ReferenceGraph,scope:GraphScope)=>GraphScope|undefined;
@@ -238,33 +236,4 @@ export async function compileMigrationExampleOutput(originalGraphs:readonly Refe
    history:Object.freeze(result.history.map(({name})=>Object.freeze({resource:scope.resource,pointer:scope.pointer+'/'+escape(name)})))}));
  }
  return Object.freeze(outputs);
-}
-
-/** Temporary stage adapter: coordinate acquisition stays here until the final
- * occurrence compiler consumes every modern source family. It shares the exact
- * original Example codec proof above rather than maintaining another proof. */
-export async function planMigrationExampleVersions(graphs:readonly ReferenceGraph[],sources:ReadonlyMap<string,SourcePlan>,
- families:readonly string[],target:string,owners:MigrationSchemaOwners,issue:MigrationIssue,
- external:ExternalCapture,originalContexts:readonly ReferenceGraph[]=[],exampleResources:readonly ExternalExampleResourcePacket[]=[]):Promise<readonly MigrationFieldPlan[]> {
- if(target==='3.2'||!families.includes('3.2'))return [];
- const follow=exampleFollower(),plans:MigrationFieldPlan[]=[],uses=new Map<string,Use[]>(),currentUses=new Set<string>(),plannedExamples=new Set<string>();
- for(const {example,use}of exampleConsumers([...graphs,...originalContexts],follow)){
-  const prior=originalContexts.includes(use.graph),material=prior?owners.uniqueLocation(example).location:example,id=identity(material);
-  if(prior&&currentUses.has(id))continue;
-  if(!prior)currentUses.add(id);
-  const consumers=uses.get(id)??[];consumers.push(use);uses.set(id,consumers);
- }
- for(const {graph,scope}of migrationScopeUses(graphs)){
-  if(scope.family!=='3.2'||scope.kind!=='example')continue;
-  const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
-  if(typeof value?.$ref==='string'||!Object.hasOwn(value??{},'dataValue')&&!Object.hasOwn(value??{},'serializedValue'))continue;
-  const source=sources.get(scope.resource)!,pointer=source.current(scope.pointer);if(pointer===undefined)continue;
-  const materialId=identity({resource:scope.resource,pointer});if(plannedExamples.has(materialId))continue;plannedExamples.add(materialId);
-  const doc=source.doc,result=await proveExampleRepresentation(scope,doc,pointer,uses.get(identity(scope))??[],follow,issue,external,exampleResources);
-  const material=(name:string):SourceLocation=>({resource:scope.resource,pointer:pointer+'/'+escape(name)});
-  for(const [name,value]of result.values)plans.push({kind:'value',source:material(name),value});
-  for(const [name,renamed]of result.names)plans.push({kind:'rename',source:material(name),name:renamed});
-  for(const {name,label}of result.history)plans.push({kind:'retain',source:material(name),origin:{resource:scope.resource,pointer:scope.pointer+'/'+escape(name)},label,context:graph,captured:doc});
- }
- return Object.freeze(plans);
 }

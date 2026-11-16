@@ -1,10 +1,8 @@
-import {escape,SourceError,RawJsonValue} from './document';
-import type {SourceLocation,SourcePlan} from './source_plan';
-import {migrationFlatValueJson,type MigrationFlatPlan,type MigrationFlatValue} from './migration_flat_items';
-import {capturedMigrationOccurrence,migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import {compare,decimal} from './exact_numbers';
-import {rawPatternBounds} from './migration_binary_constraints';
+import { escape, SourceError, RawJsonValue } from './document';
+import { migrationFlatValueJson, type MigrationFlatPlan } from './migration_flat_items';
+import { capturedMigrationOccurrence, migrationValueOccurrence, type MigrationOutputOccurrence } from './migration_occurrences';
+import { compare, decimal } from './exact_numbers';
+import { rawPatternBounds } from './migration_binary_constraints';
 
 type Value=MigrationOutputOccurrence;
 export type MigrationFormFileRepresentation='oas3.0-octet-string'|'modern-raw-part';
@@ -118,22 +116,4 @@ export function planFormFileOccurrence(inputs:readonly Value[],representation:Mi
 }
 export function planSingletonFormFileOccurrence(inputs:readonly Value[],representation:MigrationFormFileRepresentation):MigrationFlatPlan<Value>|undefined {
     return formFile(inputs,representation==='oas3.0-octet-string',true);
-}
-
-/** Temporary coordinate admission only; no second file/domain proof. */
-function materialFile(sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,inputs:readonly SourceLocation[],octetString:boolean,singleton:boolean):MigrationFlatPlan|undefined {
-    const cache=new Map<string,Value>(),key=(at:SourceLocation)=>JSON.stringify([at.resource,at.pointer]);
-    const capture=(at:SourceLocation):Value=>{const id=key(at),known=cache.get(id);if(known)return known;
-        const value=capturedMigrationOccurrence(sources.get(at.resource)!.doc,at.pointer);cache.set(id,value);return value;};
-    const plan=formFile(inputs.map(capture),octetString,singleton,at=>{
-        if(at.kind!=='captured')return;const source=sources.get(at.document.id),target=source&&owners.materialReference(source,at.pointer,'2.0');return target?capture(target):undefined;
-    },at=>at.kind==='captured'?key({resource:at.document.id,pointer:at.pointer}):at);
-    return plan?{type:'file',fields:new Map<string,MigrationFlatValue>([...plan.fields].map(([name,field])=>[name,field.kind==='captured'?
-        {source:{resource:field.document.id,pointer:field.pointer}}:{raw:migrationFlatValueJson(field)}]))}:undefined;
-}
-export function planFormFile(sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,inputs:readonly SourceLocation[],octetString=true):MigrationFlatPlan|undefined {
-    return materialFile(sources,owners,inputs,octetString,false);
-}
-export function planSingletonFormFile(sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,inputs:readonly SourceLocation[],octetString=true):MigrationFlatPlan|undefined {
-    return materialFile(sources,owners,inputs,octetString,true);
 }

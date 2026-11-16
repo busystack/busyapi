@@ -1,6 +1,5 @@
-import type {GraphScope} from './reference_graph';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import {migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
+import type { GraphScope } from './reference_graph';
+import { migrationValueOccurrence, type MigrationOutputOccurrence } from './migration_occurrences';
 
 /** Proof expressions for successful in-place applications. These never
  * evaluate instances; emitted guard tests must suppress their annotations. */
@@ -19,12 +18,4 @@ export function emitAnnotationGuardOutput(guard:AnnotationGuard,schema:(scope:Gr
     if('not'in guard)return mapping([['not',emitAnnotationGuardOutput(guard.not,schema)]]);
     const values='all'in guard?guard.all:guard.any;
     return mapping([['all'in guard?'allOf':'anyOf',{kind:'array',members:values.map(value=>emitAnnotationGuardOutput(value,schema))}]]);
-}
-export function emitAnnotationGuard(guard:AnnotationGuard,owners:MigrationSchemaOwners,target:string):unknown {
-    if(typeof guard==='boolean')return guard?{}:{not:{}};
-    if('schema'in guard)return {$ref:owners.reference(owners.uniqueLocation(guard.schema).location,target)};
-    if('present'in guard)return {required:[guard.present]};
-    if('not'in guard)return {not:emitAnnotationGuard(guard.not,owners,target)};
-    return 'all'in guard?{allOf:guard.all.map(value=>emitAnnotationGuard(value,owners,target))}:
-        {anyOf:guard.any.map(value=>emitAnnotationGuard(value,owners,target))};
 }

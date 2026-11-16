@@ -1,12 +1,12 @@
-import {richTextField} from './authoring';
-import {escape,segments,SourceError} from './document';
-import {relativeMarkdownDestinations} from './markdown_links';
-import {relocateSharedMarkdownLinks} from './markdown_relocation';
-import type {RelocationField} from './migration_relocation';
-import type {SourceLocation} from './source_plan';
-import type {MigrationIssue} from './migration_schema';
-import {documentUriBase,type GraphScope,type ReferenceGraph} from './reference_graph';
-import {migrationOccurrenceSources,migrationOccurrenceSourceTail,type MigrationOutputOccurrence,type MigrationOccurrenceSourceView} from './migration_occurrences';
+import { richTextField } from './authoring';
+import { escape, segments, SourceError } from './document';
+import { relativeMarkdownDestinations } from './markdown_links';
+import { relocateSharedMarkdownLinks } from './markdown_relocation';
+import type { RelocationField } from './migration_relocation';
+import type { SourceLocation } from './source_plan';
+import type { MigrationIssue } from './migration_schema';
+import { documentUriBase, type GraphScope, type ReferenceGraph } from './reference_graph';
+import { migrationOccurrenceSources, migrationOccurrenceSourceTail, type MigrationOutputOccurrence, type MigrationOccurrenceSourceView } from './migration_occurrences';
 
 export type CapturedMarkdown=Readonly<{
     original:SourceLocation;
@@ -146,7 +146,7 @@ function planMarkdownTargets(targets:readonly PlannedMarkdownTarget[],issue:Migr
    }
    const previous=desired.get(key(target.location));
    if(previous&&previous[0].field.value!==value){issue(finding,'migration.description.shared-context','One shared Markdown scalar needs different destination spellings for its surviving contexts','implementation');continue;}
-   const field:RelocationField=Object.freeze({source:source.original,output:target.location,value,kind:'value'});
+   const field:RelocationField=Object.freeze({output:target.location,value});
    const plans=previous??[];
    if(!plans.some(plan=>plan.kind===target.kind&&plan.namespace===target.namespace&&JSON.stringify(plan.bases)===JSON.stringify(target.bases)))
     plans.push(Object.freeze({field,source,kind:target.kind,namespace:target.namespace,bases:Object.freeze([...target.bases])}));
@@ -167,25 +167,6 @@ export function planCapturedMigrationMarkdown(captured:readonly CapturedMarkdown
  for(const source of captured)if(!surviving.has(source))
   issue({...source.original,original:source.original},'migration.description.context','The original documentation has no proved surviving rendered context','implementation');
  return planMarkdownTargets(targets,issue);
-}
-
-/** Transitional target acquisition for unported families. It delegates the
- * complete relocation/shape/literal/conflict proof to the same pure planner. */
-export function planMigrationMarkdown(captured:readonly CapturedMarkdown[],graph:ReferenceGraph,mapped:Mapped,issue:MigrationIssue,
- location:(source:SourceLocation)=>SourceLocation,bases:(context:ReferenceGraph,scope:GraphScope)=>readonly string[],
- contexts:readonly ReferenceGraph[],namespaces:ReadonlyMap<string,string>):readonly PlannedMarkdown[] {
- const planned:PlannedMarkdownTarget[]=[],inputs=new Map<string,SourceLocation>();
- for(const target of targets(captured,graph,mapped,issue,contexts,new Map())){
-  try{
-   const output=location(target.location);inputs.set(key(output),target.location);
-   planned.push({source:target.source,location:output,kind:target.scope.kind,namespace:namespaces.get(target.source.namespace)!,
-    bases:bases(target.context,target.scope),value:target.value,literal:target.context.literalContainer(target.location.resource,target.location.pointer)!==undefined});
-  }catch(error){
-   if(!(error instanceof SourceError))throw error;
-   issue({...target.location,original:target.source.original},error.code,error.message,error.code.startsWith('limit.')||error.code==='migration.description.uri'?'source-incomplete':'implementation');
-  }
- }
- return Object.freeze(planMarkdownTargets(planned,issue).map(plan=>Object.freeze({...plan,field:Object.freeze({...plan.field,source:inputs.get(key(plan.field.output))!})})));
 }
 
 /** Planning already proves the complete CommonMark tree and destinations.

@@ -1,23 +1,16 @@
-import {escape,SourceError,SourceDocument,RawJsonValue} from './document';
-import type {GraphScope,ReferenceGraph} from './reference_graph';
-import {SourcePlan,sourceValueIdentity,type SourceLocation} from './source_plan';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import type {MigrationIssue} from './migration_schema';
-import {MigrationSchemaProofs} from './migration_schema_proofs';
-import {schemaExampleCandidates} from './schema_examples';
-import {runtimeMediaKind,decodeRuntimeMedia} from './runtime_media';
-import {exampleRepresentation} from './example_representation';
-import {retainFormHeaderOwners,planRetainFormHeaderOwners} from './migration_media_schema';
-import {migrationValueJson,type MigrationFieldPlan} from './migration_emission';
-import {capturedMigrationOccurrence,migrationReferenceOccurrence,migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
-import type {MigrationMediaOccurrence} from './migration_media_objects';
-import {migrationExampleBytes} from './migration_examples';
-
-type Value=Readonly<{source:SourcePlan;pointer:string;raw?:string;external?:SourceLocation;bytes?:string;literal?:boolean;equivalents?:readonly Value[]}>;
-const literalWireIdentity=(value:Value,media:string):string=>migrationExampleBytes(
-    exampleRepresentation('value',value.source.doc.dataNode(value.pointer)!.value,media)==='serialized'
-        ?value.source.doc.dataNode(value.pointer)!.value:value.raw??value.source.doc.dataJson(value.pointer),media).toString('base64');
-const wireIdentity=(value:Value,media:string):string=>value.bytes??literalWireIdentity(value,media);
+import { escape, SourceError, SourceDocument, RawJsonValue } from './document';
+import type { GraphScope, ReferenceGraph } from './reference_graph';
+import { sourceValueIdentity, type SourceLocation } from './source_plan';
+import type { MigrationIssue } from './migration_schema';
+import { MigrationSchemaProofs } from './migration_schema_proofs';
+import { schemaExampleCandidates } from './schema_examples';
+import { runtimeMediaKind, decodeRuntimeMedia } from './runtime_media';
+import { capturedRuntimeMedia } from './runtime_media_owner';
+import { exampleRepresentation } from './example_representation';
+import { migrationValueJson } from './migration_emission';
+import { capturedMigrationOccurrence, migrationReferenceOccurrence, migrationValueOccurrence, type MigrationOutputOccurrence } from './migration_occurrences';
+import type { MigrationMediaOccurrence } from './migration_media_objects';
+import { migrationExampleBytes } from './migration_examples';
 
 /** A finite or Boolean domain can make reserved expansion inapplicable. The
  * certificate follows the existing fixed-conjunction owner; examples never
@@ -46,8 +39,6 @@ export function inactiveReservedExpansion(graph:ReferenceGraph,owner:GraphScope)
 }
 export type MigrationInlineExamples=Readonly<{
     read:(location:SourceLocation,namespace:string)=>Readonly<{base64:string}>|undefined;
-    materialized:(location:SourceLocation,namespace:string,media:string)=>void;
-    represented:(location:SourceLocation,namespace:string)=>boolean;
     literal:(location:SourceLocation)=>string|undefined;
 }>;
 
@@ -58,7 +49,10 @@ export type MigrationFlatParameterMetadata=Readonly<{
 /** Original metadata policy shared by direct flat output and the temporary
  * material adapter. It has no publication, CST mutation or owner allocation. */
 export function planFlatParameterMetadata(graph:ReferenceGraph,scope:GraphScope,declaration:Record<string,unknown>,
-    issue:MigrationIssue,schemaOwner=scope):MigrationFlatParameterMetadata {
+    issue:MigrationIssue,schemaOwner=scope,intended?:Readonly<{
+        examples:Readonly<{kind:'empty-selection'}|{kind:'schema-fallback';complete:boolean;hasValues:boolean}>;
+        reservedExpansionInactive?:true;
+    }>):MigrationFlatParameterMetadata {
     const captured=graph.docs.get(schemaOwner.resource)!,history:{source:SourceLocation;label:string}[]=[];
     const field=(name:string)=>({...schemaOwner,pointer:schemaOwner.pointer+'/'+name});
     const retain=(name:string,label:string)=>{const source=field(name);if(captured.dataNode(source.pointer))history.push({source,label});};
@@ -68,9 +62,10 @@ export function planFlatParameterMetadata(graph:ReferenceGraph,scope:GraphScope,
             name==='allowEmptyValue'&&scope.kind==='parameter'&&declaration.in==='query')continue;
         const active=name==='allowReserved'?scope.kind==='parameter'&&declaration.in==='query'&&declaration.content===undefined:
             name==='allowEmptyValue'?false:true;
-        if(declaration[name]===true&&active&&!(name==='allowReserved'&&inactiveReservedExpansion(graph,schemaOwner))){
-            const schema=name==='allowReserved'&&graph.scopeAs(schemaOwner.resource,schemaOwner.pointer+'/schema','schema');
-            const unknown=schema&&new MigrationSchemaProofs(graph).constantInDomains(schema,new Set(['string']))!==true;
+        if(declaration[name]===true&&active&&!(name==='allowReserved'&&
+            (intended?intended.reservedExpansionInactive:inactiveReservedExpansion(graph,schemaOwner)))){
+            const schema=!intended&&name==='allowReserved'&&graph.scopeAs(schemaOwner.resource,schemaOwner.pointer+'/schema','schema');
+            const unknown=intended&&name==='allowReserved'||schema&&new MigrationSchemaProofs(graph).constantInDomains(schema,new Set(['string']))!==true;
             issue(field(name),'migration.parameter.'+name,
                 name==='deprecated'?'Swagger Parameter and Header Objects have no standard deprecation annotation':
                 name==='required'?'Swagger response Headers cannot declare required header presence':
@@ -80,10 +75,12 @@ export function planFlatParameterMetadata(graph:ReferenceGraph,scope:GraphScope,
     }
     for(const name of ['example','examples'])if(Object.hasOwn(declaration,name)){
         const empty=name==='examples'&&Object.keys((declaration.examples as Record<string,unknown>|undefined)??{}).length===0;
-        const schema=graph.scopeAs(schemaOwner.resource,schemaOwner.pointer+'/schema','schema');
-        const fallback=schema&&schemaExampleCandidates(graph,schema);
-        if(empty&&(!fallback||fallback.complete)){
-            omitSchemaExamples ||= !!fallback?.values.length;
+        const selectedEmpty=intended?.examples.kind==='empty-selection';
+        const schema=intended?undefined:graph.scopeAs(schemaOwner.resource,schemaOwner.pointer+'/schema','schema');
+        const fallback=intended?.examples.kind==='schema-fallback'?intended.examples:schema?(()=>{const selected=schemaExampleCandidates(graph,schema);
+            return {complete:selected.complete,hasValues:selected.values.length>0};})():undefined;
+        if(empty&&(selectedEmpty||!fallback||fallback.complete)){
+            omitSchemaExamples ||= selectedEmpty||!!fallback?.hasValues;
             retain(name,'empty_parameter_examples');
         }else issue(field(name),'migration.parameter.examples',
             empty?'Removing this empty examples override would reactivate Schema Object examples':
@@ -110,10 +107,11 @@ export function planFlatParameterContent(graph:ReferenceGraph,scope:GraphScope,i
     if(names.length!==1||!text&&!json){
         issue(scope,'migration.parameter.content-media','Swagger flat parameters cannot bind this media decoder; no equivalent scalar serialization certificate is available','unavailable-proof');return;
     }
-    const media=schemaOwner.pointer+'/content/'+escape(name),schema=graph.scopeAs(schemaOwner.resource,media+'/schema','schema');
+    const media=schemaOwner.pointer+'/content/'+escape(name),definition=capturedRuntimeMedia(graph)({resource:schemaOwner.resource,pointer:media}).source;
+    const mediaDocument=graph.docs.get(definition.resource)!,schema=graph.scopeAs(definition.resource,definition.pointer+'/schema','schema');
     if(!schema){issue(scope,'migration.parameter.content-schema','A schema-less content parameter has no established flat scalar domain','unavailable-proof');return;}
-    for(const field of captured.dataNode(media)?.children.keys()??[])if(field!=='schema'){
-        const at={resource:schemaOwner.resource,pointer:media+'/'+escape(field)};
+    for(const field of mediaDocument.dataNode(definition.pointer)?.children.keys()??[])if(field!=='schema'){
+        const at={resource:definition.resource,pointer:definition.pointer+'/'+escape(field)};
         // The one retained content envelope already owns inactive encoding
         // and extension bytes; only their independent native uses are copied.
         if(field!=='encoding'&&!field.startsWith('x-'))issue(at,'migration.parameter.content-examples','Swagger flat parameters cannot retain media-specific examples','target-representation');
@@ -131,14 +129,14 @@ export type MigrationMediaExampleOwner=Readonly<{scope:GraphScope;
     preserved?:readonly GraphScope[];
 }>;
 type MediaLiteral=Readonly<{occurrence:MigrationOutputOccurrence;raw:string;text?:string;document?:SourceDocument;pointer?:string;
-    origin?:SourceLocation;external?:SourceLocation;bytes?:string;literal?:boolean;equivalents?:readonly MediaLiteral[]}>;
+    origin?:SourceLocation;external?:SourceLocation;bytes?:string;literal?:boolean;exampleChain?:readonly GraphScope[];equivalents?:readonly MediaLiteral[]}>;
 type MediaInput=Readonly<{scope:GraphScope;mediaType:string;planned:CapturedMediaOutput;schema?:GraphScope;occurrence?:MigrationMediaOccurrence}>;
 type MediaSelection={input:MediaInput;value?:MediaLiteral;authored:boolean;valid:boolean;wrap?:boolean;override?:boolean;rendered?:MediaLiteral};
 type MediaExamplePlan=Readonly<{scope:GraphScope;media:readonly MediaSelection[];history:readonly Readonly<{source:SourceLocation;label:string}>[];valid:boolean}>;
 type MediaProofCallbacks=Readonly<{
     example:(context:ReferenceGraph,scope:GraphScope)=>MigrationOutputOccurrence|undefined;
     capture:(source:SourceLocation,scope:GraphScope)=>MigrationOutputOccurrence|undefined;
-    external?:Pick<MigrationInlineExamples,'read'|'literal'>;
+    external?:MigrationInlineExamples;
 }>;
 
 /** Immediate planned members retain their original CST. This observes the
@@ -160,15 +158,15 @@ function mediaOutputMembers(output:CapturedMediaOutput):ReadonlyMap<string,Migra
     return fields;
 }
 
-/** Shared original literal/codec proof. The direct batch owns one cumulative
- * budget; the temporary adapter supplies its existing cumulative counter. */
+/** Original literal/codec proof with one cumulative batch budget. */
 function planMediaExamples(context:ReferenceGraph,owners:readonly Readonly<{scope:GraphScope;media:readonly MediaInput[]}>[],
     issue:MigrationIssue,callbacks:MediaProofCallbacks,charge:(bytes?:number)=>void):readonly MediaExamplePlan[] {
     const plans:MediaExamplePlan[]=[];
     const literal=(occurrence:MigrationOutputOccurrence,origin?:SourceLocation):MediaLiteral=>{
         const captured=occurrence.kind==='captured'?occurrence:undefined;
         let raw=captured?captured.document.dataJson(captured.pointer):migrationValueJson((occurrence as Extract<MigrationOutputOccurrence,{kind:'value'}>).value);
-        const authored=origin&&callbacks.external?.literal(origin);
+        const original=origin&&captured?.document===context.docs.get(origin.resource)&&captured.pointer===origin.pointer;
+        const authored=origin&&!original?callbacks.external?.literal(origin):undefined;
         if(authored!==undefined){
             charge(authored.length);
             if(authored===raw)raw=authored;
@@ -198,12 +196,12 @@ function planMediaExamples(context:ReferenceGraph,owners:readonly Readonly<{scop
         }catch{issue(location,'migration.example.wire-representation','The captured bytes have no valid exact Swagger example literal','unavailable-proof');return;}
         return Object.freeze({...literal(migrationValueOccurrence(new RawJsonValue(document.dataJson('')))),document,pointer:'',external:location,bytes:captured.base64,literal:true});
     };
-    const terminal=(at:SourceLocation):GraphScope|undefined=>{
-        const seen=new Set<string>();
+    const terminal=(at:SourceLocation):Readonly<{scope:GraphScope;chain:readonly GraphScope[]}>|undefined=>{
+        const seen=new Set<string>(),chain:GraphScope[]=[];
         for(let depth=0;depth<128;depth++){
             const id=JSON.stringify([at.resource,at.pointer]);if(seen.has(id))break;seen.add(id);
-            const scope=context.scopeAs(at.resource,at.pointer,'example');if(!scope)break;
-            const edge=context.referenceAs(at.resource,at.pointer,'$ref','example');if(!edge)return scope;
+            const scope=context.scopeAs(at.resource,at.pointer,'example');if(!scope)break;chain.push(scope);
+            const edge=context.referenceAs(at.resource,at.pointer,'$ref','example');if(!edge)return Object.freeze({scope,chain:Object.freeze(chain)});
             if(edge.resolution!=='resolved')break;at={resource:edge.targetResource!,pointer:edge.targetPointer!};
         }
         issue(at,'migration.example.reference','The Example reference chain has no bounded captured concrete owner','source-incomplete');
@@ -215,7 +213,8 @@ function planMediaExamples(context:ReferenceGraph,owners:readonly Readonly<{scop
         const names=mediaOutputMembers(named as CapturedMediaOutput),values:MediaLiteral[]=[];let valid=true;
         if(names.size>2048)throw new SourceError('limit.migration.examples','Named example comparison exceeds 2048 captured members');
         for(const name of names.keys()){
-            const target=terminal({...input.scope,pointer:input.scope.pointer+'/examples/'+escape(name)});if(!target){valid=false;continue;}
+            const resolved=terminal({...input.scope,pointer:input.scope.pointer+'/examples/'+escape(name)});if(!resolved){valid=false;continue;}
+            const target=resolved.scope;
             const planned=callbacks.example(context,target);if(!planned){valid=false;continue;}
             const fields=mediaOutputMembers(planned as CapturedMediaOutput);
             const field=fields.has('value')?'value':target.family==='3.2'&&fields.has('dataValue')?'dataValue':
@@ -225,7 +224,7 @@ function planMediaExamples(context:ReferenceGraph,owners:readonly Readonly<{scop
                 issue(target,'migration.example.representation','This explicit example representation needs a separately proved older-version mapping','unavailable-proof');valid=false;continue;
             }
             const selected=field==='externalValue'?externalValue(target,input.mediaType):literal(fields.get(field)!,{resource:target.resource,pointer:target.pointer+'/'+field});
-            if(selected)values.push(selected);else valid=false;
+            if(selected)values.push(Object.freeze({...selected,exampleChain:resolved.chain}));else valid=false;
         }
         if(values.some(value=>wire(value,input.mediaType)!==wire(values[0],input.mediaType))){
             issue({...input.scope,pointer:input.scope.pointer+'/examples'},'migration.response.named-examples',
@@ -313,7 +312,7 @@ export type MigrationMediaExamplesOutput=Readonly<{
         example?:MigrationOutputOccurrence;override?:SchemaExampleOverride;fields:ReadonlyMap<string,MigrationOutputOccurrence>;omitted:ReadonlySet<string>}>[];
     history:readonly Readonly<{source:SourceLocation;label:string}>[];preserved:readonly GraphScope[];
     inlined:readonly Readonly<{source:SourceLocation;namespace:string;occurrence:MigrationOutputOccurrence;media:string}>[];
-    literalProofs:readonly Readonly<{occurrence:MigrationOutputOccurrence;media:string;base64:string}>[];
+    literalProofs:readonly Readonly<{occurrence:MigrationOutputOccurrence;media:string;base64:string;examples:readonly (readonly GraphScope[])[]}>[];
 }>;
 
 export function compileMigrationMediaExamples(context:ReferenceGraph,owners:readonly MigrationMediaExampleOwner[],issue:MigrationIssue,
@@ -337,14 +336,15 @@ export function compileMigrationMediaExamples(context:ReferenceGraph,owners:read
                 charge(expected.length);
                 if(migrationExampleBytes(raw,selection.input.mediaType).toString('base64')!==expected)issue(selected.external??selected.origin??plan.scope,
                     'migration.example.wire-bytes','This Swagger literal would change the authored example entity bytes','target-representation');
-                literalProofs.push(Object.freeze({occurrence:example,media:selection.input.mediaType,base64:expected}));
+                literalProofs.push(Object.freeze({occurrence:example,media:selection.input.mediaType,base64:expected,
+                    examples:Object.freeze([selection.value!,...selection.value?.equivalents??[]].flatMap(value=>value.exampleChain?[value.exampleChain]:[]))}));
                 for(const selected of [selection.value!,...selection.value?.equivalents??[]])if(selected.external)
                     inlined.push(Object.freeze({source:selected.external,namespace:context.root,occurrence:example,media:selection.input.mediaType}));
 
             }
             if(selection.wrap){
                 const fields=new Map<string,MigrationOutputOccurrence>();
-                if(schema)fields.set('allOf',Object.freeze({kind:'array',members:Object.freeze([migrationReferenceOccurrence(schema)])}));
+                if(schema)fields.set('allOf',Object.freeze({kind:'array',members:[migrationReferenceOccurrence(schema)]}));
                 if(example&&plan.scope.kind==='request-body')fields.set('example',example);
                 schema=Object.freeze({kind:'mapping',fields});
             }
@@ -358,181 +358,4 @@ export function compileMigrationMediaExamples(context:ReferenceGraph,owners:read
             inlined:Object.freeze(inlined),literalProofs:Object.freeze(literalProofs)}));
     }
     return Object.freeze(outputs);
-}
-
-/** R2 metadata uses captured graph roles and the common CST allocator. It does
- * not acquire examples, evaluate schemas, or interpret payload-looking refs.
- * A unique example means one exact value/byte representation, not the first
- * convenient member of a named map. */
-export class SwaggerObjectMetadata {
-    private readonly captured:ReadonlyMap<string,SourcePlan>;
-    private proofWork=0;
-    private proofBytes=0;
-    constructor(private readonly graph:ReferenceGraph,private readonly sources:ReadonlyMap<string,SourcePlan>,
-        private readonly owners:MigrationSchemaOwners,private readonly issue:MigrationIssue,
-        private readonly external?:MigrationInlineExamples,captured?:ReadonlyMap<string,SourcePlan>){
-        this.captured=captured??new Map([...sources].map(([id,source])=>[id,source.fork()]));
-    }
-
-    private charge(bytes=0):void {
-        if(++this.proofWork>50000||(this.proofBytes+=bytes)>128*1024*1024)
-            throw new SourceError('limit.migration.examples','Example equivalence exceeds 50000 states or 128 MiB of literal proof work');
-    }
-
-    private wire(value:Value,media:string,literal=false):string {
-        const result=literal?literalWireIdentity(value,media):wireIdentity(value,media);this.charge(result.length);return result;
-    }
-
-    private history(scope:SourceLocation,source:SourcePlan,pointer:string,label:string):void {
-        if(source.doc.dataNode(pointer))this.owners.retainNativeHistory(scope,source,pointer,label,this.graph);
-    }
-
-    private install(value:Value,source:SourcePlan,pointer:string,media:string):boolean {
-        this.owners.admit(source,4);
-        // Synthetic literal inputs have no authored CST provenance. Ordinary
-        // values retain their original payload and exact numeric lexemes.
-        if(!source.doc.dataNode(pointer)){
-            if(value.external||value.literal)source.exact(pointer,value.raw??value.source.doc.dataJson(value.pointer));
-            else {
-                source.copy(value.source,value.pointer,pointer,true);
-                // JSON entity whitespace belongs to an authored JSON example.
-                // Preserve it after CST placement rather than re-indenting it.
-                if(runtimeMediaKind(media)==='json')source.exact(pointer,value.raw??value.source.doc.dataJson(value.pointer));
-            }
-        }
-        const node=source.doc.dataNode(pointer)!,raw=exampleRepresentation('value',node.value,media)==='serialized'?node.value:source.doc.dataJson(pointer);
-        if(typeof raw!=='string'||migrationExampleBytes(raw,media).toString('base64')!==this.wire(value,media)){
-            this.issue(value.external??{resource:value.source.doc.id,pointer:value.pointer},'migration.example.wire-bytes','This Swagger literal would change the authored example entity bytes','target-representation');return false;
-        }
-        if(value.bytes!==undefined){
-            this.external!.materialized(value.external!,this.graph.root,media);
-            // Preserve the captured locator's provenance on its new exact
-            // payload, for the existing final/cold example ownership proof.
-            const input=this.sources.get(value.external!.resource)!,at=input.current(value.external!.pointer);
-            if(at!==undefined){
-                source.associate(input,at,pointer);
-                const parent=value.external!.pointer.slice(0,value.external!.pointer.lastIndexOf('/'));
-                const owner=this.graph.scopeAs(value.external!.resource,parent,'example');
-                if(owner)this.owners.rememberFieldUse(this.graph.root,owner,value.external!,{resource:source.doc.id,pointer});
-            }
-        }
-        return value.equivalents?.every(value=>this.install(value,source,pointer,media))??true;
-    }
-
-    /** A media example overrides schema candidates. Keep their neutral owners
-     * intact, and specialize only the body's same-instance assertion graph.
-     * Value schemas (properties/items) retain their own examples and identities.
-     * Memoized allocator variants preserve recursive fixed-reference graphs. */
-    private withoutBodyExamples(root:SourceLocation):SourceLocation {
-        const variants=new Map<string,SourceLocation>();let work=0;
-        const inspect=()=>{if(++work>50000)throw new SourceError('limit.migration.media-schema','Body example specialization exceeds 50000 captured states');};
-        const clone=(at:SourceLocation):SourceLocation=>{
-            inspect();const key=JSON.stringify([at.resource,at.pointer]),previous=variants.get(key);if(previous)return previous;
-            if(variants.size>=2048)throw new SourceError('limit.migration.media-schema','Body examples exceed 2048 schema variants');
-            const scope=this.owners.capturedSchema(at)??this.graph.scopeAs(at.resource,at.pointer,'schema');
-            if(!scope)throw new SourceError('migration.body.example-owner','A body example override has no captured assertion owner');
-            const context=this.owners.contextOf(scope)??this.graph,input=this.sources.get(at.resource)!;
-            const variant=this.owners.assertionVariant(context,scope,input,at.pointer,'body_example_assertions','2.0',['/example','/examples']);
-            variants.set(key,variant);
-            const source=this.sources.get(variant.resource)!;
-            const visit=(pointer:string,depth=0)=>{
-                inspect();if(depth>=128)throw new SourceError('limit.migration.media-schema','Body example specialization exceeds 128 applicator levels');
-                for(const name of ['example','examples'])if(source.doc.dataNode(pointer+'/'+name)){
-                    this.owners.admit(source,2);source.remove(pointer+'/'+name,true,true,true);
-                }
-                if(source.doc.dataNode(pointer+'/$ref')){
-                    const target=this.owners.materialReference(source,pointer,'2.0');
-                    if(!target)throw new SourceError('migration.body.example-reference','A body example override has no captured fixed assertion target');
-                    const selected=clone(target);this.owners.referenceUse(source,pointer,selected);
-                    source.set(pointer+'/$ref',this.owners.reference(selected,'2.0'));return;
-                }
-                for(const name of ['allOf','anyOf','oneOf'])for(const child of source.doc.dataNode(pointer+'/'+name)?.children.keys()??[])
-                    visit(pointer+'/'+name+'/'+child,depth+1);
-            };
-            visit(variant.pointer);return variant;
-        };
-        return clone(root);
-    }
-
-    private exampleSchema(scope:GraphScope,source:SourcePlan,pointer:string,omit:boolean,schema?:GraphScope):boolean {
-        if(!source.doc.dataNode(pointer)){source.set(pointer,{});return true;}
-        const owner=this.owners.capturedSchema({resource:source.doc.id,pointer})??schema;
-        if(!owner){
-            if(source.doc.dataNode(pointer)?.kind==='object'&&!source.doc.dataNode(pointer)!.children.size)return true;
-            this.issue(scope,'migration.example.schema-owner','The example mapping has no captured independent schema owner','unavailable-proof');return false;
-        }
-        try{
-            const retained=this.owners.move(owner,source,pointer,'example_schema',{context:this.owners.contextOf(owner)??this.graph,layout:'array-item'});
-            const assertions=omit?this.withoutBodyExamples(retained):retained;
-            source.set(pointer,{allOf:[{$ref:this.owners.reference(assertions,'2.0')}]});return true;
-        }catch(error){
-            if(!(error instanceof SourceError))throw error;
-            if(!error.code.startsWith('limit.')&&!error.code.startsWith('migration.owners.variant-')&&!error.code.startsWith('migration.body.example-'))throw error;
-            this.issue(scope,error.code,error.message,'unavailable-proof');return false;
-        }
-    }
-
-    private legacyValue(value:MediaLiteral):Value {
-        const document=value.document??new SourceDocument(value.raw,'file:///migration-planned-literal.json',true,'json');
-        const source=this.captured.get(document.id)??new SourcePlan(document);
-        return {source,pointer:value.pointer??'',raw:value.raw,external:value.external,bytes:value.bytes,literal:value.literal,
-            ...(value.equivalents?{equivalents:value.equivalents.map(value=>this.legacyValue(value))}:{})};
-    }
-
-    media(scope:GraphScope,source:SourcePlan,pointer:string,request:boolean):void {
-        retainFormHeaderOwners(this.graph,this.owners,source,scope,pointer);
-        const content=source.doc.dataNode(pointer+'/content');if(!content)return;
-        const inputs:MediaInput[]=[...content.children.keys()].map(mediaType=>{
-            const owner={...scope,pointer:scope.pointer+'/content/'+escape(mediaType),kind:'media'};
-            return {scope:owner,mediaType,planned:capturedMigrationOccurrence(source.doc,pointer+'/content/'+escape(mediaType),{context:this.graph,scope:owner}) as CapturedMediaOutput,
-                schema:this.graph.scopeAs(scope.resource,owner.pointer+'/schema','schema')};
-        });
-        const captured=(at:SourceLocation,scope:GraphScope):MigrationOutputOccurrence|undefined=>{
-            const source=this.captured.get(at.resource),pointer=source?.current(at.pointer);
-            return source&&pointer!==undefined?capturedMigrationOccurrence(source.doc,pointer,{context:this.graph,scope,opaque:true}):undefined;
-        };
-        const plan=planMediaExamples(this.graph,[{scope,media:inputs}],this.issue,{
-            example:(_,scope)=>captured(scope,scope),capture:captured,external:this.external,
-        },bytes=>this.charge(bytes))[0];
-        for(const retained of plan.history)this.history(retained.source,source,pointer+retained.source.pointer.slice(scope.pointer.length),retained.label);
-        if(!plan.valid)return;
-        for(const selection of plan.media){
-            const at=pointer+selection.input.scope.pointer.slice(scope.pointer.length);
-            if(selection.wrap&&!this.exampleSchema(scope,source,at+'/schema',!!selection.override,selection.input.schema))return;
-            if(selection.rendered){
-                const target=request?at+'/schema/example':pointer+'/examples/'+escape(selection.input.mediaType);
-                if(!this.install(this.legacyValue(selection.rendered),source,target,selection.input.mediaType))return;
-                if(request&&selection.value&&!this.install(this.legacyValue(selection.value),source,target,selection.input.mediaType))return;
-            }
-        }
-    }
-
-    reusableExamples(scope:SourceLocation,source:SourcePlan,pointer:string):void {
-        for(const example of this.graph.entryScopes())if(example.kind==='example'&&example.resource===scope.resource&&example.pointer.startsWith(scope.pointer+'/')){
-            const location={resource:example.resource,pointer:example.pointer+'/externalValue'};
-            if(this.graph.docs.get(example.resource)!.dataNode(location.pointer)&&!this.external?.represented(location,this.graph.root))
-                this.issue(location,'migration.example.reusable-external','Swagger has no reusable external Example Object category and this byte owner has no materialized standard occurrence','target-representation');
-        }
-        this.history(scope,source,pointer,'reusable_examples');
-    }
-
-    retainMediaEnvelope(scope:GraphScope,source:SourcePlan,pointer:string):void {
-        // Applicable schemas/examples already have their target owners. Keep
-        // authored media names as historical information as well, including
-        // independently reusable wrappers without an executable consumer.
-        this.history({...scope,pointer:scope.pointer+'/content'},source,pointer+'/content','media_envelope');
-    }
-
-    coalesceBodyExamples(scope:GraphScope,source:SourcePlan,pointer:string,media:readonly string[],selected:string):void {
-        const target=pointer+'/content/'+escape(selected)+'/schema/example';if(!source.doc.dataNode(target))return;
-        for(const name of media)if(name!==selected){
-            const from=pointer+'/content/'+escape(name)+'/schema/example';
-            if(source.doc.dataNode(from)){
-                if(this.wire({source,pointer:from},name,true)!==this.wire({source,pointer:target},name,true)){
-                    this.issue(scope,'migration.body.media-metadata','A shared Swagger body schema cannot reproduce these media-selected schema example bytes','target-representation');continue;
-                }
-                source.associate(source,from,target);
-            }
-        }
-    }
 }

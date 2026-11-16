@@ -1,12 +1,10 @@
-import {modernFamily} from './specification';
-import {finiteServerVariableValues,finiteServerUrls} from './server_semantics';
-import type {GraphScope,ReferenceGraph,OperationOccurrence} from './reference_graph';
-import type {SourcePlan} from './source_plan';
-import type {MigrationIssue} from './migration_schema';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import {migrationOperationUses,type MigrationOperationUse} from './migration_operation_contexts';
-import {serverTemplate} from './derived_bundle';
-import {migrationJoinedPath,type MigrationServerRoute} from './migration_server_routes';
+import { modernFamily } from './specification';
+import { finiteServerVariableValues, finiteServerUrls } from './server_semantics';
+import type { GraphScope, ReferenceGraph, OperationOccurrence } from './reference_graph';
+import type { MigrationIssue } from './migration_schema';
+import { migrationOperationUses, type MigrationOperationUse } from './migration_operation_contexts';
+import { serverTemplate } from './derived_bundle';
+import { migrationJoinedPath, type MigrationServerRoute } from './migration_server_routes';
 
 /** Meaning belongs to original captured uses; the final layout binds these
  * facts to its Root, Operation and Server-variable occurrences. */
@@ -55,7 +53,7 @@ export function migrationServerSignature(servers:readonly {url:string;base:strin
  * before writing that representation. Descriptions keep standard doc owners. */
 export function migrationServerDomains(graph:ReferenceGraph,from:string,issue:MigrationIssue,
  contexts:readonly ReferenceGraph[]):readonly MigrationServerDomain[] {
- const domains:MigrationServerDomain[]=[],operations=new Map<string,string>();
+ const domains:MigrationServerDomain[]=[];
  for(const [resource,specification]of graph.specifications){
   if(specification.family!==from)continue;
   const context=contexts.find(context=>context.root===resource)??graph;
@@ -130,36 +128,11 @@ export function migrationServerDomains(graph:ReferenceGraph,from:string,issue:Mi
     const path=basePath===urls[0].pathname?operation.path:migrationJoinedPath(urls[0].pathname,operation.path);
     routes.push({context,operation,path});
    }
-   const selectedSchemes=schemes(urls),signature=JSON.stringify(selectedSchemes),id=scope.resource+'#'+scope.pointer,previous=operations.get(id);
-   if(previous!==undefined&&previous!==signature){issue(scope,'migration.server.operation-context','Independent inherited Server choices still require separate operation owners','unavailable-proof');continue;}
-   operations.set(id,signature);
-   operationChoices.push(Object.freeze({use,schemes:selectedSchemes}));
+   operationChoices.push(Object.freeze({use,schemes:schemes(urls)}));
   }
   domains.push(Object.freeze({graph:context,root:resource,host,basePath,schemes:schemes(defaults),
    operations:Object.freeze(operationChoices),routes:Object.freeze(routes),retainedServers:Object.freeze(
     [...context.entryScopes()].filter(scope=>scope.family===from&&scope.kind==='server-array'))}));
  }
  return Object.freeze(domains);
-}
-
-export function downgradeServers(graph:ReferenceGraph,sources:Map<string,SourcePlan>,from:string,
- issue:MigrationIssue,owners:MigrationSchemaOwners,contexts:readonly ReferenceGraph[]):MigrationServerRoute[] {
- const routes:MigrationServerRoute[]=[],retired=new Set<string>();
- for(const domain of migrationServerDomains(graph,from,issue,contexts)){
-  const source=sources.get(domain.root)!;
-  source.set('/basePath',domain.basePath);
-  if(domain.schemes.length)source.set('/schemes',domain.schemes);else source.remove('/schemes');
-  for(const {use,schemes}of domain.operations){
-   const output=sources.get(use.source.resource)!,pointer=output.current(use.source.pointer);
-   if(pointer!==undefined){if(schemes.length)output.set(pointer+'/schemes',schemes);else output.remove(pointer+'/schemes');}
-  }
-  if(domain.host)source.set('/host',domain.host);else source.remove('/host');
-  for(const scope of domain.retainedServers){
-   const id=scope.resource+'#'+scope.pointer;if(retired.has(id))continue;retired.add(id);
-   const output=sources.get(scope.resource)!,pointer=output.current(scope.pointer);
-   if(pointer!==undefined&&output.doc.dataNode(pointer))owners.retainNativeHistory(scope,output,pointer,'server_choices',domain.graph);
-  }
-  routes.push(...domain.routes);
- }
- return routes;
 }

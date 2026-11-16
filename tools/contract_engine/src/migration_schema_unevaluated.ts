@@ -1,8 +1,6 @@
-import type {GraphScope,GraphReference,ReferenceGraph} from './reference_graph';
-import type {SourcePlan} from './source_plan';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import {constantSchemaAssertion} from './schema_constant_assertions';
-import type {MigrationOutputOccurrence} from './migration_occurrences';
+import type { GraphScope, ReferenceGraph } from './reference_graph';
+import { constantSchemaAssertion } from './schema_constant_assertions';
+import type { MigrationOutputOccurrence } from './migration_occurrences';
 
 type Field='unevaluatedProperties'|'unevaluatedItems';
 const fields:readonly Field[]=['unevaluatedProperties','unevaluatedItems'];
@@ -67,45 +65,4 @@ export function compileMigrationUnevaluatedOutput(context:ReferenceGraph,scope:G
     }
     return Object.freeze({fields,names,omitted,conjunctions:Object.freeze([] as const),preserved:Object.freeze([] as const),
         ...(tail?{tail}:{}),unapplied:Object.freeze(unapplied)});
-}
-
-function independent(graph:ReferenceGraph,scope:GraphScope):boolean {
-    return graph.literalContainer(scope.resource,scope.pointer)===undefined&&!graph.hasOverlappingScope(scope.resource,scope.pointer);
-}
-
-/** An inactive child must not block conversion for an assertion that never
- * evaluates it. Identified/independently consumed children remain material
- * owners and undergo their own ordinary conversion. */
-export function discardInactiveUnevaluated(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan,
-    owners:MigrationSchemaOwners,references:readonly GraphReference[]):void {
-    if(!independent(graph,scope))return;
-    for(const selected of unevaluatedSelections(graph,scope)){
-        if(selected.mode!=='inactive')continue;
-        const original=selected.scope,current=source.current(original.pointer,scope.resource);
-        if(current!==undefined&&!owners.hasConsumers(original,references)){
-            owners.admit(source,4);source.remove(current,true,true,true);
-        }
-    }
-}
-
-/** Retain the selected subschema's CST/provenance when it becomes an ordinary
- * applicator. The returned origin lets tuple conversion distinguish a newly
- * selected unevaluated tail from an originally absent/unconstrained items. */
-export function migrateSchemaUnevaluated(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan,pointer:string,
-    owners:MigrationSchemaOwners,references:readonly GraphReference[]):string|undefined {
-    if(!independent(graph,scope))return;
-    let tail:string|undefined;
-    for(const selected of unevaluatedSelections(graph,scope)){
-        const {field,mode}=selected;
-        const original={resource:scope.resource,pointer:scope.pointer+'/'+field},current=source.current(original.pointer,scope.resource);
-        if(current!==pointer+'/'+field)continue;
-        if(mode==='inactive'){
-            if(owners.hasConsumers(original,references))owners.move(original,source,current,'inactive_unevaluated',{context:graph,layout:'array-item'});
-            else {owners.admit(source,4);source.remove(current,true,true,true);}
-        }else{
-            owners.admit(source,4);source.move(current,pointer+'/'+destination(field),true);
-            if(field==='unevaluatedItems')tail=original.pointer;
-        }
-    }
-    return tail;
 }

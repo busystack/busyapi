@@ -10,7 +10,6 @@ import {swaggerMedia,swaggerServers} from './swagger_operation';
 import {planSwaggerMedia,type MigrationSwaggerMedia,type MigrationSwaggerMediaUse} from './migration_swagger_media';
 import {modernFamily} from './specification';
 import {migrationOperationUses} from './migration_operation_contexts';
-import {migrationScopeUses} from './migration_documents';
 import type {MigrationFieldPlan} from './migration_emission';
 
 const schemaFields=['type','format','items','default','maximum','exclusiveMaximum','minimum','exclusiveMinimum','maxLength','minLength','pattern','maxItems','minItems','uniqueItems','enum','multipleOf'];
@@ -48,8 +47,9 @@ const capturedParameter=(parameter:ParameterOccurrence):Readonly<ParameterOccurr
  * source tree. Final schema/property/body/member placement belongs to the
  * common occurrence compiler, including every inherited operation use. */
 export function planSwaggerUpgrade(graph:ReferenceGraph,issue:MigrationIssue,contexts:readonly ReferenceGraph[],targetFamily:string):MigrationSwaggerUpgradePlan {
-    const scopes=[...migrationScopeUses(contexts)].filter(({scope})=>scope.family==='2.0')
+    const scopes=contexts.flatMap(graph=>[...graph.entryScopes()].filter(scope=>scope.family==='2.0').map(scope=>({graph,scope})))
         .sort((a,b)=>a.scope.resource.localeCompare(b.scope.resource)||a.scope.pointer.localeCompare(b.scope.pointer));
+    if(scopes.length>200000)throw new SourceError('limit.migration.uses','Conversion ownership exceeds 200000 captured scope states');
     const fields=(context:ReferenceGraph,scope:SourceLocation,names:readonly string[])=>Object.freeze(names
         .filter(name=>context.docs.get(scope.resource)!.dataNode(at(scope,name).pointer)).map(name=>at(scope,name)));
     const primitives=(context:ReferenceGraph,scope:GraphScope)=>{

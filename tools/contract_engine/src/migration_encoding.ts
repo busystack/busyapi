@@ -1,12 +1,9 @@
-import {escape} from './document';
-import {FormSemantics} from './form_semantics';
-import type {GraphScope,ReferenceGraph} from './reference_graph';
-import type {MigrationIssue} from './migration_schema';
-import type {SourceLocation,SourcePlan} from './source_plan';
-import type {MigrationFieldPlan} from './migration_emission';
-import {migrationMediaOccurrences,type MigrationMediaOccurrence} from './migration_media_objects';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import {planRetainFormHeaderOwners} from './migration_media_schema';
+import { escape } from './document';
+import { FormSemantics } from './form_semantics';
+import type { GraphScope, ReferenceGraph } from './reference_graph';
+import type { MigrationIssue } from './migration_schema';
+import type { SourceLocation } from './source_plan';
+import { type MigrationMediaOccurrence } from './migration_media_objects';
 
 export type MigrationEncodingOutput=Readonly<{
     context:ReferenceGraph;scope:GraphScope;occurrence:MigrationMediaOccurrence;
@@ -95,27 +92,4 @@ export function compileMigrationEncodings(inventory:ReadonlyMap<ReferenceGraph,r
         }
     }
     return Object.freeze(outputs);
-}
-
-/** Remaining material writer delegates the same original policy. Its scope
- * filtering and coordinate lookup leave with the staged callers. */
-export function planMigrationEncodings(contexts:readonly ReferenceGraph[],sources:ReadonlyMap<string,SourcePlan>,from:string,to:string,
- owners:MigrationSchemaOwners,issue:MigrationIssue):readonly MigrationFieldPlan[] {
-    const inventory=new Map(contexts.map(context=>[context,[...migrationMediaOccurrences(context)].filter(occurrence=>
-        occurrence.use.resource===occurrence.definition.resource&&occurrence.use.pointer===occurrence.definition.pointer&&
-        sources.get(occurrence.definition.resource)?.current(occurrence.definition.pointer+'/encoding')!==undefined)]));
-    const plans:MigrationFieldPlan[]=[];
-    for(const output of compileMigrationEncodings(inventory,from,to,issue)){
-        const {context,scope}=output,source=sources.get(scope.resource)!,pointer=source.current(scope.pointer);
-        if(pointer===undefined)continue;
-        if(output.inactiveResponse){
-            const response=output.occurrence.context,parent=sources.get(response.resource)!.current(response.pointer);
-            if(parent!==undefined)plans.push(...planRetainFormHeaderOwners(context,owners,sources.get(response.resource)!,response,parent));
-            plans.push({kind:'retain',source:{resource:source.doc.id,pointer:pointer+'/encoding'},origin:{...scope,pointer:scope.pointer+'/encoding'},label:'inactive_response_encoding',context,captured:source.doc});
-            continue;
-        }
-        for(const name of output.omitted)plans.push({kind:'omit',source:{resource:source.doc.id,pointer:pointer+'/'+escape(name)}});
-        for(const [name,value]of output.fields)plans.push({kind:'value',source:{resource:source.doc.id,pointer:pointer+'/'+escape(name)},value});
-    }
-    return Object.freeze(plans);
 }

@@ -63,6 +63,7 @@ export type MigrationOccurrenceLayout=Readonly<{
     emit:(values?:ReadonlyMap<string,unknown>)=>readonly Readonly<{resource:string;text:string}>[];
     origins:readonly MigrationOccurrenceOrigin[];
     location:(occurrence:MigrationOutputOccurrence)=>SourceLocation;
+    placed:(occurrence:MigrationOutputOccurrence)=>boolean;
     base:(occurrence:MigrationOutputOccurrence)=>string;
     semanticAddress:(occurrence:MigrationOutputOccurrence)=>SourceLocation;
     sourceLocation:(location:SourceLocation)=>SourceLocation|undefined;
@@ -102,7 +103,7 @@ export function layoutMigrationOccurrences(roots:readonly MigrationOutputRoot[],
     const inspect=()=>{if(++work>maximum)throw new SourceError('limit.migration.output','Final conversion occurrence layout exceeds its bounded work');};
     const record=(origin:MigrationOccurrenceOrigin)=>{
         origins.push(origin);
-        for(const id of [JSON.stringify(['output',origin.location.resource,origin.location.pointer]),JSON.stringify(['source',undefined,origin.document.id,undefined,origin.pointer]),...(origin.context&&!origin.opaque?[JSON.stringify(['source',origin.context.root,origin.document.id,origin.scope?.kind,origin.pointer])]:[])]){
+        for(const id of [JSON.stringify(['output',origin.location.resource,origin.location.pointer]),JSON.stringify(['source',undefined,origin.document.id,undefined,origin.pointer]),...(origin.context&&!origin.opaque?[JSON.stringify(['source',origin.context.root,origin.document.id,undefined,origin.pointer]),...(origin.scope?[JSON.stringify(['source',origin.context.root,origin.document.id,origin.scope.kind,origin.pointer])]:[])]:[])]){
             const values=originIndex.get(id)??[];values.push(origin);originIndex.set(id,values);
         }
     };
@@ -281,5 +282,5 @@ export function layoutMigrationOccurrences(roots:readonly MigrationOutputRoot[],
         }
         return fallback?{resource:fallback.document.id,pointer:fallback.pointer}:undefined;
     };
-    return Object.freeze({emit,origins:Object.freeze(origins),location,capturedBindings,sourceLocation,semanticAddress,base:(occurrence:MigrationOutputOccurrence)=>bases.get(occurrence)??location(occurrence).resource,capturedLocations:(namespace:string|undefined,source:SourceLocation,scope?:GraphScope)=>capturedBindings(namespace,source,scope).map(binding=>binding.location)});
+    return Object.freeze({emit,origins:Object.freeze(origins),location,placed:(occurrence:MigrationOutputOccurrence)=>locations.has(occurrence),capturedBindings,sourceLocation,semanticAddress,base:(occurrence:MigrationOutputOccurrence)=>bases.get(occurrence)??location(occurrence).resource,capturedLocations:(namespace:string|undefined,source:SourceLocation,scope?:GraphScope)=>capturedBindings(namespace,source,scope).map(binding=>binding.location)});
 }

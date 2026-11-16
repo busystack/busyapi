@@ -1,22 +1,17 @@
-import {escape,RawJsonValue,SourceError} from './document';
-import {graphInput} from './source_capture';
-import {evaluateSchemas} from './schema_evaluation';
-import type {GraphScope,ReferenceGraph} from './reference_graph';
-import type {SourcePlan} from './source_plan';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import {MigrationSchemaProofs} from './migration_schema_proofs';
-import {MigrationArrayBounds} from './migration_schema_arrays';
-import {discardInactiveMigrationSchema} from './migration_schema_conditions';
-import type {GraphReference} from './reference_graph';
-import {restrictedBooleanSchema} from './migration_schema_values';
-import {compare,decimal} from './exact_numbers';
-import {schemaContext} from './schema_context';
-import {migrationUnevaluatedMapping} from './migration_schema_unevaluated';
-import type {ExternalExampleResourcePacket} from './external_examples';
-import {modernFamily} from './specification';
-import {finiteTupleItemApplications} from './migration_schema_tuples';
-import {migrationReferenceOccurrence,migrationValueOccurrence,
-    type MigrationOutputOccurrence,type MigrationSchemaProjection} from './migration_occurrences';
+import { escape, RawJsonValue, SourceError } from './document';
+import { graphInput } from './source_capture';
+import { evaluateSchemas } from './schema_evaluation';
+import type { GraphScope, ReferenceGraph } from './reference_graph';
+import { MigrationSchemaProofs } from './migration_schema_proofs';
+import { MigrationArrayBounds } from './migration_schema_arrays';
+import { restrictedBooleanSchema } from './migration_schema_values';
+import { compare, decimal } from './exact_numbers';
+import { schemaContext } from './schema_context';
+import { migrationUnevaluatedMapping } from './migration_schema_unevaluated';
+import type { ExternalExampleResourcePacket } from './external_examples';
+import { modernFamily } from './specification';
+import { finiteTupleItemApplications } from './migration_schema_tuples';
+import { migrationReferenceOccurrence, migrationValueOccurrence, type MigrationOutputOccurrence, type MigrationSchemaProjection } from './migration_occurrences';
 
 /** Finite domains are exhaustive supersets, never a selection of samples.
  * The original captured evaluator filters them under the source dialect.
@@ -278,49 +273,4 @@ export async function compileMigrationFiniteDomainOutput(graph:ReferenceGraph,sc
     return Object.freeze({fields,omitted,conjunctions:Object.freeze([assertion]),preserved:candidates,retained:Object.freeze(retained),
         replacement:Object.freeze({context:graph,application:scope,scopes:Object.freeze([...replaced]),
             proof:Object.freeze({kind:'finite-domain' as const,result:proof})})});
-}
-
-export async function migrateFiniteSchemaDomain(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan,target:string,
-    owners:MigrationSchemaOwners,references:readonly GraphReference[],exampleResources:readonly ExternalExampleResourcePacket[],flatItems=false):Promise<boolean> {
-    const doc=graph.docs.get(scope.resource)!,pointer=source.current(scope.pointer,scope.resource);
-    if(pointer===undefined||graph.literalContainer(scope.resource,scope.pointer)!==undefined||graph.hasOverlappingScope(scope.resource,scope.pointer))return false;
-    const proof=await finiteDomainProof(graph,scope,target,exampleResources,flatItems,new Set(source.doc.dataNode(pointer)?.children.keys()??[]));if(!proof)return false;
-    const {fields,accepted,tupleItems}=proof;
-    const retire=(original:string)=>{
-        const material=source.current(original,scope.resource);if(material===undefined||!material.startsWith(pointer+'/'))return;
-        if(tupleItems?.some(branch=>branch.schema.resource===scope.resource&&branch.schema.pointer===original)){
-            owners.move({resource:scope.resource,pointer:original},source,material,'finite_tuple_item',{context:graph,layout:'array-item'});return;
-        }
-        // An enclosing unevaluatedItems projection can consume the original
-        // contains predicate even when no authored $ref enters it directly.
-        // Keep that predicate in the common allocator through finite folding.
-        if(original===scope.pointer+'/contains'){
-            owners.move({resource:scope.resource,pointer:original},source,material,'finite_contains',{context:graph,layout:'array-item'});return;
-        }
-        discardInactiveMigrationSchema(graph,{resource:scope.resource,pointer:original},source,owners,references);
-        const current=source.current(original,scope.resource);
-        if(current!==undefined)owners.move({resource:scope.resource,pointer:original},source,current,'finite_schema',{context:graph,layout:'array-item'});
-    };
-    for(const field of fields){
-        const original=scope.pointer+'/'+field;
-        if(['dependentRequired','minContains','maxContains'].includes(field)){
-            const current=source.current(original,scope.resource);if(current!==undefined)owners.retainLiteralValue({resource:scope.resource,pointer:original},source,current,'dependency_names');
-        }else if(['dependentSchemas','prefixItems','allOf','anyOf','oneOf'].includes(field)||field==='items'&&doc.dataNode(original)?.kind==='array'){
-            for(const key of doc.dataNode(original)!.children.keys())
-                retire(original+'/'+escape(key));
-            const current=source.current(original,scope.resource);if(current!==undefined)source.remove(current,true,true,true);
-        }else retire(original);
-    }
-    const collection=pointer+'/allOf';owners.admit(source,3);
-    if(!source.doc.dataNode(collection))source.set(collection,[]);
-    const branch=collection+'/'+source.doc.dataNode(collection).children.size;
-    if(accepted.length)source.exact(branch,'{"enum":['+accepted.join(',')+']}');
-    else source.set(branch,restrictedBooleanSchema(false,target));
-    // A successful unevaluatedItems application finishes coverage of every
-    // present item. Scalar, annotation-free U schemas may therefore fold with
-    // the exhaustive assertion while the target retains complete coverage.
-    if(tupleItems?.length)source.exact(pointer+'/items','{"anyOf":['+tupleItems.map(branch=>'{"allOf":[{"enum":['+branch.values.join(',')+']},{"$ref":'+
-        JSON.stringify(owners.reference(owners.uniqueLocation(branch.schema).location,target))+'}]}').join(',')+']}');
-    else if(proof.uniformItems)source.set(pointer+'/items',{});
-    return true;
 }

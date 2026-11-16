@@ -1,19 +1,17 @@
-import {createHash} from 'node:crypto';
-import {SourceDocument,SourceError,escape} from './document';
-import {compare,decimal} from './exact_numbers';
-import {evaluateSchemas} from './schema_evaluation';
-import {graphInput} from './source_capture';
-import {pointerFragment,supportedSchemaDialect,type GraphScope,type ReferenceGraph} from './reference_graph';
-import {modernFamily} from './specification';
-import {projectSchemaReference} from './schema_reference_projection';
-import {finiteRegexNameSuperset} from './migration_schema_regex';
-import {rawConstraintBlocker,rawPatternBounds,rawContainerLiteralUnchanged} from './migration_binary_constraints';
-import {binaryLiteralAssertion,binaryLiteralValues,binaryPathKey,type BinaryPaths} from './migration_binary_literals';
-import type {BinaryStep,BinaryUse} from './migration_binary';
-import type {SourcePlan} from './source_plan';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import {restrictedBooleanSchema} from './migration_schema_values';
-import type {MigrationIssue} from './migration_schema';
+import { createHash } from 'node:crypto';
+import { SourceDocument, SourceError, escape } from './document';
+import { compare, decimal } from './exact_numbers';
+import { evaluateSchemas } from './schema_evaluation';
+import { graphInput } from './source_capture';
+import { pointerFragment, supportedSchemaDialect, type GraphScope, type ReferenceGraph } from './reference_graph';
+import { modernFamily } from './specification';
+import { projectSchemaReference } from './schema_reference_projection';
+import { finiteRegexNameSuperset } from './migration_schema_regex';
+import { rawConstraintBlocker, rawPatternBounds, rawContainerLiteralUnchanged } from './migration_binary_constraints';
+import { binaryLiteralAssertion, binaryLiteralValues, binaryPathKey, type BinaryPaths } from './migration_binary_literals';
+import type { BinaryStep, BinaryUse } from './migration_binary';
+import { restrictedBooleanSchema } from './migration_schema_values';
+import type { MigrationIssue } from './migration_schema';
 
 const key=(scope:Pick<GraphScope,'resource'|'pointer'>)=>JSON.stringify([scope.resource,scope.pointer]);
 const fields=['type','nullable','minLength','maxLength','pattern','enum','const'] as const;
@@ -348,33 +346,5 @@ export class BinaryConstraintProofs {
         const plan=this.outputPlan(scope,from,to,issue,cases,guard);
         return Object.freeze({fields:plan.fields,omitted:plan.omitted,retained:plan.retained,
             conjunctions:Object.freeze([...(plan.guard?[plan.guard]:[]),...plan.conjunctions])});
-    }
-    /** Transitional writer delegates the same original plan. Guard predicates
-     * precede literal retirement exactly as before; remove this adapter when
-     * the final occurrence consumer owns every active family. */
-    project(sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,from:string,to:string,issue:MigrationIssue):void {
-        const entries=new Map<string,{scope:GraphScope;cases:Case[]}>();
-        for(const cases of this.cases.values())for(const entry of cases.values())if(entry.scope.family===from){
-            const id=key(entry.scope),values=entries.get(id)??{scope:entry.scope,cases:[]};values.cases.push(entry);entries.set(id,values);
-        }
-        for(const id of this.guards.keys())if(!entries.has(id)){
-            const [resource,pointer]=JSON.parse(id) as [string,string],scope=this.graph.scopeAs(resource,pointer,'schema');
-            if(scope?.family===from)entries.set(id,{scope,cases:[]});
-        }
-        const plans=[...entries].flatMap(([id,{scope,cases}])=>{
-            const source=sources.get(scope.resource)!,pointer=source.current(scope.pointer);if(pointer===undefined)return [];
-            return [{scope,source,plan:this.outputPlan(scope,from,to,issue,cases,this.guards.get(id))}];
-        });
-        const append=(source:SourcePlan,pointer:string,assertion:string)=>{
-            const at=pointer+'/allOf';if(!source.doc.dataNode(at))source.set(at,[]);
-            source.exact(at+'/'+source.doc.dataNode(at)!.children.size,assertion);
-        };
-        for(const {scope,source,plan}of plans)if(plan.guard){const pointer=source.current(scope.pointer);if(pointer!==undefined)append(source,pointer,plan.guard);}
-        for(const {scope,source,plan}of plans){
-            const pointer=source.current(scope.pointer);if(pointer===undefined)continue;
-            for(const field of plan.retained)owners.retainLiteralValue({...scope,pointer:scope.pointer+'/'+field},source,pointer+'/'+field,'binary_container_literal');
-            for(const [field,raw]of plan.fields)source.exact(pointer+'/'+field,raw);
-            for(const assertion of plan.conjunctions)append(source,pointer,assertion);
-        }
     }
 }

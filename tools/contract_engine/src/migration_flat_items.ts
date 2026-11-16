@@ -1,13 +1,12 @@
-import {escape,SourceError,valueType,SourceDocument,RawJsonValue} from './document';
-import {capturedMigrationOccurrence,migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
-import {compare,decimal,multiple} from './exact_numbers';
-import type {GraphScope,ReferenceGraph} from './reference_graph';
-import type {MigrationIssue} from './migration_schema';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import type {SourceLocation,SourcePlan} from './source_plan';
-import {MigrationSchemaProofs,migrationExactValueIdentity} from './migration_schema_proofs';
-import {MigrationArrayBounds} from './migration_schema_arrays';
-import {constantSchemaAssertion} from './schema_constant_assertions';
+import { escape, SourceError, valueType, SourceDocument, RawJsonValue } from './document';
+import { capturedMigrationOccurrence, migrationValueOccurrence, type MigrationOutputOccurrence } from './migration_occurrences';
+import { compare, decimal, multiple } from './exact_numbers';
+import type { GraphScope, ReferenceGraph } from './reference_graph';
+import type { MigrationIssue } from './migration_schema';
+import type { SourceLocation } from './source_plan';
+import { MigrationSchemaProofs, migrationExactValueIdentity } from './migration_schema_proofs';
+import { MigrationArrayBounds } from './migration_schema_arrays';
+import { constantSchemaAssertion } from './schema_constant_assertions';
 
 export type MigrationFlatValue=Readonly<{source:SourceLocation}>|Readonly<{raw:string}>;
 export type MigrationFlatPlan<Value=MigrationFlatValue>=Readonly<{type:string;fields:ReadonlyMap<string,Value>;items?:MigrationFlatPlan<Value>}>;
@@ -274,30 +273,6 @@ export function planFlatOccurrence(graph:ReferenceGraph,originalScopes:readonly 
         return sources.flatMap(source=>source.context&&source.scope?.kind==='schema'&&source.pointer===source.scope.pointer?
             [{context:source.context,scope:source.scope}]:[]);
     },options.omitExamples);
-}
-
-/** Transitional material-coordinate adapter; it shares all consolidation with
- * planFlatOccurrence and disappears with the last staged caller. */
-export function planFlatSchema(graph:ReferenceGraph,sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,
-    inputs:readonly SourceLocation[],issue:MigrationIssue,captured:readonly GraphScope[]=[],omitExamples=false):MigrationFlatPlan|undefined {
-    const cache=new Map<string,MigrationOutputOccurrence>();
-    const capture=(at:SourceLocation):MigrationOutputOccurrence=>{
-        const id=key(at),known=cache.get(id);if(known)return known;
-        const occurrence=capturedMigrationOccurrence(sources.get(at.resource)!.doc,at.pointer);cache.set(id,occurrence);return occurrence;
-    };
-    const plan=flatOccurrence(graph,captured,inputs.map(capture),issue,(at)=>{
-        if(at.kind!=='captured')return;
-        const source=sources.get(at.document.id),target=source&&owners.materialReference(source,at.pointer,'2.0');return target?capture(target):undefined;
-    },at=>{
-        if(at.kind!=='captured')return [];
-        const scope=owners.capturedSchema({resource:at.document.id,pointer:at.pointer});return scope?[{scope,context:owners.contextOf(scope)??graph}]:[];
-    },omitExamples,at=>at.kind==='captured'?key({resource:at.document.id,pointer:at.pointer}):at);
-    const exportFields=(plan:MigrationFlatPlan<MigrationOutputOccurrence>):MigrationFlatPlan=>({type:plan.type,fields:new Map<string,MigrationFlatValue>([...plan.fields].map(([name,field])=>{
-        if(field.kind==='captured'&&!field.fields?.size&&!field.names?.size&&!field.omitted?.size&&!field.members)
-            return [name,{source:{resource:field.document.id,pointer:field.pointer}}] as const;
-        return [name,{raw:migrationFlatValueJson(field)}] as const;
-    })),...(plan.items?{items:exportFields(plan.items)}:{})});
-    return plan?exportFields(plan):undefined;
 }
 
 class FlatRefusal extends Error {}

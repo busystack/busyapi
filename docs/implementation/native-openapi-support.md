@@ -69,7 +69,10 @@ cohort passes 1,070 Binary cases, 187 Parameter cases, 20 server-context cases,
 and 16 Media/operation/security cases. Its broader selected groups retain two
 mixed target-2 failures, one target-2 YAML comment failure, and six shared Swagger
 operation-context failures for modern targets. Those six reproduce the same
-problem packets against the prior source; they remain unresolved.
+problem packets against the prior source. A later frozen cohort fixes all six
+and passes the same 1,070 Binary cases. The fixes retain separate entry-context
+Parameter facts and relay namespace demand through already composed Schema
+occurrences. They add no graph construction or intermediate source repair.
 
 Fresh official four-worker assets pass six Core publication/HTTP cases and four
 worker-admission cases. Seven installed CLI journeys, comprising 29 steps,
@@ -88,22 +91,40 @@ the full counts and single-sample RSS/time observations remain in the measuremen
 record. Evidence is retained under `native-older-publication/` and
 `native-older-work/` in the diagnostics directory.
 
-Target-2 still uses staged source mutation, temporary owners, context reseeding
-and provenance composition. Its original Parameter, Header, Body, Response,
-Form, Security and Server-route consumers are being bound to the common compiler.
-Delete each superseded writer with its production cutover. Preserve actual
-language, resource, dynamic-reference, exact-number and annotation obligations.
-Target validity alone does not establish equivalent behavior.
+The current source routes every target through the original-input compiler.
+The old staged loop, temporary-owner and provenance modules, repair passes,
+family writers and alternate emission adapters are deleted. SourcePlan now
+serves refactoring only. Saved-configuration projections use exact values from
+the original document rather than editing and reparsing temporary documents.
+Language, resource, dynamic-reference, exact-number and annotation obligations
+remain. Target validity alone does not establish equivalent behavior.
 
-The staged checkpoint contains 6270 more lines across the four runtime source
-areas than `7cc6ab6`, including the Core CLI. Earlier three-area totals excluded
-the CLI. Superseded target-2 writers remain in this count; architectural recovery
-and net source reduction have not been established.
+This source cutover remains unqualified. Fresh isolated TypeScript checking and
+all 40 helpers pass. Both selected 20-case groups pass: named Parameter aliases
+and reusable media, including exact example bytes and cold consumers. The full
+Swagger-media group passes 128 of 170 cases and retains 42 failures across body
+example references, ignored Headers, same-family Swagger, common media, reusable
+Media/Path Items and projected Parameter aliases. No failure is waived. Earlier
+cohorts' missing-location and invalid declaration/literal failures are retained
+beside the corrected cohort.
+
+Separate configuration checks pass 81 registered cases and five private fidelity
+and multipart-projector controls. The original complete saved-multipart case
+fails before the projector on both its frozen baseline and configuration-only
+cohort; direct projector controls do not replace that gate. Generic cleanup
+passes nine paired byte/error controls and 31 registered refactoring/context
+cases. These are scoped results, not complete current application qualification.
+
+The four runtime areas now contain 118,631 lines: 6,408 fewer than `0bf8a5a` and
+138 fewer than the recorded Git baseline `7cc6ab6`. These totals include Core CLI
+and exclude tests/documentation. The user's historical archive counts use a
+separate baseline. Six obsolete production modules and their callers are gone;
+the small overall reduction alone does not establish architectural acceptance.
 
 ## Acceptance still required
 
-- Bind all supported conversion routes and remove their old coordinate repair,
-  preparation, reseeding and duplicate emission paths.
+- Qualify the single conversion path after the old coordinate repair,
+  preparation, reseeding and duplicate emission paths have been removed.
 - Qualify integrated behavior and demonstrate structural reduction after those
   deletions, including actual graph/parse counts, transmitted/copied bytes,
   memory and native input work on representative fixtures.

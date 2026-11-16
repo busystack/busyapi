@@ -1,18 +1,15 @@
-import {escape,SourceError,SourceDocument,RawJsonValue} from './document';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import type {SourceLocation,SourcePlan} from './source_plan';
-import type {MigrationIssue} from './migration_schema';
-import type {MigrationFieldPlan} from './migration_emission';
-import type {MigrationMediaOccurrence} from './migration_media_objects';
-import type {GraphScope,ReferenceGraph} from './reference_graph';
-import {BinaryUses,rawBinaryUse} from './migration_binary';
-import {runtimeMediaKind} from './runtime_media';
-import {runtimeBinaryMedia} from './runtime_binary';
-import {pointerFragment,schemaResourceContextIdentity} from './reference_graph';
-import {mediaTypes} from './media_types';
-import {decimal} from './exact_numbers';
-import {MigrationArrayBounds} from './migration_schema_arrays';
-import {capturedMigrationOccurrence,migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
+import { escape, SourceError, SourceDocument, RawJsonValue } from './document';
+import type { MigrationIssue } from './migration_schema';
+import type { MigrationMediaOccurrence } from './migration_media_objects';
+import type { GraphScope, ReferenceGraph } from './reference_graph';
+import { BinaryUses, rawBinaryUse } from './migration_binary';
+import { runtimeMediaKind } from './runtime_media';
+import { runtimeBinaryMedia } from './runtime_binary';
+import { schemaResourceContextIdentity } from './reference_graph';
+import { mediaTypes } from './media_types';
+import { decimal } from './exact_numbers';
+import { MigrationArrayBounds } from './migration_schema_arrays';
+import { capturedMigrationOccurrence, migrationValueOccurrence, type MigrationOutputOccurrence } from './migration_occurrences';
 
 /** OAS 3.0/3.1 apply Encoding only to request bodies. OAS 3.2 extends
  * applicable multipart encoding to other media occurrences. Content-Type in
@@ -41,65 +38,6 @@ export function inactiveMigrationHeader(graph:ReferenceGraph,header:GraphScope):
     if(marker>=0&&header.pointer.slice(marker+9).replaceAll('~1','/').replaceAll('~0','~').toLowerCase()==='content-type'&&
         graph.scopeAs(header.resource,header.pointer.slice(0,marker),'response'))return true;
     return inactiveEncodingHeader(graph,header);
-}
-
-type FormHeaderCapture=Readonly<{header:GraphScope;pointer:string;native:boolean;schemas:readonly GraphScope[]}>;
-
-/** Select the captured typed owners independently of their final placement. */
-function* formHeaderCaptures(graph:ReferenceGraph,owners:MigrationSchemaOwners,source:SourcePlan,scope:GraphScope,pointer:string):IterableIterator<FormHeaderCapture> {
-    const selected:GraphScope[]=[];let work=0;
-    const inspect=()=>{if(++work>50000)throw new SourceError('limit.migration.form-headers','Ignored Header ownership exceeds 50000 captured states');};
-    for(const header of graph.scopes.values()){
-        inspect();if(header.kind!=='header'||header.resource!==scope.resource||!header.pointer.startsWith(scope.pointer+'/content/'))continue;
-        const suffix=header.pointer.slice(scope.pointer.length),marker=suffix.indexOf('/encoding/');
-        if(marker<0||!/^\/encoding\/[^/]+\/headers\/[^/]+$/.test(suffix.slice(marker)))continue;
-        if(!inactiveEncodingHeader(graph,header))continue;
-        selected.push(header);
-    }
-    for(const header of selected){
-        const at=pointer+header.pointer.slice(scope.pointer.length);
-        if(!source.doc.dataNode(at)||!owners.materialLocations(header).some(value=>value.source===source&&value.location.pointer===at))continue;
-        const native=graph.references.some(reference=>{inspect();return reference.kind==='header'&&reference.resolution==='resolved'&&reference.targetResource===header.resource&&reference.targetPointer===header.pointer;});
-        const schemas=native?[]:[...graph.scopesFor('schema')].filter(schema=>{inspect();return schema.resource===header.resource&&schema.pointer.startsWith(header.pointer+'/');});
-        yield {header,pointer:at,native,schemas:schemas.filter(schema=>!schemas.some(parent=>{inspect();return parent!==schema&&schema.pointer.startsWith(parent.pointer+'/');}))};
-    }
-}
-
-/** Actual consumers keep a final standard Header/Schema occurrence; the
- * inactive Encoding itself is retained as opaque, unchanged source history. */
-export function planRetainFormHeaderOwners(graph:ReferenceGraph,owners:MigrationSchemaOwners,source:SourcePlan,scope:GraphScope,pointer:string):readonly MigrationFieldPlan[] {
-    const plans:MigrationFieldPlan[]=[];
-    for(const {header,pointer:at,native,schemas}of formHeaderCaptures(graph,owners,source,scope,pointer)){
-        if(native)plans.push({kind:'preserve',source:{resource:source.doc.id,pointer:at},scope:header,
-            context:owners.contextOf(header)??graph,layout:'response-header',label:'form_ignored_header'});
-        else for(const schema of schemas){
-            const child=at+schema.pointer.slice(header.pointer.length);
-            if(source.doc.dataNode(child))plans.push({kind:'preserve',source:{resource:source.doc.id,pointer:child},scope:schema,
-                context:owners.contextOf(schema)??graph,layout:'array-item',label:'form_ignored_header_schema'});
-        }
-    }
-    return Object.freeze(plans);
-}
-
-/** Remaining flat Swagger consumers still use the shared captured selection. */
-export function retainFormHeaderOwners(graph:ReferenceGraph,owners:MigrationSchemaOwners,source:SourcePlan,scope:GraphScope,pointer:string):void {
-    for(const {header,pointer:at,native,schemas}of formHeaderCaptures(graph,owners,source,scope,pointer)){
-        if(native){
-            const location=owners.move(header,source,at,'form_ignored_header',{context:owners.contextOf(header)??graph,layout:'response-header'});
-            source.set(at,{$ref:location.resource+pointerFragment(location.pointer)});
-        }else{
-            for(const schema of schemas){
-                const child=at+schema.pointer.slice(header.pointer.length);
-                if(!source.doc.dataNode(child))continue;
-                const retained=owners.move(schema,source,child,'form_ignored_header_schema',{context:owners.contextOf(schema)??graph,layout:'array-item'});
-                source.set(child,{$ref:owners.reference(retained,'2.0')});
-            }
-            for(const suffix of ['', '/$ref']){
-                const key=header.pointer+suffix,locations=header.resource===source.original.id?source.origins.get(key):source.foreignOrigins.get(header.resource+'#'+key);
-                locations?.delete(at+suffix);
-            }
-        }
-    }
 }
 
 /** Compare intended Swagger Schema programs. References name actual output
@@ -207,21 +145,6 @@ export function mediaSchemaOccurrenceIdentity(at:MigrationOutputOccurrence,rawIn
     return mediaSchemaProgram(at,()=>undefined,at=>at,rawInstance,omitBodyExamples);
 }
 
-/** Temporary staged admission only; both callers use the intended-membership
- * proof, and the final compiler never resolves a physical output URI. */
-export function mediaSchemaIdentity(source:SourcePlan,pointer:string,sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,rawInstance=false,omitBodyExamples=false):string|undefined {
-    const captures=new Map<string,MigrationOutputOccurrence>();
-    const key=(at:SourceLocation)=>JSON.stringify([at.resource,at.pointer]);
-    const capture=(at:SourceLocation)=>{const id=key(at),known=captures.get(id);if(known)return known;
-        const source=sources.get(at.resource);if(!source)return;
-        const value=capturedMigrationOccurrence(source.doc,at.pointer);captures.set(id,value);return value;};
-    const fixed=(at:MigrationOutputOccurrence)=>{
-        if(at.kind!=='captured')return;const source=sources.get(at.document.id),target=source&&owners.materialReference(source,at.pointer,'2.0');return target?capture(target):undefined;
-    };
-    return mediaSchemaProgram(capture({resource:source.doc.id,pointer})!,fixed,
-        at=>at.kind==='captured'?key({resource:at.document.id,pointer:at.pointer}):at,rawInstance,omitBodyExamples);
-}
-
 /** Swagger has a single schema per body/response. Each candidate must match
  * every captured media's applicable raw or ordinary instance domain. */
 function commonSchema(media:readonly string[],raw:readonly boolean[],identity:(index:number,raw:boolean)=>string|undefined):number|undefined {
@@ -248,19 +171,6 @@ export function commonMediaSchemaOccurrence(graph:ReferenceGraph,scope:GraphScop
     return commonSchema(media.map(at=>at.mediaType),mediaRawDomains(graph,scope,media),
         (index,raw)=>mediaSchemaOccurrenceIdentity(media[index].schema??migrationValueOccurrence({}),raw));
 }
-export function commonMediaSchema(graph:ReferenceGraph,sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,
-    source:SourcePlan,pointer:string,scope:GraphScope,media:readonly string[]):string|undefined {
-    const raw=mediaRawDomains(graph,scope,media.map(mediaType=>({mediaType}))),at=(name:string)=>pointer+'/content/'+escape(name)+'/schema';
-    for(const name of media)if(!source.doc.dataNode(at(name)))source.set(at(name),{});
-    const selected=commonSchema(media,raw,(index,raw)=>mediaSchemaIdentity(source,at(media[index]),sources,owners,raw));
-    return selected===undefined?undefined:media[selected];
-}
-
-export type MigrationFormObject=Readonly<{
-    scope:GraphScope;
-    required:ReadonlySet<string>;
-    fields:ReadonlyMap<string,Readonly<{scope:GraphScope;inputs:readonly SourceLocation[]}>>;
-}>;
 
 /** Qualify a finite object conjunction without constructing another schema.
  * Every field keeps its captured conjunction inputs and typed owner. */
@@ -342,25 +252,4 @@ export function planFormObjectOccurrence(graph:ReferenceGraph,scope:GraphScope,i
         }
     };
     return formObject(graph,scope,input,issue,scopeOf,()=>undefined,at=>at,omitBodyExamples);
-}
-
-/** Temporary converted-source admission. The field/object proof is shared
- * with the final occurrence route and disappears with this last caller. */
-export function planFormObject(graph:ReferenceGraph,sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,
-    source:SourcePlan,pointer:string,scope:GraphScope,issue:MigrationIssue,schemaScope?:GraphScope,omitBodyExamples=false):MigrationFormObject|undefined {
-    const original=owners.capturedSchema({resource:source.doc.id,pointer})??schemaScope;
-    if(!original){issue(scope,'migration.form.schema-owner','The form object has no captured Schema Object binding','source-incomplete');return;}
-    const cache=new Map<string,MigrationOutputOccurrence>(),key=(at:SourceLocation)=>JSON.stringify([at.resource,at.pointer]);
-    const capture=(at:SourceLocation):MigrationOutputOccurrence=>{const id=key(at),known=cache.get(id);if(known)return known;
-        const value=capturedMigrationOccurrence(sources.get(at.resource)!.doc,at.pointer);cache.set(id,value);return value;};
-    const fixed=(at:MigrationOutputOccurrence)=>{
-        if(at.kind!=='captured')return;const source=sources.get(at.document.id),target=source&&owners.materialReference(source,at.pointer,'2.0');return target?capture(target):undefined;
-    };
-    const scopeOf=(at:MigrationOutputOccurrence)=>at.kind==='captured'?(owners.capturedSchema({resource:at.document.id,pointer:at.pointer})??
-        (at.document===source.doc&&at.pointer===pointer?original:graph.scopeAs(at.document.id,at.pointer,'schema'))):undefined;
-    const result=formObject(graph,original,capture({resource:source.doc.id,pointer}),issue,scopeOf,fixed,at=>at.kind==='captured'?key({resource:at.document.id,pointer:at.pointer}):at,omitBodyExamples);
-    if(!result)return;
-    return {scope:result.scope,required:result.required,fields:new Map([...result.fields].map(([name,field])=>[name,{scope:field.scope,inputs:field.inputs.map(at=>{
-        if(at.kind!=='captured')throw new SourceError('migration.form.capture','A material form field lost its captured input');return {resource:at.document.id,pointer:at.pointer};
-    })}]))};
 }

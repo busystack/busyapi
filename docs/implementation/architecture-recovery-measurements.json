@@ -1555,5 +1555,90 @@
     ],
     "method": "One cold process per 1/64-operation JSON/YAML before/after fixture. Returned dataJson UTF-16 bytes are projection counts, not physical-copy or IPC claims. One time/RSS sample per row is an observation, not a statistical latency result.",
     "fullReceipt": "build/diagnostics/architecture-20261115/native-older-work/result.json"
+  },
+  "singleConverterCutover": {
+    "scope": "Current single conversion path after staged adapter deletion; runtime source footprint only, qualification incomplete",
+    "baselineCommit": "7cc6ab6",
+    "previousCommit": "0bf8a5a6ec1d405c092671cd21e7317cf3c589af",
+    "baseline": {
+      "lib/": 41825,
+      "packages/busyapi_core/lib/": 34656,
+      "tools/contract_engine/src/": 40705,
+      "packages/busyapi_core/bin/": 1583
+    },
+    "previous": {
+      "lib/": 42100,
+      "packages/busyapi_core/lib/": 34817,
+      "tools/contract_engine/src/": 46507,
+      "packages/busyapi_core/bin/": 1615
+    },
+    "candidate": {
+      "lib/": 42100,
+      "packages/busyapi_core/lib/": 34817,
+      "tools/contract_engine/src/": 40099,
+      "packages/busyapi_core/bin/": 1615
+    },
+    "totals": {
+      "baseline": 118769,
+      "previous": 125039,
+      "candidate": 118631
+    },
+    "runtimeSourceIdentity": "562464251a7c8b08f8fe0fe79b84ff04d83ce4710035e3fc3de45db93a47606c",
+    "engineCohort": {
+      "directory": "/tmp/busyapi-final-occurrence-review-8nu8z4ba",
+      "identity": "cbab163eb80b81e6124959a35666acb172f813f628e1f350ffd82059609c0d48"
+    },
+    "qualificationComplete": false,
+    "engineSourceGuard": {
+      "checkedFiles": 233,
+      "changed": []
+    },
+    "deletedModules": [
+      "migration_binary_containers.ts",
+      "migration_binary_uses.ts",
+      "migration_identity.ts",
+      "migration_owner_references.ts",
+      "migration_schema_owners.ts",
+      "migration_schema_uses.ts"
+    ],
+    "engineChecks": {
+      "wholeTypecheckExitCode": 0,
+      "freshPrivateHelpers": 40,
+      "namedParameterCases": {
+        "pass": 20,
+        "fail": 0
+      },
+      "reusableMediaCases": {
+        "pass": 20,
+        "fail": 0
+      },
+      "fullSwaggerMedia": {
+        "pass": 128,
+        "fail": 42,
+        "cases": 170,
+        "waived": false
+      }
+    },
+    "scopedConfigChecks": {
+      "identity": "b230428792c367914c53e3ac5cce75dcacb32cdaee90b810a5cd74a00e13fa9a",
+      "registeredPass": 81,
+      "privateControlsPass": 5,
+      "wholeTypecheckExitCode": 0,
+      "sourceHelperBaselineGuards": true,
+      "fullConverterMultipartFailure": "Retained unchanged baseline and config-only cohort fail before projector at migration.encoding.itemEncoding; direct2 projector controls pass, not a full-conversion waiver."
+    },
+    "scopedRefactoringChecks": {
+      "pairedByteErrorControlsPass": 9,
+      "registeredPass": 31,
+      "sourceFixtureGuards": true,
+      "scope": "Prior qualified converter with only five generic/emission cleanup files, not current conversion qualification"
+    },
+    "remaining": [
+      "Fix and qualify actual retained conversion failures",
+      "Fresh official four-worker/Core/CLI publication and cold reopening",
+      "Integrated Engine/Dart/Flutter qualification",
+      "Unchanged native input/save/history/reopen journey"
+    ],
+    "diagnostics": "build/diagnostics/architecture-20261115/single-converter-cutover/"
   }
 }

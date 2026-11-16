@@ -1,14 +1,12 @@
-import {compare,decimal} from './exact_numbers';
-import {MigrationSchemaProofs,migrationExactValueIdentity} from './migration_schema_proofs';
-import {FiniteMigrationDomain} from './migration_finite_domain';
-import {SourceDocument,RawJsonValue} from './document';
-import {migrationReferenceOccurrence,migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
-import {constantSchemaAssertion} from './schema_constant_assertions';
-import type {GraphScope,ReferenceGraph} from './reference_graph';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import type {SourcePlan} from './source_plan';
-import type {MigrationArrayBounds} from './migration_schema_arrays';
-import {schemaStringComplement} from './migration_schema_string_complements';
+import { compare, decimal } from './exact_numbers';
+import { MigrationSchemaProofs, migrationExactValueIdentity } from './migration_schema_proofs';
+import { FiniteMigrationDomain } from './migration_finite_domain';
+import { SourceDocument, RawJsonValue } from './document';
+import { migrationReferenceOccurrence, migrationValueOccurrence, type MigrationOutputOccurrence } from './migration_occurrences';
+import { constantSchemaAssertion } from './schema_constant_assertions';
+import type { GraphScope, ReferenceGraph } from './reference_graph';
+import type { MigrationArrayBounds } from './migration_schema_arrays';
+import { schemaStringComplement } from './migration_schema_string_complements';
 
 /** Original containment/count proof, shared by final output and the legacy
  * adapter. No physical output owner contributes to this decision. */
@@ -136,77 +134,4 @@ export function migrationSchemaContainsOutput(graph:ReferenceGraph,scope:GraphSc
     if(limits.size)conjunctions.unshift(mapping(limits));
     return Object.freeze({omitted:new Set(['contains','minContains','maxContains']),conjunctions:Object.freeze(conjunctions),preserved:Object.freeze([contains]),
         replacement:Object.freeze({context:graph,application:scope,scope:contains,proof:Object.freeze({kind:'contains-count',result:plan})})});
-}
-
-/** Transitional staged adapter. Removed when its remaining family consumer
- * uses migrationSchemaContainsOutput. */
-export function migrateSchemaContains(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan,pointer:string,target:string,
-    owners:MigrationSchemaOwners,bounds:MigrationArrayBounds):boolean {
-    const at=source.current(scope.pointer+'/contains',scope.resource);
-    if(at!==pointer+'/contains'||!source.doc.dataNode(at)||graph.hasOverlappingScope(scope.resource,scope.pointer)||
-        graph.literalContainer(scope.resource,scope.pointer)!==undefined)return false;
-    const plan=containsPlan(graph,scope,target,bounds);if(!plan)return false;
-    const {contains,minimum,upper,zero,one,noMatches,impossible,allMatch,noneMatch,unconstrained,complement,finiteMatches}=plan;
-    // An unevaluated selection must be projected from the captured annotation
-    // graph before containment changes target items coverage.
-    if(source.doc.dataNode(pointer+'/unevaluatedItems'))return false;
-    const owner=owners.move(contains,source,at,'contains',{context:graph,layout:'array-item'}),reference={$ref:owners.reference(owner,target)};
-    const append=(assertion:unknown)=>{
-        const collection=pointer+'/allOf';owners.admit(source,3);
-        if(!source.doc.dataNode(collection))source.set(collection,[]);
-        const branch=collection+'/'+source.doc.dataNode(collection)!.children.size;
-        source.set(branch,assertion);source.presentationChanges.push(branch);
-    };
-    const bound=(field:string,raw:string,upper:boolean)=>{
-        const existing=source.doc.dataNode(pointer+'/'+field),order=existing?compare(decimal(raw),decimal(source.doc.dataJson(pointer+'/'+field))):undefined;
-        if(order===undefined||(upper?order<0:order>0)){owners.admit(source);source.exact(pointer+'/'+field,raw);}
-    };
-    if(impossible||noneMatch&&!zero){bound('minItems','1',false);bound('maxItems','0',true);}
-    else if(allMatch){
-        bound('minItems',minimum,false);if(upper!==undefined)bound('maxItems',upper,true);
-        append({items:reference});
-    }else if(finiteMatches!==undefined){
-        // uniqueItems turns each value in a proven finite predicate domain
-        // into one possible match. Boolean presence combinations preserve the
-        // exact count for arrays of arbitrary length and unrelated item values.
-        // Candidate values need not themselves satisfy C: each test intersects
-        // its exact literal with the original predicate under not.
-        const alternatives:unknown[]=[];
-        for(let mask=0;mask<2**finiteMatches.length;mask++){
-            let count=0;for(let index=0;index<finiteMatches.length;index++)if(mask&(1<<index))count++;
-            if(compare(decimal(String(count)),decimal(minimum))<0||upper!==undefined&&compare(decimal(String(count)),decimal(upper))>0)continue;
-            alternatives.push(finiteMatches.length?{allOf:finiteMatches.map((_,index)=>{
-                const predicate={not:{type:'array',items:{not:{allOf:[reference,{enum:[null]}]}}}};
-                return mask&(1<<index)?predicate:{not:predicate};
-            })}:{});
-        }
-        // Exact CST literals must never round through JSON.parse. Install the
-        // raw enum operands after constructing the generated branch below.
-        const collection=pointer+'/allOf';owners.admit(source,3);if(!source.doc.dataNode(collection))source.set(collection,[]);
-        const branch=collection+'/'+source.doc.dataNode(collection)!.children.size;
-        source.set(branch,{anyOf:[{not:{type:'array',items:{}}},...(alternatives.length?[{anyOf:alternatives}]:[])]});
-        let choice=0;
-        for(let mask=0;mask<2**finiteMatches.length;mask++){
-            let count=0;for(let index=0;index<finiteMatches.length;index++)if(mask&(1<<index))count++;
-            if(compare(decimal(String(count)),decimal(minimum))<0||upper!==undefined&&compare(decimal(String(count)),decimal(upper))>0)continue;
-            finiteMatches.forEach((raw,index)=>{
-                owners.admit(source);source.exact(branch+'/anyOf/1/anyOf/'+choice+'/allOf/'+index+
-                    (mask&(1<<index)?'':'/not')+'/not/items/not/allOf/1/enum','['+raw+']');
-            });choice++;
-        }
-        source.presentationChanges.push(branch);append({items:{anyOf:[reference,{not:reference}]}});
-    }else if(!noneMatch&&!(target==='2.0'&&unconstrained)){
-        if(noMatches)append({items:complement??{not:reference}});
-        else {
-            if(one)append({not:{type:'array',items:{not:reference}}});
-            // A tautology with disjoint choices preserves C's successful
-            // annotations even when minContains is zero. Count tests above
-            // suppress their own metadata through not.
-            append({items:{anyOf:[reference,{not:reference}]}});
-        }
-    }
-    for(const field of ['minContains','maxContains'])if(source.doc.dataNode(pointer+'/'+field)){
-        owners.admit(source);source.remove(pointer+'/'+field,true,true,true);
-    }
-    return true;
 }

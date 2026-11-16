@@ -1,6 +1,6 @@
 import {CapturedExampleResources} from './external_examples';
 import {SourceDocument,SourceError,limits} from './document';
-import {ReferenceGraph,planningOccurrences,type PlanningOccurrence,type GraphTarget} from './reference_graph';
+import {ReferenceGraph,type GraphTarget} from './reference_graph';
 import {specificationDeclaration} from './specification';
 
 export type Resource = {
@@ -20,7 +20,7 @@ const byResource=new Map<string,Map<string,ParsedResource>>();
 const recent=new Map<ParsedResource,true>();
 let parsedCost=0;
 type CapturedResource=Readonly<Omit<Resource,'aliases'>&{aliases?:readonly string[]}>;
-type GraphCapture=Readonly<{root:string;resources:readonly CapturedResource[];occurrences?:readonly Readonly<GraphTarget>[];[planningOccurrences]?:ReadonlyMap<string,readonly PlanningOccurrence[]>}>;
+type GraphCapture=Readonly<{root:string;resources:readonly CapturedResource[];occurrences?:readonly Readonly<GraphTarget>[]}>;
 // The capture belongs to its graph, including across separately bundled
 // first-party helpers. JSON transport cannot construct symbol properties.
 const ownedGraphCapture=Symbol.for('busyapi-owned-graph-capture');
@@ -39,7 +39,7 @@ function plainArray(value:any,maximum:number):value is any[] {
 function canonicalCapture(input:any):boolean {
     if(!input||typeof input!=='object'||![Object.prototype,null].includes(Object.getPrototypeOf(input))||
         !dataProperty(input,'root')||!dataProperty(input,'resources')||typeof input.root!=='string'||input.root.length>16384||!plainArray(input.resources,limits.resources)||
-        'occurrences' in input||planningOccurrences in input)return false;
+        'occurrences' in input)return false;
     const ids=new Set<string>();
     return input.resources.every((resource:any)=>{
         if(!resource||typeof resource!=='object'||![Object.prototype,null].includes(Object.getPrototypeOf(resource))||
@@ -68,8 +68,7 @@ export function graphInput(graph:ReferenceGraph,root=graph.root):GraphCapture {
     const captured=(graph as ReferenceGraph&{[ownedGraphCapture]?:GraphCapture})[ownedGraphCapture];
     if(!captured)throw new SourceError('capture.graph','The graph has no owned source capture');
     if(root===captured.root)return captured;
-    const contexts=captured[planningOccurrences],planning=contexts?.get(captured.root);
-    return Object.freeze({...captured,root,...(planning?{[planningOccurrences]:new Map([...contexts!,[root,planning]])}:{})});
+    return Object.freeze({...captured,root});
 }
 export function parseResource(resource:Resource):SourceDocument {
     const previous=byResource.get(resource.id)?.get(resource.text);
@@ -103,12 +102,10 @@ export function createGraph(input: any,intent:'ordinary'|'planner'='planner') {
     const declaration = specificationDeclaration(root.root.value);
     if (declaration.status !== 'supported') throw new SourceError(declaration.code, declaration.message, root.dataNode(declaration.pointer)?.range);
     const family = declaration.specification.family;
-    const contexts=input[planningOccurrences] as ReadonlyMap<string,readonly PlanningOccurrence[]>|undefined,planning=contexts?.get(input.root);
-    const graph=ReferenceGraph.capture(docs, input.root, family, new Map(input.resources.map((r: Resource) => [r.id, r.aliases ?? []])), input.occurrences,planning);
+    const graph=ReferenceGraph.capture(docs, input.root, family, new Map(input.resources.map((r: Resource) => [r.id, r.aliases ?? []])), input.occurrences);
     const resources=Object.freeze((input.resources as Resource[]).map(resource=>Object.freeze({...resource,...(resource.aliases?{aliases:Object.freeze([...resource.aliases])}:{} )})));
-    const interpretations=contexts&&new Map([...contexts].map(([root,values])=>[root,Object.freeze(values.map(({resource,pointer,kind,family,dialect,expectedBase,metadataOnly})=>Object.freeze({resource,pointer,kind,family,dialect,...(expectedBase===undefined?{}:{expectedBase}),...(metadataOnly?{metadataOnly}:{} )})))] as const));
     const occurrences=input.occurrences&&Object.freeze((input.occurrences as GraphTarget[]).map(({resource,pointer,kind})=>Object.freeze({resource,pointer,kind})));
-    Object.defineProperty(graph,ownedGraphCapture,{value:Object.freeze({root:input.root,resources,...(occurrences?{occurrences}:{}),...(interpretations?{[planningOccurrences]:interpretations}:{})})});
+    Object.defineProperty(graph,ownedGraphCapture,{value:Object.freeze({root:input.root,resources,...(occurrences?{occurrences}:{})})});
     if(reusable){
         let cost=resources.reduce((sum,resource)=>sum+(resource.id.length+resource.text.length)*6+(resource.identity?.length??0)*2+(resource.aliases??[]).reduce((size,alias)=>size+alias.length*2,0)+docs.get(resource.id)!.nodes.size*768,0);
         for(const scope of graph.interpretedScopes())cost+=768+(scope.resource.length+scope.pointer.length)*2;

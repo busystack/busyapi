@@ -1,12 +1,13 @@
-import {SourceError} from './document';
-import {schemaResourceContextIdentity,supportedSchemaDialect,type GraphScope,type ReferenceGraph} from './reference_graph';
-import {sourceValueIdentity,type SourcePlan,type SourceLocation} from './source_plan';
-import type {MigrationSchemaOwners,MigrationApplicationKind} from './migration_schema_owners';
-import {MigrationSchemaProofs,migrationExactValueIdentity,type SchemaGuardAssumptions} from './migration_schema_proofs';
-import {restrictedBooleanSchema} from './migration_schema_values';
-import {MigrationPropertyPresence} from './migration_property_presence';
-import {constantSchemaAssertion} from './schema_constant_assertions';
-import {decimal} from './exact_numbers';
+
+import { schemaResourceContextIdentity, supportedSchemaDialect, type GraphScope, type ReferenceGraph } from './reference_graph';
+import { sourceValueIdentity } from './source_plan';
+import { MigrationSchemaProofs, migrationExactValueIdentity, type SchemaGuardAssumptions } from './migration_schema_proofs';
+import { restrictedBooleanSchema } from './migration_schema_values';
+import { MigrationPropertyPresence } from './migration_property_presence';
+import { constantSchemaAssertion } from './schema_constant_assertions';
+import { decimal } from './exact_numbers';
+
+type MigrationApplicationKind='condition'|'dependency'|'allOf'|'anyOf'|'oneOf';
 
 export type ConditionPlan=Readonly<{selected?:'then'|'else'|'both';assertCondition?:boolean;complement?:Record<string,unknown>;
     exactComplement?:Readonly<{field:string;raw:string}>;erase?:boolean;
@@ -397,102 +398,4 @@ export function guardProjectionScopes(graph:ReferenceGraph,projection:GuardProje
         for(const application of plan.applications)for(const part of application.parts)collect(part);
     };
     collect(projection);return [...scopes.values()];
-}
-
-/** The allocator owns both the stable use and each assertion variant. Delay
- * copying until every captured body has undergone ordinary vocabulary lowering,
- * including external bodies whose lexical coordinates sort after the consumer. */
-export function deferGuardProjection(graph:ReferenceGraph,plan:GuardProjection,target:string,owners:MigrationSchemaOwners,
-    sources:ReadonlyMap<string,SourcePlan>,defer:(projection:()=>void)=>void):SourceLocation {
-    const slot=owners.reserveSchema(plan.scope,'guard_projection_use');owners.admit(slot.source);slot.source.set(slot.location.pointer,{});
-    defer(()=>{
-        const project=(plan:GuardProjection):SourceLocation=>{
-            const range=graph.docs.get(plan.scope.resource)!.dataNode(plan.scope.pointer)!.range;
-            if(plan.terminal){
-                const slot=owners.reserveSchema(plan.scope,'guard_terminal');owners.admit(slot.source);slot.source.set(slot.location.pointer,plan.terminal);
-                return slot.location;
-            }
-            const material=owners.uniqueLocation(plan.scope),input=material.source,current=material.location.pointer;
-            const suffix=(original:string)=>{
-                const locations=plan.scope.resource===input.original.id?input.origins.get(original):input.foreignOrigins.get(plan.scope.resource+'#'+original);
-                const fields=[...locations??[]].filter(field=>field===current||field.startsWith(current+'/'));
-                if(fields.length!==1)
-                    throw new SourceError('migration.schema.guard-owner','A guarded field has no unique local planning owner',range,'unsupported',{...plan.scope,range});
-                return fields[0].slice(current.length);
-            };
-            const finite=plan.finite.map(value=>({...value,suffix:suffix(value.field)}));
-            const removed=plan.removed.map(suffix),types=plan.types.map(value=>({...value,suffix:suffix(value.field)})),
-                forbidden=plan.forbidden.map(value=>({...value,suffix:suffix(value.scope.pointer)})),
-                discarded=plan.discarded.map(value=>({...value,suffix:suffix(value.scope.pointer)}));
-            const inert=new Set(plan.inert.flatMap(original=>{
-                const locations=plan.scope.resource===input.original.id?input.origins.get(original):input.foreignOrigins.get(plan.scope.resource+'#'+original);
-                return [...locations??[]].filter(field=>field.startsWith(current+'/'));
-            }));
-            for(const value of finite)inert.add(current+value.suffix);
-            const compatible=(pointer:string):boolean=>{
-                const value=input.doc.dataNode(pointer)?.value;
-                if(!value||typeof value!=='object'||Array.isArray(value))return false;
-                if(['enum','const','not','anyOf','oneOf'].some(field=>Object.hasOwn(value,field)&&!inert.has(pointer+'/'+field)))return false;
-                return (value.allOf??[]).every((_:unknown,index:number)=>compatible(pointer+'/allOf/'+index));
-            };
-            if(!compatible(current))throw new SourceError('migration.proof.guard-lowering',
-                'This guarded body acquired a logical or finite-domain representation that needs a further applicability proof before projection',
-                range,'unsupported',{...plan.scope,range});
-            const projected=plan.references.map(reference=>({field:reference.field,target:project(reference.target)}));
-            const applications=plan.applications.map(application=>{
-                if(owners.applicationRetired(application.scope,application.kind))return;
-                const origin=owners.applicationUse(application.scope,application.kind);
-                if(!origin){
-                    if(application.parts.length||application.literal)
-                        throw new SourceError('migration.schema.guard-application','A nontrivial projected applicator lost its captured material owner',range,'unsupported',{...plan.scope,range});
-                    // The ordinary preparation pass proved this entire
-                    // annotation-free effect inert and already retired it.
-                    return;
-                }
-                // Locate before copying: the neutral use alone owns this
-                // synthetic reference origin. Replacement retires its copy.
-                const use=owners.uniqueLocation(origin);
-                if(use.source!==input||!use.location.pointer.startsWith(current+'/'))
-                    throw new SourceError('migration.schema.guard-application','A guarded applicator escaped its captured containing schema',range,'unsupported',{...plan.scope,range});
-                const parts=application.parts.map(project),effect=owners.reserveSchema(application.scope,'composed_guard');
-                owners.admit(effect.source,3);effect.source.set(effect.location.pointer,{allOf:parts.map(part=>({$ref:owners.reference(part,target)}))});
-                if(application.literal){
-                    const at=effect.location.pointer+'/allOf/'+parts.length;
-                    effect.source.set(at,application.literal.value);
-                    const exact=application.literal.exact;
-                    if(exact)effect.source.exact(at+'/'+exact.field,exact.raw);
-                }
-                if(!parts.length&&!application.literal)effect.source.set(effect.location.pointer,{});
-                return {origin,target:effect.location};
-            });
-            const variant=owners.assertionVariant(graph,plan.scope,input,current,'guard_projection',target,[...removed,...finite.map(value=>value.suffix)]),output=sources.get(variant.resource)!;
-            for(const value of types){owners.admit(output);output.set(variant.pointer+value.suffix,value.value);}
-            const strip=(pointer:string,domain:string)=>{
-                for(const field of schemaGuardDomainFields[domain])if(output.doc.dataNode(pointer+'/'+field)){
-                    owners.admit(output);output.remove(pointer+'/'+field,true,true,true);
-                }
-                for(const index of [...output.doc.dataNode(pointer+'/allOf')?.children.keys()??[]])strip(pointer+'/allOf/'+index,domain);
-            };
-            const stripped=new Set<string>();
-            for(const value of discarded){
-                const id=JSON.stringify([value.suffix,value.domain]);if(stripped.has(id))continue;stripped.add(id);
-                strip(variant.pointer+value.suffix,value.domain);
-            }
-            for(const value of forbidden){
-                const collection=variant.pointer+value.suffix+'/allOf';owners.admit(output,2);
-                if(!output.doc.dataNode(collection))output.set(collection,[]);
-                output.set(collection+'/'+output.doc.dataNode(collection).children.size,{properties:{[value.name]:restrictedBooleanSchema(false,target)}});
-            }
-            for(const value of finite){
-                const collection=variant.pointer+'/allOf';owners.admit(output,2);
-                if(!output.doc.dataNode(collection))output.set(collection,[]);
-                output.exact(collection+'/'+output.doc.dataNode(collection).children.size,value.raw);
-            }
-            for(const reference of projected)owners.replaceAssertionReference(variant,{resource:plan.scope.resource,pointer:reference.field},reference.target,target);
-            for(const application of applications)if(application)owners.replaceAssertionReference(variant,application.origin,application.target,target);
-            return variant;
-        };
-        const variant=project(plan);owners.admit(slot.source);slot.source.set(slot.location.pointer,{$ref:owners.reference(variant,target)});
-    });
-    return slot.location;
 }

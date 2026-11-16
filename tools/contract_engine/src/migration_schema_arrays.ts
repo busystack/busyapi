@@ -1,13 +1,11 @@
-import {compare,decimal} from './exact_numbers';
-import {RawJsonValue,SourceError} from './document';
-import {projectSchemaReference} from './schema_reference_projection';
-import type {GraphScope,GraphReference,ReferenceGraph} from './reference_graph';
-import type {SourcePlan} from './source_plan';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import {constantSchemaAssertion} from './schema_constant_assertions';
-import {migrationUnevaluatedMapping} from './migration_schema_unevaluated';
-import {modernFamily} from './specification';
-import {migrationReferenceOccurrence,migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
+import { compare, decimal } from './exact_numbers';
+import { RawJsonValue, SourceError } from './document';
+import { projectSchemaReference } from './schema_reference_projection';
+import type { GraphScope, ReferenceGraph } from './reference_graph';
+import { constantSchemaAssertion } from './schema_constant_assertions';
+import { migrationUnevaluatedMapping } from './migration_schema_unevaluated';
+import { modernFamily } from './specification';
+import { migrationReferenceOccurrence, migrationValueOccurrence, type MigrationOutputOccurrence } from './migration_occurrences';
 
 const identity=(scope:GraphScope)=>JSON.stringify([scope.resource,scope.pointer]);
 const matchesAll=(schema:unknown)=>schema===true||schema!==null&&typeof schema==='object'&&!Array.isArray(schema)&&Object.keys(schema).length===0;
@@ -148,31 +146,6 @@ export function migrationConstantContainsOutput(graph:ReferenceGraph,scope:Graph
             proof:Object.freeze({kind:'constant-contains-items-covered' as const,result:plan})})]:[])});
 }
 
-/** Core 10.3.1.3 / Validation 6.4.4–6.4.5: a true contains schema matches
- * every array item, a false schema matches none. Counts become ordinary array
- * bounds; absent contains makes both count keywords inactive. Other instance
- * types remain unaffected, including when no array can satisfy the counts. */
-export function migrateConstantContains(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan,
-    pointer:string,owners:MigrationSchemaOwners,references:readonly GraphReference[]=graph.references):void {
-    const plan=constantContainsPlan(graph,scope);if(!plan)return;
-    const bound=(field:string,raw:string,upper:boolean)=>{
-        const at=pointer+'/'+field,existing=source.doc.dataNode(at);
-        if(strongerBound(raw,existing?source.doc.dataJson(at):undefined,upper)){
-            owners.admit(source);source.exact(at,raw);
-        }
-    };
-    const retire=(field:string)=>{
-        const original=scope.pointer+'/'+field,at=source.current(original,scope.resource);
-        if(at===undefined)return;
-        const referenced=owners.hasConsumers({resource:scope.resource,pointer:original},references);
-        if(referenced)owners.move({resource:scope.resource,pointer:original},source,at,field,{context:owners.contextOf(scope)??graph,layout:'array-item'});
-        else {owners.admit(source);source.remove(at,true,true,true);}
-    };
-    for(const limit of plan.limits)bound(limit.field,limit.raw,limit.field==='maxItems');
-    for(const field of plan.omitted)if(field==='contains'||field==='unevaluatedItems')retire(field);
-        else if(source.doc.dataNode(pointer+'/'+field)){owners.admit(source);source.remove(pointer+'/'+field,true,true,true);}
-}
-
 function arrayAlternativesPlan(graph:ReferenceGraph,scope:GraphScope){
     const doc=graph.docs.get(scope.resource)!,value=doc.dataNode(scope.pointer)?.value;
     if(graph.referenceObject(value,scope)||!Array.isArray(value?.anyOf)||!value.anyOf.length)return;
@@ -207,34 +180,4 @@ export function migrationArrayAlternativesOutput(graph:ReferenceGraph,scope:Grap
         conjunctions:Object.freeze([migrationReferenceOccurrence(schema(selected))]),preserved:plan.choices,
         replacement:Object.freeze({context:graph,application:scope,scope:selected,
             proof:Object.freeze({kind:'array-upper-alternatives' as const,result:plan})})});
-}
-
-/** A disjunction of pure upper array bounds is its least restrictive bound;
- * non-arrays satisfy every such branch. Boolean branches have no annotations.
- * Retain independently referenced choices through the common owner allocator,
- * and never apply this reduction to a branch carrying other assertions or
- * annotations. This is a finite dominance proof, not schema satisfiability. */
-export function migrateArrayAlternatives(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan,
-    pointer:string,owners:MigrationSchemaOwners,references:readonly GraphReference[]=graph.references):void {
-    const plan=arrayAlternativesPlan(graph,scope);if(!plan)return;
-    // A contextual conditional proof can already have isolated this effect.
-    // Its retained branch owners must not be interpreted as a second use.
-    if(source.current(scope.pointer+'/anyOf',scope.resource)!==pointer+'/anyOf'||!source.doc.dataNode(pointer+'/anyOf'))return;
-    const {choices,selected}=plan;
-    let retained:string|undefined;
-    for(let index=0;index<choices.length;index++){
-        const original=scope.pointer+'/anyOf/'+index,at=source.current(original,scope.resource);
-        if(at===undefined)throw new SourceError('migration.schema.array-choice-owner','An array bound choice has no surviving captured owner');
-        if(index===selected||owners.hasConsumers({resource:scope.resource,pointer:original},references)){
-            const owner=owners.move({resource:scope.resource,pointer:original},source,at,'array_choice',{context:owners.contextOf(scope)??graph,layout:'array-item'});
-            if(index===selected)retained=owners.reference(owner,'2.0');
-        }
-    }
-    if(!retained)throw new SourceError('migration.schema.array-choice-owner','The selected array bound lost its independent owner');
-    const collection=pointer+'/allOf';
-    owners.admit(source,3);
-    if(!source.doc.dataNode(collection))source.set(collection,[]);
-    source.set(collection+'/'+source.doc.dataNode(collection)!.children.size,{$ref:retained});
-    const current=source.current(scope.pointer+'/anyOf',scope.resource);
-    if(current!==undefined)source.remove(current,true,true,true);
 }

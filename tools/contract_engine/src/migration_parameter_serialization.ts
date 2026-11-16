@@ -1,30 +1,31 @@
-import {emitMigrationSequence} from './migration_emission';
-import {escape,SourceDocument,SourceError,RawJsonValue} from './document';
-import type {ExternalExampleResourcePacket} from './external_examples';
-import {pointerFragment,type GraphScope,type ReferenceGraph} from './reference_graph';
-import {ParameterSemantics,parameterStyle,type ParameterOccurrence} from './parameter_semantics';
-import {migrationOperationUses,type MigrationOperationUse} from './migration_operation_contexts';
-import {FiniteMigrationDomain} from './migration_finite_domain';
-import {evaluateSchemas} from './schema_evaluation';
-import {migrationScopeUses} from './migration_documents';
-import type {MigrationIssue} from './migration_schema';
-import {sourceValueIdentity,type SourceLocation,type SourcePlan} from './source_plan';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import {logicalSourcePointers} from './source_yaml_ownership';
-import {isNativeFamily} from './specification';
-import {capturedRuntimeMedia} from './runtime_media_owner';
-import {graphInput} from './source_capture';
-import {MigrationSchemaProofs,migrationExactValueIdentity} from './migration_schema_proofs';
-import {schemaContext} from './schema_context';
-import {swaggerFlat} from './swagger_operation';
-import {schemaExampleCandidates} from './schema_examples';
-import {decodeRuntimeForm} from './runtime_form';
-import {mediaTypes} from './media_types';
-import {validatePlainText} from './text_encoding';
-import {migrationParameterExampleProjection,retainMigrationParameterExampleOwners,installMigrationParameterExamples,compileMigrationParameterExamples,sameMigrationParameterExamples,type ParameterExampleProjection,type MigrationParameterExampleOutput} from './migration_parameter_examples';
-import {parameterSerializationEvaluator} from './serialized_parameter_examples';
-import {decodeRuntimeMedia} from './runtime_media';
-import {capturedMigrationOccurrence,migrationValueOccurrence,migrationReferenceOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
+
+import { escape, SourceDocument, SourceError, RawJsonValue } from './document';
+import type { ExternalExampleResourcePacket } from './external_examples';
+import { type GraphScope, type ReferenceGraph } from './reference_graph';
+import { ParameterSemantics, parameterStyle, type ParameterOccurrence } from './parameter_semantics';
+import { migrationOperationUses, type MigrationOperationUse } from './migration_operation_contexts';
+import { FiniteMigrationDomain } from './migration_finite_domain';
+import { evaluateSchemas } from './schema_evaluation';
+import { migrationScopeUses } from './migration_documents';
+import type { MigrationIssue } from './migration_schema';
+import { sourceValueIdentity, type SourceLocation } from './source_plan';
+import { isNativeFamily } from './specification';
+import { capturedRuntimeMedia } from './runtime_media_owner';
+import { graphInput } from './source_capture';
+import { MigrationSchemaProofs, migrationExactValueIdentity } from './migration_schema_proofs';
+import { schemaContext } from './schema_context';
+import { swaggerFlat } from './swagger_operation';
+import { schemaExampleCandidates } from './schema_examples';
+import { decodeRuntimeForm } from './runtime_form';
+import { mediaTypes } from './media_types';
+import { validatePlainText } from './text_encoding';
+import { migrationParameterExampleProjection, compileMigrationParameterExamples, sameMigrationParameterExamples, type ParameterExampleProjection, type MigrationParameterExampleOutput } from './migration_parameter_examples';
+import { parameterSerializationEvaluator } from './serialized_parameter_examples';
+import { decodeRuntimeMedia } from './runtime_media';
+import { capturedMigrationOccurrence, migrationValueOccurrence, migrationReferenceOccurrence, type MigrationOutputOccurrence } from './migration_occurrences';
+import { planFlatOccurrence, type MigrationFlatPlan } from './migration_flat_items';
+import { planFlatParameterMetadata } from './migration_object_metadata';
+import { compileMigrationFlatDeclaration } from './migration_downgrade';
 
 const key=(at:SourceLocation)=>JSON.stringify([at.resource,at.pointer]);
 type Pair=readonly [string,string];
@@ -512,37 +513,6 @@ export async function projectMigrationRawQuery(source:ReferenceGraph,before:Sour
  }catch(error){if(error instanceof SourceError||error instanceof URIError)return;throw error;}
 }
 
-/** Expand uses of a reusable Parameter into ordinary references. Definitions
- * and occurrences keep their own provenance; generated reference fields have
- * no captured edge for neutral-target reference repair to overwrite. */
-function expandQueryUses(graphs:readonly ReferenceGraph[],owners:MigrationSchemaOwners,
- factors:ReadonlyMap<string,readonly SourceLocation[]>):void {
- const seen=new Set<string>();
- for(const graph of graphs){
-  const parameters=new ParameterSemantics(graph);
-  for(const scope of graph.entryScopes())if(scope.kind==='parameter'){
-   const definition=parameters.occurrence(scope).definition,outputs=definition&&factors.get(key(definition));
-   for(const output of outputs?.slice(1)??[])owners.rememberAdditionalUse(graph.root,scope,output,new Set(Object.keys(graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value??{})));
-  }
-  for(const scope of graph.entryScopes()){
-   if(!['operation','path-item'].includes(scope.kind))continue;
-   const list=parameters.list(scope);if(!list.source||seen.has(key(list.source)))continue;seen.add(key(list.source));
-   if(!list.entries.some(entry=>entry.definition&&(factors.get(key(entry.definition))?.length??0)>1))continue;
-   const {source,location}=owners.uniqueLocation(list.source);
-   const originals=list.entries.map(entry=>({sourcePointer:owners.uniqueLocation(entry.source).location.pointer,value:undefined as SourceLocation|undefined}));
-   const additional=list.entries.flatMap((entry,index)=>{
-    const outputs=entry.definition&&factors.get(key(entry.definition));
-    return (outputs?.slice(1)??[]).map(output=>({sourcePointer:originals[index].sourcePointer,value:output}));
-   });
-   // Append fresh reference slots after all captured members. Their synthetic
-   // coordinates cannot replace an earlier member's moved reference origin.
-   // Runtime field order comes from selections, independently of list order.
-   emitMigrationSequence(source,location.pointer,[...originals,...additional].map(({sourcePointer,value})=>({sourcePointer,
-    ...(value?{reference:{$ref:value.resource+pointerFragment(value.pointer)}}:{})})));
-  }
- }
-}
-
 /** Captured saved inputs can lie outside the schema's permitted language.
  * Preserve their actual codec too; an enum is no permission to alter them. */
 export function sameMigrationParameterValue(source:ReferenceGraph,before:SourceLocation,target:ReferenceGraph,after:SourceLocation,raw:string):boolean {
@@ -833,6 +803,48 @@ export type MigrationParameterMembersOutput=Readonly<{
   proof:Readonly<{kind:'parameter-serialization';fact:MigrationParameterOutput}>}>;
 }>;
 
+export type MigrationFlatParameterMemberOutput=Readonly<{
+ occurrence:MigrationOutputOccurrence;
+ history:readonly Readonly<{source:SourceLocation;label:string}>[];
+ preserved:readonly GraphScope[];
+ plan:MigrationFlatPlan<MigrationOutputOccurrence>;
+}>;
+
+/** Finish a proved member after its actual Schema recipes have completed.
+ * Finite factors have no complete whole-query Schema origin: only their
+ * captured conjuncts can supply original applicability certificates. */
+export function compileMigrationFlatParameterMember(fact:MigrationParameterOutput,member:MigrationParameterMember,
+ intendedSchema:MigrationOutputOccurrence,parameter:MigrationOutputOccurrence,issue:MigrationIssue):MigrationFlatParameterMemberOutput|undefined {
+ const {context,scope}=fact;
+ if(parameter.kind!=='captured'&&parameter.kind!=='mapping')throw new SourceError('migration.output.parameter','A proved flat Parameter needs immediate native members');
+ const declaration:Record<string,unknown>=parameter.kind==='captured'?{...parameter.document.dataNode(parameter.pointer)!.value}:{};
+ if(parameter.kind==='captured')for(const name of parameter.omitted??[])delete declaration[name];
+ for(const name of ['name','in','required','deprecated','allowReserved','allowEmptyValue','style','explode']){
+  const field=parameter.fields?.get(name);if(!field)continue;
+  if(field.kind==='value'&&!(field.value instanceof RawJsonValue))declaration[name]=field.value;
+  else if(field.kind==='captured')declaration[name]=field.document.dataNode(field.pointer)!.value;
+  else throw new SourceError('migration.output.parameter','A native Parameter '+name+' field needs a concrete captured scalar');
+ }
+ for(const name of ['example','examples','content']){
+  const field=parameter.fields?.get(name);if(!field)continue;
+  declaration[name]=name==='examples'&&field.kind==='mapping'?Object.fromEntries(field.fields):
+   field.kind==='captured'?field.document.dataNode(field.pointer)!.value:field.kind==='value'?field.value:field;
+ }
+ if(!['query','path','header'].includes(declaration.in as string)){
+  issue(scope,'migration.parameter.location','Swagger has no '+declaration.in+' parameter location','target-representation');return;
+ }
+ const complete=member.schema.kind==='captured'?[member.schema.scope]:member.schema.kind==='finite'?member.schema.conjuncts:[];
+ const selectedEmpty=!!fact.examples&&fact.examples.fields.every(choices=>choices.length===0);
+ const fallback=!fact.examples&&member.schema.kind==='captured'?schemaExampleCandidates(context,member.schema.scope):undefined;
+ const metadata=planFlatParameterMetadata(context,scope,declaration,issue,scope,{
+  examples:selectedEmpty?{kind:'empty-selection'}:{kind:'schema-fallback',complete:fallback?.complete??true,hasValues:!!fallback?.values.length},
+  ...(fact.kind==='retire-reserved'?{reservedExpansionInactive:true as const}:{}),
+ });
+ const plan=planFlatOccurrence(context,complete,intendedSchema,issue,{omitExamples:metadata.omitSchemaExamples});if(!plan)return;
+ const occurrence=compileMigrationFlatDeclaration(scope,declaration,parameter,plan,issue);
+ return Object.freeze({occurrence,history:metadata.history,preserved:Object.freeze([...complete]),plan});
+}
+
 /** Lay out the already-proved Parameter members without materializing any
  * source text. Each factor keeps a partial source view; the original fact and
  * final wire proof establish their collective one-to-many relationship. */
@@ -903,69 +915,6 @@ export function compileMigrationParameterMembers(fact:MigrationParameterOutput,t
  }
  return Object.freeze({members:Object.freeze(members),history:fact.history,retired:fact.retired,preservedSchemas:fact.preservedSchemas,retainedExamples:fact.retainedExamples,
   external:Object.freeze(external),replacement:Object.freeze({context,scope,proof:Object.freeze({kind:'parameter-serialization',fact})})});
-}
-
-/** Transitional stage admission only. The representation above is shared with
- * the final compiler; this adapter alone translates it to current locations. */
-export async function migrateParameterSerialization(graphs:readonly ReferenceGraph[],sources:Map<string,SourcePlan>,families:readonly string[],
- target:string,owners:MigrationSchemaOwners,issue:MigrationIssue,examples:readonly ExternalExampleResourcePacket[]=[]):Promise<boolean> {
- if(target==='3.2'||!families.includes('3.2')&&target!=='2.0')return false;
- const plan=await planMigrationParameterOutput(graphs,target,issue,examples),factorOwners=new Map<string,readonly SourceLocation[]>(),seen=new Set<string>();let changed=false;
- for(const fact of plan.definitions){
-  const {context:graph,scope}=fact;if(seen.has(key(scope)))continue;seen.add(key(scope));
-  const {source,location:{pointer}}=owners.uniqueLocation(scope);
-  for(const field of fact.retired)owners.retireNativeField({...scope,pointer:field.pointer},source,pointer+field.pointer.slice(scope.pointer.length),graph);
-  if(fact.kind==='retire-reserved'){source.presentationChanges.push(pointer);changed=true;continue;}
-  if(fact.retainedExamples.length||fact.examples)retainMigrationParameterExampleOwners(graph,{parameter:scope,schema:fact.schema!,media:fact.media,
-   mediaType:declaration(graph,scope)?.media},owners);
-  const schemaLabel=fact.kind==='empty-language'?'empty_query_language':fact.kind==='empty-text'?'empty_query_text':fact.kind==='singleton-cookie'?'literal_cookie_array':'whole_query_object';
-  for(const schema of fact.preservedSchemas){const material=owners.uniqueLocation(schema);owners.move(schema,material.source,material.location.pointer,schemaLabel,{context:graph});}
-  const retainHistory=(afterSchema:boolean)=>{for(const field of fact.history){
-   const deferred=fact.kind==='identity'&&field.pointer===scope.pointer+'/content';if(deferred!==afterSchema)continue;
-   const name=field.pointer.slice(field.pointer.lastIndexOf('/')+1),label=name==='example'||name==='examples'?'parameter_examples':
-    fact.kind==='empty-language'||fact.kind==='empty-text'?'empty_query_media':'whole_query_media';
-   owners.retainNativeHistory(field,source,pointer+field.pointer.slice(scope.pointer.length),label,graph);
-  }};
-  retainHistory(false);
-  const base=fact.members.length>1?source.fork():undefined,outputs:SourceLocation[]=[];
-  for(const [index,member]of fact.members.entries()){
-   const output=index===0?{source,location:{resource:source.doc.id,pointer}}:
-    owners.reserve(scope,'whole_query_field',JSON.stringify([graph.root,scope.resource,scope.pointer,member.name]),{resource:graph.root,pointer:graph.family==='2.0'?'/parameters':'/components/parameters'});
-   const at=output.location.pointer;
-   if(index){
-    output.source.copy(base!,pointer,at,true);for(const locations of output.source.originSets())locations.delete(at);
-    for(const context of graphs)if(context.scopeAs(scope.resource,scope.pointer,'parameter'))owners.rememberAdditionalUse(context.root,scope,output.location,new Set(['content','schema','name','in','required','style','explode','allowEmptyValue']));
-   }
-   const schema=member.schema;
-   if(schema.kind==='empty-language')output.source.set(at+'/schema',{type:'integer',enum:[0],minimum:1});
-   else if(schema.kind==='empty-text')output.source.set(at+'/schema',{type:'array',maxItems:0,items:{type:'string'},enum:[[]]});
-   else if(schema.kind==='finite'){
-    const references=schema.conjuncts.map(at=>({$ref:owners.reference(owners.uniqueLocation(at).location,fact.kind==='fields'?scope.family:target)}));
-    output.source.set(at+'/schema',{...(schema.type?{type:schema.type}:{}),...(references.length?{allOf:references}:{}),...(schema.items?{items:schema.items}:{})});
-    output.source.exact(at+'/schema/enum','['+schema.values.join(',')+']');
-   }else if(fact.kind==='identity'&&fact.media){
-    const media=declaration(graph,scope)!.media!;output.source.move(at+'/content/'+escape(media)+'/schema',at+'/schema');
-   }
-   output.source.set(at+'/in',member.location);
-   if(fact.kind!=='empty-language'||target==='2.0'){
-    if(fact.kind==='fields'||fact.kind==='repeated-field'){output.source.set(at+'/name',member.name);output.source.set(at+'/required',member.required);}
-    if(member.media){
-     for(const field of ['style','explode'])if(output.source.doc.dataNode(at+'/'+field))output.source.remove(at+'/'+field);
-     output.source.set(at+'/content',{[member.media]:{}});output.source.move(at+'/schema',at+'/content/'+escape(member.media)+'/schema');
-    }else {output.source.set(at+'/style','form');output.source.set(at+'/explode',true);}
-   }
-   if(member.allowReserved)output.source.set(at+'/allowReserved',true);
-   if(member.allowEmptyValue)output.source.set(at+'/allowEmptyValue',true);
-   if(fact.examples)installMigrationParameterExamples(graph,fact.examples,index,output.source,at,owners);
-   for(const at of logicalSourcePointers(output.source.doc))if(!output.source.origins.has(at))output.source.origins.set(at,new Set([at]));
-   output.source.presentationChanges.push(at);outputs.push(output.location);
-  }
-  retainHistory(true);
-  if(fact.members.length>1)factorOwners.set(key(scope),outputs);
-  changed=true;
- }
- expandQueryUses(graphs,owners,factorOwners);
- return changed;
 }
 
 /** Recompute both complete domains at the publication boundary. These profiles
