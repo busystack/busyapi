@@ -439,14 +439,23 @@
       "acceptedTitle": "edit",
       "lateRetiredClientText": "edited 3.0.4",
       "lateClientId": 1,
-      "ordering": "Tab 46/47, Title focus loss 53, blur/commit 54/55, clearClient 56; complete old-client updates 59–73 (5–12 characters) arrive afterward and complete without reaching the field.",
+      "ordering": "Tab 46/47, Title focus loss 53, blur/commit 54/55, clearClient 56; complete old-client updates 59\u201373 (5\u201312 characters) arrive afterward and complete without reaching the field.",
       "widgetReconciliationWriteObserved": false,
-      "sdkBranch": "Official text_input.dart:2204 returns with no current connection; _clearClient:2337–2342 cleared it before update dispatch:2260.",
+      "sdkBranch": "Official text_input.dart:2204 returns with no current connection; _clearClient:2337\u20132342 cleared it before update dispatch:2260.",
       "allSourceCandidateSdkGuards": true,
       "originalUntracedEvidenceUnchanged": true,
       "upstreamQueueDelayCauseEstablished": false,
       "baselineAccepted": false,
       "diagnostics": "build/diagnostics/architecture-20261115/native-observer-486fa51"
+    },
+    "appFocusAudit": {
+      "receipt": "build/diagnostics/architecture-20261115/native-observer-486fa51/app-focus-audit.json",
+      "applicationOwnedFocusOrSessionDefectEstablished": false,
+      "inputUpdatesAfterClientRetirement": 8,
+      "sourceAndPinnedSdkUnchanged": true,
+      "causalLimit": "Normal Tab traversal retires the official input connection before later packets arrive; the preceding GTK/IBus/engine/Dart queue delay and untraced nine-character failure remain unexplained.",
+      "workaroundApplied": false,
+      "nativeOrReleaseQualified": false
     }
   },
   "conversionPublication": {
@@ -1173,5 +1182,54 @@
     "completeWidgetPopulationQualified": false,
     "nativeOrReleaseQualified": false,
     "diagnostics": "build/diagnostics/architecture-20261115/retained-widgets"
+  },
+  "retainedToolingCases": {
+    "scope": "Retained tooling behavior and real CMake/Ninja incremental outputs, including missing release policy outputs; not full application/release qualification.",
+    "head": "07dc5a64172cf049a882107697aa3ed2e8a797c8",
+    "sources": {
+      "tools/test_build_toolchain.py": {
+        "sha256": "3e4f031f309c8ea817bf494c70067250145c96da9d024087d02e4cab9b8d282a",
+        "matchesCommittedSource": true
+      },
+      "tools/test_engine_phases.py": {
+        "sha256": "06e95a7a2395127a241769ef01098b947609d4cba1f42bf4c863c478072e8527",
+        "matchesCommittedSource": true
+      },
+      "tools/test_asset_incremental.py": {
+        "sha256": "888592e2463dde145c9775f2daa3d618a2d09f863394b44f7b48e00a9d118b83",
+        "matchesCommittedSource": true
+      },
+      "tools/build_engine.sh": {
+        "sha256": "d057f4e2617617d16760784aa8c9b2ea9ce085d9c3ee150d91f7014259d0513b",
+        "matchesCommittedSource": true
+      },
+      "tools/qualify_linux.py": {
+        "sha256": "c25af67fb4fb6955ef4a086962f762f1ca6edeaf8ddbbc6c244f080df5fe173e",
+        "matchesCommittedSource": true
+      },
+      "linux/contract_assets.cmake": {
+        "sha256": "e4e26d7fe3d9d29802d561f2348d0c5ec5da9f1a49bbec6840617e5c26b331f5",
+        "matchesCommittedSource": true
+      }
+    },
+    "tooling": {
+      "tests": 15,
+      "pass": 15,
+      "fail": 0,
+      "log": "tooling-current-approved.log",
+      "sandboxFirstRun": {
+        "tests": 15,
+        "pass": 14,
+        "fail": 1,
+        "reason": "Nested selected-Node spawnSync EPERM; unchanged approved rerun passes.",
+        "log": "tooling-current.log"
+      }
+    },
+    "cmakeNinja": {
+      "tests": 2,
+      "pass": 2,
+      "fail": 0,
+      "log": "tooling-cmake-current.log"
+    }
   }
 }

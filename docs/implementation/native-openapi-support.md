@@ -104,6 +104,12 @@ concurrency or production workaround changed. This is not a replacement full
 widget population or native/release qualification. Evidence is retained under
 `build/diagnostics/architecture-20261115/retained-widgets/`.
 
+The unchanged tooling modules pass 15 cases, and the real CMake/Ninja fixture
+passes both incremental asset cases, including deletion and regeneration of each
+release policy output. A sandbox-blocked Node subprocess run is retained beside
+the passing approved rerun. These results qualify the build behavior, not the
+application or release.
+
 ## Current native input reproduction — 2026-11-15
 
 A fresh private release assembly of committed `486fa51` ran the unchanged
@@ -130,7 +136,9 @@ connection is null, before dispatching those updates to the field. No controller
 reconciliation write or disposal occurs in the recorded interval. This locates
 the observed loss at input delivery after client retirement; it does not explain
 the preceding native queue delay or reconstruct the untraced nine-character
-failure. No SDK/provider/input-pacing workaround was applied. The original
+failure. A subsequent read-only source audit finds ordinary Tab traversal and
+no app-owned focus/session defect in this evidence; the queue that delayed input
+remains unidentified. No SDK/provider/input-pacing workaround was applied. The original
 candidate and evidence remain unchanged. The independent trace audit, exact
 overlay, source/artifact guards and raw log are retained under
 `build/diagnostics/architecture-20261115/native-observer-486fa51/`.
