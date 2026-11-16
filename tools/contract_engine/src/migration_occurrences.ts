@@ -1,30 +1,64 @@
 import {escape,segments,SourceError,type SourceDocument} from './document';
 import {resolveUri,schemaResourceContextIdentity,type GraphScope,type ReferenceGraph} from './reference_graph';
 import type {SourceLocation} from './source_plan';
-import {capturedMigrationSyntax,migrationArraySyntax,migrationMappingSyntax,plannedMigrationSyntax,migrationValueJson,migrationValueText,migrationInPlaceSyntax} from './migration_emission';
+import {capturedMigrationSyntax,migrationArraySyntax,migrationMappingSyntax,plannedMigrationSyntax,migrationValueJson,migrationValueText,migrationInPlaceSyntax,migrationCapturedComments,migrationJoinedSyntax} from './migration_emission';
 
 /** A conversion occurrence names its immutable input and intended output
  * members. A source child is read only when retained; generated children and
  * references already name their final occurrence, never a preparation slot. */
-export type MigrationSchemaProjection=Readonly<{identity:string;omitted?:readonly string[];omittedConjunct?:GraphScope;fields?:ReadonlyMap<string,MigrationOutputOccurrence>}>;
-export type MigrationOutputSource=Readonly<{document:SourceDocument;pointer:string;context?:ReferenceGraph;scope?:GraphScope;opaque?:true}>;
+export type MigrationSchemaProjection=Readonly<{identity:string;omitBodyExamples?:true;omitted?:readonly string[];omittedConjunct?:GraphScope;fields?:ReadonlyMap<string,MigrationOutputOccurrence>}>;
+export type MigrationOutputSource=Readonly<{document:SourceDocument;pointer:string;context?:ReferenceGraph;scope?:GraphScope;opaque?:true;complete?:boolean}>;
+export type MigrationOutputName=string|Extract<MigrationOutputOccurrence,{kind:'address'}>;
 export type MigrationOutputOccurrence=Readonly<(
     {kind:'captured';document:SourceDocument;pointer:string;context?:ReferenceGraph;scope?:GraphScope;
         view?:Readonly<{subject:'request'|'response';property:boolean}>;opaque?:true;
-        fields?:ReadonlyMap<string,MigrationOutputOccurrence>;names?:ReadonlyMap<string,string>;
+        fields?:ReadonlyMap<string,MigrationOutputOccurrence>;names?:ReadonlyMap<string,MigrationOutputName>;
         omitted?:ReadonlySet<string>;members?:readonly MigrationOutputOccurrence[]}|
     {kind:'mapping';fields:ReadonlyMap<string,MigrationOutputOccurrence>}|
     {kind:'array';members:readonly MigrationOutputOccurrence[]}|
     {kind:'value';value:unknown}|
     {kind:'reference';target:MigrationOutputOccurrence;keyword?:'$ref'|'$dynamicRef';anchor?:string}|
-    {kind:'address';target:MigrationOutputOccurrence;keyword?:'$ref'|'$dynamicRef';anchor?:string}
-)&{origin?:MigrationOutputSource;origins?:readonly MigrationOutputSource[];nativeKind?:string;namespaces?:ReadonlySet<string>;application?:MigrationSchemaProjection}>;
+    {kind:'address';target:MigrationOutputOccurrence;keyword?:'$ref'|'$dynamicRef';anchor?:string;binding?:string}
+)&{origin?:MigrationOutputSource;origins?:readonly MigrationOutputSource[];nativeKind?:string;namespaces?:ReadonlySet<string>;application?:MigrationSchemaProjection;metadataOnly?:true}>;
 export type MigrationOutputRoot=Readonly<{source:SourceDocument;resource?:string;occurrence:MigrationOutputOccurrence}>;
 export type MigrationOccurrenceLocation=Readonly<{occurrence:MigrationOutputOccurrence;location:SourceLocation}>;
+export type MigrationOccurrenceRetrieval=Readonly<{target:SourceLocation;source:SourceLocation}>;
 export type MigrationOccurrenceOrigin=Readonly<{
     document:SourceDocument;pointer:string;context?:ReferenceGraph;scope?:GraphScope;opaque:boolean;
-    location:SourceLocation;kind?:string;base:string;excluded:ReadonlySet<string>;names:ReadonlyMap<string,string>;shallow:boolean;
+    location:SourceLocation;kind?:string;base:string;excluded:ReadonlySet<string>;names:ReadonlyMap<string,string>;shallow:boolean;complete:boolean;metadataOnly?:true;
 }>;
+export type MigrationOccurrenceSourceView=Omit<MigrationOccurrenceOrigin,'location'|'kind'|'base'|'names'>&Readonly<{names:ReadonlyMap<string,MigrationOutputName>}>;
+
+/** These are the source views owned by this output occurrence. Literal,
+ * application and complete-target views remain distinct; final coordinates
+ * are added only by layout. Metadata delivery uses this same relation. */
+export function migrationOccurrenceSources(occurrence:MigrationOutputOccurrence):readonly MigrationOccurrenceSourceView[] {
+    const common={complete:occurrence.application===undefined,...(occurrence.metadataOnly?{metadataOnly:true as const}:{})},views:MigrationOccurrenceSourceView[]=[];
+    if(occurrence.kind==='captured'){
+        const original=occurrence.document.dataNode(occurrence.pointer);
+        if(!original)throw new SourceError('migration.output.capture','A final occurrence has no captured input');
+        views.push({document:occurrence.document,pointer:occurrence.pointer,context:occurrence.context,scope:occurrence.scope,opaque:occurrence.opaque===true,
+            shallow:false,excluded:new Set([...occurrence.omitted??[],...occurrence.fields?.keys()??[],...(occurrence.members?[...original.children.keys()]:[])]),names:occurrence.names??new Map(),...common});
+    }else if(occurrence.origin)views.push({...occurrence.origin,opaque:occurrence.origin.opaque===true,shallow:true,excluded:new Set(),names:new Map(),...common,complete:occurrence.origin.complete??common.complete});
+    for(const origin of occurrence.origins??[])views.push({...origin,opaque:origin.opaque===true,shallow:true,excluded:new Set(),names:new Map(),...common,complete:origin.complete??common.complete});
+    return views;
+}
+
+/** Match only the relation actually retained by a source view. Independently
+ * entered roles in literal data cannot be inferred from a physical prefix. */
+export function migrationOccurrenceSourceTail(view:MigrationOccurrenceSourceView,source:SourceLocation,scope?:GraphScope):readonly string[]|undefined {
+    if(view.document.id!==source.resource||source.pointer!==view.pointer&&!source.pointer.startsWith(view.pointer+'/'))return;
+    if(scope&&view.scope&&scope.kind!==view.scope.kind)return;
+    if(scope&&view.scope&&scope.resource===view.scope.resource&&scope.pointer===view.scope.pointer&&
+        (schemaResourceContextIdentity(scope)!==schemaResourceContextIdentity(view.scope)||scope.baseOrigin!==view.scope.baseOrigin||
+         scope.schemaParent!==view.scope.schemaParent||scope.sourceKind!==view.scope.sourceKind))return;
+    if(source.pointer!==view.pointer&&view.shallow)return;
+    if(scope&&source.pointer===scope.pointer&&source.pointer===view.pointer&&!view.complete&&
+        !(view.metadataOnly&&view.context&&!view.context.isEntryUse(scope)))return;
+    const tail=segments(source.pointer.slice(view.pointer.length));
+    if(tail.length&&view.excluded.has(tail[0]))return;
+    return tail;
+}
 export type MigrationOccurrenceLayout=Readonly<{
     emit:(values?:ReadonlyMap<string,unknown>)=>readonly Readonly<{resource:string;text:string}>[];
     origins:readonly MigrationOccurrenceOrigin[];
@@ -33,14 +67,14 @@ export type MigrationOccurrenceLayout=Readonly<{
     semanticAddress:(occurrence:MigrationOutputOccurrence)=>SourceLocation;
     sourceLocation:(location:SourceLocation)=>SourceLocation|undefined;
     capturedLocations:(namespace:string|undefined,source:SourceLocation,scope?:GraphScope)=>readonly SourceLocation[];
-    capturedBindings:(namespace:string|undefined,source:SourceLocation,scope?:GraphScope)=>readonly Readonly<{location:SourceLocation;kind?:string;base:string}>[];
+    capturedBindings:(namespace:string|undefined,source:SourceLocation,scope?:GraphScope)=>readonly Readonly<{location:SourceLocation;kind?:string;base:string;literal:boolean}>[];
 }>;
 
 const captured=(document:SourceDocument,pointer:string,owner?:Pick<Extract<MigrationOutputOccurrence,{kind:'captured'}>,'context'|'scope'|'view'|'opaque'>):MigrationOutputOccurrence=>
     Object.freeze({kind:'captured',document,pointer,...owner});
 export {captured as capturedMigrationOccurrence};
 export const migrationValueOccurrence=(value:unknown):MigrationOutputOccurrence=>Object.freeze({kind:'value',value});
-export const migrationAddressOccurrence=(target:MigrationOutputOccurrence,origin?:MigrationOutputSource,keyword:'$ref'|'$dynamicRef'='$ref',anchor?:string):MigrationOutputOccurrence=>Object.freeze({kind:'address',target,keyword,...(anchor?{anchor}:{}),...(origin?{origin}:{})});
+export const migrationAddressOccurrence=(target:MigrationOutputOccurrence,origin?:MigrationOutputSource,keyword:'$ref'|'$dynamicRef'='$ref',anchor?:string):Extract<MigrationOutputOccurrence,{kind:'address'}>=>Object.freeze({kind:'address' as const,target,keyword,...(anchor?{anchor}:{}),...(origin?{origin}:{})});
 export const migrationReferenceOccurrence=(target:MigrationOutputOccurrence,keyword:'$ref'|'$dynamicRef'='$ref',anchor?:string):MigrationOutputOccurrence=>Object.freeze({kind:'reference',target,keyword,...(anchor?{anchor}:{})});
 
 /** Resolve output membership once, then emit from original CST fragments.
@@ -48,15 +82,27 @@ export const migrationReferenceOccurrence=(target:MigrationOutputOccurrence,keyw
  * captured-to-current aliases, transition chains or rewritten source trees.
  * Reusing an asserting occurrence inline is an error; share it by reference. */
 export function layoutMigrationOccurrences(roots:readonly MigrationOutputRoot[],placements:readonly MigrationOccurrenceLocation[],
-    reference:(target:SourceLocation,from:SourceLocation,keyword:'$ref'|'$dynamicRef',occurrence:MigrationOutputOccurrence,source:MigrationOutputOccurrence)=>string,
-    limits:Readonly<{occurrences?:number;bytes?:number}>={},identifiers:ReadonlyMap<string,string>=new Map(),family?:string):MigrationOccurrenceLayout {
+    reference:(target:SourceLocation,from:SourceLocation,keyword:'$ref'|'$dynamicRef',occurrence:MigrationOutputOccurrence,source:MigrationOutputOccurrence,retrieval:MigrationOccurrenceRetrieval)=>string,
+    limits:Readonly<{occurrences?:number;bytes?:number}>={},identifiers:ReadonlyMap<string,string>=new Map(),family?:string,
+    interpretations?:(view:MigrationOccurrenceSourceView,namespaces:ReadonlySet<string>)=>readonly MigrationOccurrenceSourceView[]):MigrationOccurrenceLayout {
     const locations=new Map<MigrationOutputOccurrence,SourceLocation>(),bases=new Map<MigrationOutputOccurrence,string>(),resourcePointers=new Map<MigrationOutputOccurrence,string>(),origins:MigrationOccurrenceOrigin[]=[],originIndex=new Map<string,MigrationOccurrenceOrigin[]>(),documentsByResource=new Map(roots.map(root=>[identifiers.get(root.resource??root.source.id)??root.resource??root.source.id,root.source]));
+    const transferredComments=new Map<SourceDocument,Set<number>>(),finalNames=new Map<Exclude<MigrationOutputName,string>,string>();
+    const pendingOrigins:Readonly<{occurrence:MigrationOutputOccurrence;location:SourceLocation;kind?:string;base:string;namespaces:ReadonlySet<string>}>[]=[],pendingNames:{parent:MigrationOutputOccurrence;member:MigrationOutputOccurrence;name:string;expression:Exclude<MigrationOutputName,string>;location:SourceLocation;depth:number;base:string;kind?:string;resourcePointer:string;namespaces:ReadonlySet<string>;names:Set<string>}[]=[];
+    const semanticAddress=(occurrence:MigrationOutputOccurrence):SourceLocation=>{const at=locations.get(occurrence);if(!at)throw new SourceError('migration.output.reference','A final address has no delivered occurrence');return {resource:bases.get(occurrence)??at.resource,pointer:at.pointer.slice((resourcePointers.get(occurrence)??'').length)};};
+    const nameOf=(name:MigrationOutputName,parent:MigrationOutputOccurrence):string=>{
+        if(typeof name==='string')return name;
+        const known=finalNames.get(name);if(known!==undefined)return known;
+        const value=reference(semanticAddress(name.target),{resource:bases.get(parent)!,pointer:locations.get(parent)!.pointer},name.keyword??'$ref',name.target,name,
+            {target:locations.get(name.target)!,source:locations.get(parent)!});
+        finalNames.set(name,value);return value;
+    };
+    const memberName=(occurrence:MigrationOutputOccurrence,name:string)=>occurrence.kind==='captured'?nameOf(occurrence.names?.get(name)??name,occurrence):name;
     let work=0;
     const maximum=limits.occurrences??400000,maximumBytes=limits.bytes??128*1024*1024;
     const inspect=()=>{if(++work>maximum)throw new SourceError('limit.migration.output','Final conversion occurrence layout exceeds its bounded work');};
-    const record=(origin:MigrationOccurrenceOrigin,namespaces:ReadonlySet<string>)=>{
+    const record=(origin:MigrationOccurrenceOrigin)=>{
         origins.push(origin);
-        for(const id of [JSON.stringify(['output',origin.location.resource,origin.location.pointer]),JSON.stringify(['source',undefined,origin.document.id,undefined,origin.pointer]),...(origin.context&&!origin.opaque?[...new Set([origin.context.root,...namespaces])].map(namespace=>JSON.stringify(['source',namespace,origin.document.id,origin.scope?.kind,origin.pointer])):[])]){
+        for(const id of [JSON.stringify(['output',origin.location.resource,origin.location.pointer]),JSON.stringify(['source',undefined,origin.document.id,undefined,origin.pointer]),...(origin.context&&!origin.opaque?[JSON.stringify(['source',origin.context.root,origin.document.id,origin.scope?.kind,origin.pointer])]:[])]){
             const values=originIndex.get(id)??[];values.push(origin);originIndex.set(id,values);
         }
     };
@@ -64,7 +110,7 @@ export function layoutMigrationOccurrences(roots:readonly MigrationOutputRoot[],
     // Untouched captured descendants stay in their original CST. A sparse
     // occurrence owns their prefix relation; only explicit changed/copied
     // children become additional plan records.
-    const place=(occurrence:MigrationOutputOccurrence,location:SourceLocation,depth:number,inheritedBase=location.resource,inheritedKind?:string,inheritedResourcePointer='',inheritedNamespaces:ReadonlySet<string>=new Set())=>{
+    const place=(occurrence:MigrationOutputOccurrence,location:SourceLocation,depth:number,inheritedBase=location.resource,inheritedKind?:string,inheritedResourcePointer='',inheritedNamespaces:ReadonlySet<string>=new Set(),parent?:MigrationOutputOccurrence,member?:string)=>{
         inspect();if(depth>128)throw new SourceError('limit.migration.output','Final conversion containment exceeds 128 levels');
         const known=locations.get(occurrence);
         if(known){if(known.resource===location.resource&&known.pointer===location.pointer)return;
@@ -86,27 +132,65 @@ export function layoutMigrationOccurrences(roots:readonly MigrationOutputRoot[],
         if(occurrence.kind==='captured'){
             const original=occurrence.document.dataNode(occurrence.pointer);
             if(!original)throw new SourceError('migration.output.capture','A final occurrence has no captured input');
+            if(occurrence.pointer&&!(parent?.kind==='captured'&&parent.document===occurrence.document&&occurrence.pointer===parent.pointer+'/'+escape(member!))){
+                const comments=transferredComments.get(occurrence.document)??new Set<number>();
+                for(const range of migrationCapturedComments(occurrence.document,occurrence.pointer))comments.add(range[0]);
+                transferredComments.set(occurrence.document,comments);
+            }
             if(original.kind==='array'&&(occurrence.fields?.size||occurrence.omitted?.size)&&!occurrence.members)
                 throw new SourceError('migration.output.membership','Changed arrays require explicit final member occurrences');
-            record({document:occurrence.document,pointer:occurrence.pointer,context:occurrence.context,scope:occurrence.scope,
-                opaque:occurrence.opaque===true,location,kind,base,shallow:false,excluded:new Set([...occurrence.omitted??[],...occurrence.fields?.keys()??[],...(occurrence.members?[...original.children.keys()]:[])]),names:occurrence.names??new Map()},namespaces);
             if(occurrence.members)children=new Map(occurrence.members.map((member,index)=>[String(index),member]));
             else children=new Map([...occurrence.fields??[]].filter(([name])=>!occurrence.omitted?.has(name)));
         }else{
-            if(occurrence.origin)record({...occurrence.origin,opaque:occurrence.origin.opaque===true,location,kind,base,shallow:true,excluded:new Set(),names:new Map()},namespaces);
             if(occurrence.kind==='mapping')children=occurrence.fields;
         else if(occurrence.kind==='array')children=new Map(occurrence.members.map((member,index)=>[String(index),member]));
         }
-        for(const origin of occurrence.origins??[])record({...origin,opaque:origin.opaque===true,location,kind,base,shallow:true,excluded:new Set(),names:new Map()},namespaces);
+        pendingOrigins.push({occurrence,location,kind,base,namespaces});
         if(!children)return;
         const names=new Set<string>();
         for(const [name,value]of children){
-            const finalName=occurrence.kind==='captured'?occurrence.names?.get(name)??name:name;
+            const expression=occurrence.kind==='captured'?occurrence.names?.get(name):undefined;
+            if(expression!==undefined&&typeof expression!=='string'){
+                pendingNames.push({parent:occurrence,member:value,name,expression,location,depth,base,kind,resourcePointer,namespaces,names});continue;
+            }
+            const finalName=typeof expression==='string'?expression:name;
             if(names.has(finalName))throw new SourceError('migration.output.member-collision','Two final members have the same native name');
-            names.add(finalName);place(value,child(location,finalName),depth+1,base,kind,resourcePointer,namespaces);
+            names.add(finalName);place(value,child(location,finalName),depth+1,base,kind,resourcePointer,namespaces,occurrence,name);
         }
     };
     for(const root of roots)place(root.occurrence,{resource:identifiers.get(root.resource??root.source.id)??root.resource??root.source.id,pointer:''},0);
+    // Native URI keys are addresses of actual final targets. Their children
+    // receive their sole coordinate only after those targets are placed.
+    for(let index=0;index<pendingNames.length;index++){
+        const item=pendingNames[index],name=nameOf(item.expression,item.parent);
+        if(item.names.has(name))throw new SourceError('migration.output.member-collision','Two final members have the same native name');item.names.add(name);
+        place(item.member,child(item.location,name),item.depth+1,item.base,item.kind,item.resourcePointer,item.namespaces,item.parent,item.name);
+    }
+    for(const item of pendingOrigins){
+        // Only duplicate suppression is local to this occurrence. Every
+        // qualified original view enters the same existing origin index;
+        // no output leaf or frozen composer result acquires mutable aliases.
+        const seen=new Map<ReferenceGraph|undefined,Map<SourceDocument,Map<string,MigrationOccurrenceOrigin[]>>>();
+        const add=(view:MigrationOccurrenceSourceView)=>{
+            const origin:MigrationOccurrenceOrigin={...view,names:new Map([...view.names].map(([before,after])=>[before,nameOf(after,item.occurrence)])),location:item.location,kind:item.kind,base:item.base};
+            const documents=seen.get(origin.context)??new Map<SourceDocument,Map<string,MigrationOccurrenceOrigin[]>>(),
+                pointers=documents.get(origin.document)??new Map<string,MigrationOccurrenceOrigin[]>(),previous=pointers.get(origin.pointer)??[];
+            const sameScope=(other:GraphScope|undefined)=>other===origin.scope||!!other&&!!origin.scope&&
+                other.resource===origin.scope.resource&&other.pointer===origin.scope.pointer&&other.kind===origin.scope.kind&&
+                schemaResourceContextIdentity(other)===schemaResourceContextIdentity(origin.scope)&&other.baseOrigin===origin.scope.baseOrigin&&
+                other.schemaParent===origin.scope.schemaParent&&other.sourceKind===origin.scope.sourceKind;
+            if(previous.some(other=>sameScope(other.scope)&&other.opaque===origin.opaque&&other.shallow===origin.shallow&&
+                other.complete===origin.complete&&other.metadataOnly===origin.metadataOnly&&
+                other.excluded.size===origin.excluded.size&&[...other.excluded].every(name=>origin.excluded.has(name))&&
+                other.names.size===origin.names.size&&[...other.names].every(([before,after])=>origin.names.get(before)===after)))return;
+            previous.push(origin);pointers.set(origin.pointer,previous);documents.set(origin.document,pointers);seen.set(origin.context,documents);
+            record(origin);
+        };
+        for(const view of migrationOccurrenceSources(item.occurrence)){
+            add(view);
+            for(const qualified of interpretations?.(view,item.namespaces)??[])add(qualified);
+        }
+    }
     for(const placement of placements){const at=locations.get(placement.occurrence);
         if(!at||at.resource!==placement.location.resource||at.pointer!==placement.location.pointer)
             throw new SourceError('migration.output.unbound-placement','A reserved final occurrence is absent from its emitted native membership');}
@@ -127,20 +211,21 @@ export function layoutMigrationOccurrences(roots:readonly MigrationOutputRoot[],
         let value:unknown;
         if(occurrence.kind==='value')value=occurrence.value;
         else if(occurrence.kind==='reference'||occurrence.kind==='address'){
-            const address=reference(location(occurrence.target),location(occurrence),occurrence.keyword??'$ref',occurrence.target,occurrence);
+            const address=reference(semanticAddress(occurrence.target),{resource:bases.get(occurrence)!,pointer:location(occurrence).pointer},occurrence.keyword??'$ref',occurrence.target,occurrence,
+                {target:location(occurrence.target),source:location(occurrence)});
             value=occurrence.kind==='address'?address:{[occurrence.keyword??'$ref']:address};
         }
         else if(occurrence.kind==='array'){
             const doc=documentsByResource.get(location(occurrence).resource);
-            value=migrationArraySyntax(occurrence.members.map(render),doc?.format??'json',doc?.newline??'\n');
+            value=migrationArraySyntax(occurrence.members.map(render),doc?.format??'json',doc?.newline??'\n',maximumBytes);
         }else if(occurrence.kind==='mapping'){
             const doc=documentsByResource.get(location(occurrence).resource);
-            value=migrationMappingSyntax(new Map([...occurrence.fields].map(([name,value])=>[name,render(value)])),doc?.format??'json',doc?.newline??'\n');
+            value=migrationMappingSyntax(new Map([...occurrence.fields].map(([name,value])=>[name,render(value)])),doc?.format??'json',doc?.newline??'\n',maximumBytes);
         }else{
             const doc=occurrence.document,node=doc.dataNode(occurrence.pointer)!;
-            const childOverrides=new Map([...node.children.keys()].flatMap(name=>{const at=location(occurrence),field=JSON.stringify([at.resource,at.pointer+'/'+escape(occurrence.names?.get(name)??name)]);return overrides.has(field)?[[name,overrides.get(field)] as const]:[]}));
+            const childOverrides=new Map([...node.children.keys()].flatMap(name=>{const at=location(occurrence),field=JSON.stringify([at.resource,at.pointer+'/'+escape(memberName(occurrence,name))]);return overrides.has(field)?[[name,overrides.get(field)] as const]:[]}));
             if(!occurrence.fields?.size&&!occurrence.names?.size&&!occurrence.omitted?.size&&!occurrence.members&&!childOverrides.size)value=capturedMigrationSyntax(doc,occurrence.pointer);
-            else if(occurrence.members)value=migrationArraySyntax(occurrence.members.map(render),doc.format,doc.newline);
+            else if(occurrence.members)value=migrationArraySyntax(occurrence.members.map(render),doc.format,doc.newline,maximumBytes);
             else{
                 const values=new Map<string,unknown>(),names=new Map<string,string>(),omitted=new Set<string>();
                 for(const [name,value]of childOverrides)values.set(occurrence.pointer+'/'+escape(name),value);
@@ -148,14 +233,14 @@ export function layoutMigrationOccurrences(roots:readonly MigrationOutputRoot[],
                     const rendered=render(member),originalChild=member.kind==='captured'&&member.document===doc&&member.pointer===occurrence.pointer+'/'+escape(name);
                     values.set(occurrence.pointer+'/'+escape(name),originalChild?migrationInPlaceSyntax(rendered):rendered);
                 }
-                for(const [before,after]of occurrence.names??[])names.set(occurrence.pointer+'/'+escape(before),after);
+                for(const [before,after]of occurrence.names??[])names.set(occurrence.pointer+'/'+escape(before),nameOf(after,occurrence));
                 for(const name of occurrence.omitted??[])omitted.add(occurrence.pointer+'/'+escape(name));
                 const retained=[...node.children.keys()].filter(name=>!occurrence.omitted?.has(name));
                 const valueAt=(name:string)=>occurrence.fields?.has(name)?raw(render(occurrence.fields.get(name)!)):childOverrides.has(name)?raw(childOverrides.get(name)):doc.dataJson(occurrence.pointer+'/'+escape(name));
                 const added=[...occurrence.fields?.keys()??[]].filter(name=>!node.children.has(name)&&!occurrence.omitted?.has(name));
-                const json=node.kind==='array'?'['+retained.map(valueAt).join(',')+']':
-                    node.kind==='object'?'{'+[...retained,...added].map(name=>JSON.stringify(occurrence.names?.get(name)??name)+':'+valueAt(name)).join(',')+'}':doc.dataJson(occurrence.pointer);
-                value=plannedMigrationSyntax(doc,occurrence.pointer,values,names,omitted,json);
+                const json=node.kind==='array'?migrationJoinedSyntax(['[',migrationJoinedSyntax((function*(){for(const name of retained)yield valueAt(name);})(),',',maximumBytes),']'],'',maximumBytes):
+                    node.kind==='object'?migrationJoinedSyntax(['{',migrationJoinedSyntax((function*(){for(const name of [...retained,...added])yield JSON.stringify(memberName(occurrence,name))+':'+valueAt(name);})(),',',maximumBytes),'}'],'',maximumBytes):doc.dataJson(occurrence.pointer);
+                value=plannedMigrationSyntax(doc,occurrence.pointer,values,names,omitted,json,transferredComments.get(doc));
             }
         }
         rendered.set(occurrence,value);return value;
@@ -167,19 +252,14 @@ export function layoutMigrationOccurrences(roots:readonly MigrationOutputRoot[],
     });
     return Object.freeze(documents);
     };
-    const capturedBindings=(namespace:string|undefined,source:SourceLocation,scope?:GraphScope):readonly Readonly<{location:SourceLocation;kind?:string;base:string}>[]=>{
-        const selected=new Map<string,{location:SourceLocation;kind?:string;base:string}>();let pointer=source.pointer;
+    const capturedBindings=(namespace:string|undefined,source:SourceLocation,scope?:GraphScope):readonly Readonly<{location:SourceLocation;kind?:string;base:string;literal:boolean}>[]=>{
+        const selected=new Map<string,{location:SourceLocation;kind?:string;base:string;literal:boolean}>();let pointer=source.pointer;
         while(true){
             for(const origin of originIndex.get(JSON.stringify(['source',namespace,source.resource,scope?.kind,pointer]))??[]){
-                if(scope&&origin.scope&&scope.resource===origin.scope.resource&&scope.pointer===origin.scope.pointer&&
-                    (schemaResourceContextIdentity(scope)!==schemaResourceContextIdentity(origin.scope)||scope.baseOrigin!==origin.scope.baseOrigin||
-                     scope.schemaParent!==origin.scope.schemaParent||scope.sourceKind!==origin.scope.sourceKind))continue;
-                if(source.pointer!==origin.pointer&&origin.shallow)continue;
-                const tail=segments(source.pointer.slice(origin.pointer.length));
-                if(tail.length&&origin.excluded.has(tail[0]))continue;
-                if(tail.length)tail[0]=origin.names.get(tail[0])??tail[0];
+                const originalTail=migrationOccurrenceSourceTail(origin,source,scope);if(!originalTail)continue;
+                const tail=[...originalTail];if(tail.length)tail[0]=origin.names.get(tail[0])??tail[0];
                 const at={resource:origin.location.resource,pointer:origin.location.pointer+(tail.length?'/'+tail.map(escape).join('/'):'')};
-                selected.set(JSON.stringify([at.resource,at.pointer]),{location:at,kind:origin.kind,base:origin.base});
+                selected.set(JSON.stringify([at.resource,at.pointer]),{location:at,kind:origin.kind,base:origin.base,literal:origin.opaque});
             }
             if(!pointer)break;pointer=pointer.slice(0,pointer.lastIndexOf('/'));
         }
@@ -199,5 +279,5 @@ export function layoutMigrationOccurrences(roots:readonly MigrationOutputRoot[],
         }
         return fallback?{resource:fallback.document.id,pointer:fallback.pointer}:undefined;
     };
-    return Object.freeze({emit,origins:Object.freeze(origins),location,capturedBindings,sourceLocation,semanticAddress:(occurrence:MigrationOutputOccurrence)=>({resource:bases.get(occurrence)??location(occurrence).resource,pointer:location(occurrence).pointer.slice((resourcePointers.get(occurrence)??'').length)}),base:(occurrence:MigrationOutputOccurrence)=>bases.get(occurrence)??location(occurrence).resource,capturedLocations:(namespace:string|undefined,source:SourceLocation,scope?:GraphScope)=>capturedBindings(namespace,source,scope).map(binding=>binding.location)});
+    return Object.freeze({emit,origins:Object.freeze(origins),location,capturedBindings,sourceLocation,semanticAddress,base:(occurrence:MigrationOutputOccurrence)=>bases.get(occurrence)??location(occurrence).resource,capturedLocations:(namespace:string|undefined,source:SourceLocation,scope?:GraphScope)=>capturedBindings(namespace,source,scope).map(binding=>binding.location)});
 }

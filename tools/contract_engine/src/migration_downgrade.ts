@@ -1,4 +1,4 @@
-import type {GraphScope,ReferenceGraph} from './reference_graph';
+import type {GraphScope,GraphReference,ReferenceGraph} from './reference_graph';
 import {SourcePlan,type SourceLocation} from './source_plan';
 import type {MigrationIssue} from './migration_schema';
 import {escape,SourceError,RawJsonValue} from './document';
@@ -8,9 +8,10 @@ import {capturedMigrationSyntax,migrationMappingSyntax,migrationArraySyntax,emit
 import {formBinding} from './form_semantics';
 import {isNativeFamily,modernFamily} from './specification';
 import {MigrationSchemaOwners} from './migration_schema_owners';
-import {planFlatSchema} from './migration_flat_items';
-import {commonMediaSchema,planRetainFormHeaderOwners,inactiveMigrationHeader} from './migration_media_schema';
-import {SwaggerObjectMetadata,type MigrationInlineExamples} from './migration_object_metadata';
+import {planFlatSchema,planFlatOccurrence,migrationFlatValueJson} from './migration_flat_items';
+import {capturedMigrationOccurrence,migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
+import {commonMediaSchema,commonMediaSchemaOccurrence,planRetainFormHeaderOwners,inactiveMigrationHeader} from './migration_media_schema';
+import {SwaggerObjectMetadata,planFlatParameterMetadata,planFlatParameterContent,planIgnoredFlatHeader,type MigrationInlineExamples,type MigrationMediaExamplesOutput} from './migration_object_metadata';
 import {migrationScopes,migrationReferences} from './migration_documents';
 import {migrationOperationUses} from './migration_operation_contexts';
 import {downgradeServers} from './migration_servers';
@@ -38,6 +39,189 @@ function flatSchema(graph:ReferenceGraph,owner:GraphScope):unknown {
     }
 }
 
+export type MigrationFlatNativeOutput=Readonly<{
+    occurrence?:MigrationOutputOccurrence;ignored:boolean;
+    history:readonly Readonly<{source:SourceLocation;label:string}>[];preserved:readonly GraphScope[];
+    replacement?:Readonly<{context:ReferenceGraph;application:GraphScope;scope:GraphScope;schema:GraphScope;
+        proof:Readonly<{kind:'flat-native-declaration';plan:MigrationFlatPlan<MigrationOutputOccurrence>}>}>;
+}>;
+
+/** Ordinary Header/Parameter presentation consumes the same original metadata
+ * policy and concrete-field compiler. It never acquires a material owner or
+ * reparses a lowered document. Native Parameter aliases remain real references;
+ * Swagger Headers instead receive an explicit final inline occurrence. */
+export function compileFlatNativeOutput(context:ReferenceGraph,scope:GraphScope,issue:MigrationIssue,
+    schemaOutput:(scope:GraphScope)=>MigrationOutputOccurrence):MigrationFlatNativeOutput|undefined {
+    if(scope.kind!=='header'&&scope.kind!=='parameter')return;
+    const original=context.docs.get(scope.resource)!.dataNode(scope.pointer)!.value;
+    if(scope.kind==='parameter'&&typeof original?.$ref==='string')return;
+    const history:{source:SourceLocation;label:string}[]=[],preserved:GraphScope[]=[];
+    if(scope.kind==='header'&&inactiveMigrationHeader(context,scope)&&!context.entryReferences().some(reference=>
+        reference.kind==='header'&&reference.resolution==='resolved'&&reference.targetResource===scope.resource&&reference.targetPointer===scope.pointer)){
+        const ignored=planIgnoredFlatHeader(context,scope);preserved.push(...ignored.preserved);history.push(ignored.history);
+        return Object.freeze({ignored:true,history:Object.freeze(history),preserved:Object.freeze(preserved)});
+    }
+    let terminal=scope;let description:Readonly<{source:SourceLocation;scope:GraphScope}>|undefined;
+    if(scope.kind==='header'){
+        const seen=new Set<string>();
+        while(typeof context.docs.get(terminal.resource)!.dataNode(terminal.pointer)?.value?.$ref==='string'){
+            const id=terminal.resource+'#'+terminal.pointer;
+            if(seen.has(id)||seen.size>=128){issue(scope,'migration.header.reference','The captured Header chain has no bounded concrete target','source-incomplete');return;}
+            seen.add(id);
+            if(!description&&modernFamily(terminal.family)&&context.docs.get(terminal.resource)!.dataNode(terminal.pointer+'/description'))
+                description={source:{resource:terminal.resource,pointer:terminal.pointer+'/description'},scope:terminal};
+            if(Object.keys(context.docs.get(terminal.resource)!.dataNode(terminal.pointer)!.value).some(name=>name!=='$ref'))
+                history.push({source:terminal,label:'native_reference'});
+            const reference=context.referenceAs(terminal.resource,terminal.pointer,'$ref','header');
+            const target=reference?.resolution==='resolved'?context.scopeAs(reference.targetResource!,reference.targetPointer!,'header'):undefined;
+            if(!target){issue(scope,'migration.header.reference','The captured Header chain has no bounded concrete target','source-incomplete');return;}terminal=target;
+        }
+    }
+    const document=context.docs.get(terminal.resource)!,declaration=document.dataNode(terminal.pointer)!.value;
+    if(scope.kind==='parameter'&&!['query','path','header'].includes(declaration.in)){
+        issue(scope,'migration.parameter.location','Swagger has no '+declaration.in+' parameter location','target-representation');return;
+    }
+    const metadata=planFlatParameterMetadata(context,scope,declaration,issue,terminal);history.push(...metadata.history);
+    const content=declaration.content?planFlatParameterContent(context,scope,issue,terminal):undefined;
+    if(declaration.content&&!content)return;
+    if(content){history.push({source:content.history,label:'parameter_content'});preserved.push(...content.preserved);}
+    const sourceSchema=content?.schema??context.scopeAs(terminal.resource,terminal.pointer+'/schema','schema');
+    const shape=flatSchema(context,terminal) as {type?:unknown}|undefined;
+    if(shape?.type==='object'||Array.isArray(shape?.type)){
+        issue(scope,'migration.parameter.type','Swagger flat parameters cannot represent this schema type','target-representation');return;
+    }
+    if(!sourceSchema){issue(scope,'migration.parameter.schema','Swagger requires a concrete flat primitive declaration','implementation');return;}
+    const plan=planFlatOccurrence(context,[sourceSchema],schemaOutput(sourceSchema),issue,{omitExamples:metadata.omitSchemaExamples});
+    if(!plan){if(!declaration.content)issue(scope,'migration.parameter.schema','Swagger requires a concrete flat primitive declaration','implementation');return;}
+    if(content&&!content.types.includes(plan.type)){
+        issue(scope,'migration.parameter.content-domain','This content value requires quoting, framing or a decoder absent from a flat Swagger scalar declaration','target-representation');return;
+    }
+    preserved.push(sourceSchema);
+    const omitted=new Set(['schema','content','style','explode','deprecated','allowReserved','example','examples',
+        ...(scope.kind==='header'?['required']:[]),...(scope.kind==='header'||declaration.in!=='query'?['allowEmptyValue']:[])]);
+    const fields=new Map<string,MigrationOutputOccurrence>();
+    if(description)fields.set('description',capturedMigrationOccurrence(context.docs.get(description.source.resource)!,description.source.pointer,{context,scope:description.scope}));
+    const literal=migrationFlatValueJson;
+    const render=(plan:MigrationFlatPlan<MigrationOutputOccurrence>,root=true):MigrationOutputOccurrence=>{
+        const values=new Map<string,MigrationOutputOccurrence>();
+        for(const [name,value]of plan.fields){
+            if(root&&name==='collectionFormat'&&plan.type==='array')continue;
+            const originalField=root?(name==='description'&&description?description:{source:{resource:terminal.resource,pointer:terminal.pointer+'/'+escape(name)},scope:terminal}):undefined;
+            const originalDocument=originalField&&context.docs.get(originalField.source.resource)!,existing=originalField&&originalDocument!.dataNode(originalField.source.pointer);
+            if(existing&&originalDocument!.dataJson(existing.pointer)!==literal(value)){
+                issue(scope,'migration.parameter.annotation-collision','The Schema Object and flat declaration have different '+name+' values with no single faithful target field','target-representation');continue;
+            }
+            values.set(name,existing?{...value,origins:[...value.origins??[],{document:originalDocument!,pointer:originalField!.source.pointer,context,scope:originalField!.scope}]}:value);
+        }
+        if(plan.items)values.set('items',render(plan.items,false));
+        return {kind:'mapping',fields:values};
+    };
+    const compiled=render(plan) as Extract<MigrationOutputOccurrence,{kind:'mapping'}>;
+    for(const [name,value]of compiled.fields)fields.set(name,value);
+    const style=declaration.content?declaration.in==='query'?'form':'simple':declaration.style??(['query','cookie'].includes(declaration.in)?'form':'simple'),explode=declaration.explode??style==='form';
+    if(plan.type==='array'){
+        const format=style==='simple'?'csv':style==='form'?explode?'multi':'csv':style==='spaceDelimited'?'ssv':style==='pipeDelimited'?'pipes':undefined;
+        if(['spaceDelimited','pipeDelimited'].includes(style)&&explode)issue(scope,'migration.parameter.style-proof','An exploded delimited array has no defined equivalent Swagger serialization certificate','unavailable-proof');
+        if(!format||format==='multi'&&!['query','formData'].includes(declaration.in))issue(scope,'migration.parameter.style','This style/explode combination cannot be faithfully represented by Swagger collectionFormat','target-representation');
+        else{
+            const authored=plan.fields.get('collectionFormat');
+            if(authored&&literal(authored)!==JSON.stringify(format))issue(scope,'migration.parameter.annotation-collision','The Schema Object and flat declaration have different collectionFormat values with no single faithful target field','target-representation');
+            else fields.set('collectionFormat',authored??migrationValueOccurrence(format));
+        }
+    }else if(!['simple','form'].includes(style))issue(scope,'migration.parameter.style','This primitive parameter serialization is unavailable in Swagger','target-representation');
+    const occurrence:MigrationOutputOccurrence={
+        ...capturedMigrationOccurrence(document,terminal.pointer,{context,scope:terminal}) as Extract<MigrationOutputOccurrence,{kind:'captured'}>,
+        fields,omitted,nativeKind:scope.kind,
+        ...(description?{application:{identity:JSON.stringify(['header-reference-description',context.root,scope.resource,scope.pointer]),omitted:['description']}}:{}),
+        ...(scope!==terminal?{origins:[{document:context.docs.get(scope.resource)!,pointer:scope.pointer,context,scope,complete:true}]}:{}),
+    };
+    return Object.freeze({occurrence,ignored:false,history:Object.freeze(history),preserved:Object.freeze(preserved),
+        replacement:Object.freeze({context,application:scope,scope:terminal,schema:sourceSchema,proof:Object.freeze({kind:'flat-native-declaration',plan})})});
+}
+
+export type MigrationNativeMediaOutput=Readonly<{
+    occurrence:MigrationOutputOccurrence;
+    history:MigrationMediaExamplesOutput['history'];preserved:readonly GraphScope[];
+    inlined:MigrationMediaExamplesOutput['inlined'];literalProofs:MigrationMediaExamplesOutput['literalProofs'];
+    replacement:Readonly<{context:ReferenceGraph;application:GraphScope;scope:GraphScope;
+        proof:Readonly<{kind:'request-body-parameter'|'native-response';chain:readonly GraphScope[];
+            selectedMedia?:MigrationMediaExamplesOutput['media'][number];media:MigrationMediaExamplesOutput['media'];
+            required?:Readonly<{source:SourceLocation;value:boolean}>}>}>;
+    inlinedReferences:readonly Readonly<{context:ReferenceGraph;reference:GraphReference;target:GraphScope;complete:boolean}>[];
+}>;
+
+/** A native Body/Response is emitted from its original terminal declaration.
+ * The media proof has already selected exact examples and intended Schemas;
+ * this step only qualifies their single Swagger schema and native membership.
+ * FormData has its separate, shared field-language proof and emitter. */
+export function compileMigrationNativeMediaOutput(context:ReferenceGraph,scope:GraphScope,prepared:MigrationMediaExamplesOutput,
+    issue:MigrationIssue,callbacks:Readonly<{native:(context:ReferenceGraph,scope:GraphScope)=>MigrationOutputOccurrence}>):MigrationNativeMediaOutput|undefined {
+    if(scope.kind!=='request-body'&&scope.kind!=='response')return;
+    const request=scope.kind==='request-body',chain:GraphScope[]=[],references:{reference:GraphReference;target:GraphScope}[]=[],seen=new Set<string>();
+    const history:MigrationMediaExamplesOutput['history'][number][]=[...prepared.history];
+    let terminal=scope;
+    while(true){
+        const id=terminal.resource+'#'+terminal.pointer;
+        if(seen.has(id)||seen.size>=128){issue(scope,request?'migration.body.reference':'migration.response.reference',
+            'The captured '+(request?'RequestBody':'Response')+' chain has no bounded concrete target','source-incomplete');return;}
+        seen.add(id);chain.push(terminal);
+        const node=context.docs.get(terminal.resource)!.dataNode(terminal.pointer)!;
+        if(typeof node.value?.$ref!=='string')break;
+        if(node.children.size>1)history.push({source:terminal,label:'native_reference'});
+        const reference=context.referenceAs(terminal.resource,terminal.pointer,'$ref',scope.kind);
+        const target=reference?.resolution==='resolved'?context.scopeAs(reference.targetResource!,reference.targetPointer!,scope.kind):undefined;
+        if(!target){issue(scope,request?'migration.body.reference':'migration.response.reference',
+            'The captured '+(request?'RequestBody':'Response')+' chain has no bounded concrete target','source-incomplete');return;}
+        references.push({reference:reference!,target});terminal=target;
+    }
+    const document=context.docs.get(terminal.resource)!,declaration=document.dataNode(terminal.pointer)!;
+    if(request&&!isNativeFamily(terminal.family)){issue(scope,'migration.body.family','This request body has no supported owning specification family','source-incomplete');return;}
+    if(request&&!prepared.media.length){issue(scope,'migration.body.content','Swagger cannot bind an active body Parameter to an empty set of request media','target-representation');return;}
+    if(request&&prepared.media.some(media=>formBinding(terminal.family as '3.0'|'3.1'|'3.2',media.mediaType)!==undefined))return;
+    const selected=commonMediaSchemaOccurrence(context,terminal,prepared.media);
+    if(prepared.media.length&&selected===undefined){issue(scope,request?'migration.body.media-schema':'migration.response.media-schema',
+        'Swagger has one '+(request?'body':'response')+' schema; no common captured schema certificate establishes these representations','unavailable-proof');return;}
+    const chosen=selected===undefined?undefined:prepared.media[selected],fields=new Map<string,MigrationOutputOccurrence>(),omitted=new Set(['content']);
+    if(chosen)fields.set('schema',chosen.schema??migrationValueOccurrence({}));
+    if(request){fields.set('name',migrationValueOccurrence('body'));fields.set('in',migrationValueOccurrence('body'));}
+    else{
+        const examples=new Map(prepared.media.filter(media=>media.example).map(media=>[media.mediaType,media.example!]));
+        if(examples.size)fields.set('examples',Object.freeze({kind:'mapping',fields:examples}));
+        if(declaration.children.has('links')){
+            if(Object.keys(declaration.value.links).length)issue({resource:terminal.resource,pointer:terminal.pointer+'/links'},
+                'migration.links','Swagger has no standard Link Object representation','target-representation');
+            omitted.add('links');
+        }
+        const headers=context.scopeAs(terminal.resource,terminal.pointer+'/headers','header-map');
+        if(headers)fields.set('headers',callbacks.native(context,headers));
+    }
+    const description=(from:number):SourceLocation|undefined=>{
+        for(let index=from;index<chain.length-1;index++){
+            const owner=chain[index];
+            if(modernFamily(owner.family)&&context.docs.get(owner.resource)!.dataNode(owner.pointer+'/description'))
+                return {resource:owner.resource,pointer:owner.pointer+'/description'};
+        }
+        return declaration.children.has('description')?{resource:terminal.resource,pointer:terminal.pointer+'/description'}:undefined;
+    };
+    const selectedDescription=description(0),same=(a:SourceLocation|undefined,b:SourceLocation|undefined)=>a?.resource===b?.resource&&a?.pointer===b?.pointer;
+    const descriptionOverride=selectedDescription&&!same(selectedDescription,description(chain.length-1));
+    if(descriptionOverride)fields.set('description',capturedMigrationOccurrence(context.docs.get(selectedDescription.resource)!,selectedDescription.pointer,{context,scope:chain.find(owner=>owner.resource===selectedDescription.resource&&owner.pointer+'/description'===selectedDescription.pointer)!}));
+    const occurrence:MigrationOutputOccurrence={
+        ...capturedMigrationOccurrence(document,terminal.pointer,{context,scope:terminal}) as Extract<MigrationOutputOccurrence,{kind:'captured'}>,
+        fields,omitted,nativeKind:request?'parameter':'response',
+        ...(descriptionOverride?{application:{identity:JSON.stringify(['native-media-reference-description',context.root,scope.resource,scope.pointer]),omitted:['description']}}:{}),
+        origins:chain.slice(0,-1).map((owner,index)=>({document:context.docs.get(owner.resource)!,pointer:owner.pointer,context,scope:owner,
+            complete:same(selectedDescription,description(index))})),
+    };
+    const preserved=new Set(prepared.preserved);
+    for(const [index,media]of prepared.media.entries())if(index!==selected&&media.occurrence.schema)preserved.add(media.occurrence.schema);
+    const required=request&&declaration.children.has('required')?Object.freeze({source:{resource:terminal.resource,pointer:terminal.pointer+'/required'},value:declaration.value.required as boolean}):undefined;
+    return Object.freeze({occurrence,history:Object.freeze(history),preserved:Object.freeze([...preserved]),inlined:prepared.inlined,literalProofs:prepared.literalProofs,
+        replacement:Object.freeze({context,application:scope,scope:terminal,proof:Object.freeze({kind:request?'request-body-parameter':'native-response',chain:Object.freeze(chain),selectedMedia:chosen,media:prepared.media,required})}),
+        inlinedReferences:Object.freeze(references.map(({reference,target},index)=>Object.freeze({context,reference,target,complete:same(selectedDescription,description(index+1))}))),
+    });
+}
+
 function retainMediaAlternatives(source:SourcePlan,pointer:string,media:readonly string[],graph:ReferenceGraph,owners:MigrationSchemaOwners,selected:string):void {
     for(const name of media.filter(name=>name!==selected)){
         const at=pointer+'/content/'+escape(name)+'/schema';
@@ -60,8 +244,6 @@ export function downgradeSwagger(graph:ReferenceGraph,sources:Map<string,SourceP
     const forContext=(context:ReferenceGraph)=>{
         let value=metadata.get(context);if(!value){value=new SwaggerObjectMetadata(context,sources,owners,issue,external,exampleSources);metadata.set(context,value);}return value;
     };
-    // Snapshot examples before a different role consumes their original owner.
-    for(const context of contexts)forContext(context);
     // Form consumers are qualified against captured bodies. Their actual
     // final Parameters members and retained definitions are emitted together;
     // a RequestBody never occupies a temporary Parameter slot.
@@ -167,7 +349,6 @@ export function downgradeSwagger(graph:ReferenceGraph,sources:Map<string,SourceP
         if(!['parameter','header','request-body','operation','response','path-item'].includes(scope.kind))continue;
         const context=owners.contextOf(scope)??primary;
         const graph=context;
-        const annotations=forContext(context);
         const materials=owners.materialLocations(scope).filter(material=>material.source.doc.dataNode(material.location.pointer)&&!owners.retainedValue(material.location));
         const material=materials.find(material=>material.location.resource===scope.resource&&material.location.pointer===scope.pointer)??(materials.length===1?materials[0]:undefined);
         if(!material){
@@ -178,7 +359,9 @@ export function downgradeSwagger(graph:ReferenceGraph,sources:Map<string,SourceP
         const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)!.value;
         if(scope.kind==='parameter'||scope.kind==='header'){
             if(scope.kind==='header'&&inactiveMigrationHeader(graph,scope)&&!headerTargets.has(JSON.stringify([scope.resource,scope.pointer]))){
-                flatFields.push(...annotations.planIgnoredHeader(scope));continue;
+                const ignored=planIgnoredFlatHeader(context,scope);
+                flatFields.push(...ignored.preserved.map(schema=>({kind:'preserve' as const,source:schema,scope:schema,context,layout:'array-item' as const,label:'ignored_header_schema'})),
+                    {kind:'retain',source:scope,origin:scope,label:ignored.history.label,context,captured:context.docs.get(scope.resource)!});continue;
             }
             let declaration=value,schemaOwner=scope;
             if(typeof value?.$ref==='string'){
@@ -200,12 +383,13 @@ export function downgradeSwagger(graph:ReferenceGraph,sources:Map<string,SourceP
             if(scope.kind==='parameter'&&!['query','path','header'].includes(declaration.in)){
                 issue(scope,'migration.parameter.location','Swagger has no '+declaration.in+' parameter location','target-representation');continue;
             }
-            const metadata=annotations.planParameter(scope,declaration,schemaOwner);
-            flatFields.push(...metadata.fields);
+            const metadata=planFlatParameterMetadata(context,scope,declaration,issue,schemaOwner);
+            flatFields.push(...metadata.history.map(({source,label})=>({kind:'retain' as const,source,origin:source,label,context,captured:context.docs.get(schemaOwner.resource)!})));
             const input=schemaOwner===scope?material:owners.uniqueLocation(schemaOwner);
-            const contentSchema=declaration.content?annotations.planParameterContent(scope,input.source,input.location.pointer,schemaOwner):undefined;
+            const contentSchema=declaration.content?planFlatParameterContent(context,scope,issue,schemaOwner):undefined;
             if(declaration.content&&!contentSchema)continue;
-            if(contentSchema)flatFields.push(...contentSchema.fields);
+            if(contentSchema)flatFields.push(...planRetainFormHeaderOwners(context,owners,input.source,schemaOwner,input.location.pointer),
+                {kind:'retain',source:contentSchema.history,origin:contentSchema.history,label:'parameter_content',context,captured:context.docs.get(schemaOwner.resource)!});
             const style=declaration.content?declaration.in==='query'?'form':'simple':declaration.style??(['query','cookie'].includes(declaration.in)?'form':'simple'),explode=declaration.explode??style==='form';
             const shape=flatSchema(context,schemaOwner) as {type?:unknown}|undefined;
             if(shape?.type==='object'||Array.isArray(shape?.type)){
@@ -274,6 +458,7 @@ export function downgradeSwagger(graph:ReferenceGraph,sources:Map<string,SourceP
             if(!isNativeFamily(family)){issue(scope,'migration.body.family','This request body has no supported owning specification family','source-incomplete');continue;}
             const content=source.doc.dataNode(pointer+'/content'),media=[...content?.children.keys()??[]];
             if(!media.length){issue(scope,'migration.body.content','Swagger cannot bind an active body Parameter to an empty set of request media','target-representation');continue;}
+            const annotations=forContext(context);
             annotations.media(scope,source,pointer,true);
             const selected=commonMediaSchema(graph,sources,owners,source,pointer,scope,media);
             if(selected===undefined){issue(scope,'migration.body.media-schema','Swagger has one body schema; no common captured schema certificate establishes these representations','unavailable-proof');continue;}
@@ -308,6 +493,7 @@ export function downgradeSwagger(graph:ReferenceGraph,sources:Map<string,SourceP
             }
         }
         if(scope.kind==='response'&&typeof value?.$ref!=='string'){
+            const annotations=forContext(context);
             annotations.media(scope,source,pointer,false);
             const media=Object.keys(value.content??{}),selected=commonMediaSchema(graph,sources,owners,source,pointer,scope,media);
             if(media.length&&selected===undefined){issue(scope,'migration.response.media-schema','Swagger has one response schema; no common captured schema certificate establishes these representations','unavailable-proof');continue;}

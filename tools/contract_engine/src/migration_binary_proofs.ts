@@ -18,11 +18,17 @@ import type {MigrationIssue} from './migration_schema';
 const key=(scope:Pick<GraphScope,'resource'|'pointer'>)=>JSON.stringify([scope.resource,scope.pointer]);
 const fields=['type','nullable','minLength','maxLength','pattern','enum','const'] as const;
 const unique=<T>(values:readonly T[],identity:(value:T)=>string):T[]=>[...new Map(values.map(value=>[identity(value),value])).values()];
-export const binaryUseKey=(use:BinaryUse):string=>JSON.stringify([use.source.resource,use.source.pointer,use.schema.resource,use.schema.pointer]);
+export const binaryUseKey=(use:BinaryUse):string=>JSON.stringify([use.source.resource,use.source.pointer,use.schema.resource,use.schema.pointer,
+    use.kind,use.representation,use.kind==='part'?undefined:use.mediaType]);
+const useMetadataKey=(use:BinaryUse)=>JSON.stringify([binaryUseKey(use),binaryPathKey(use.path),use.mediaType]);
 type State={scope:GraphScope;path:readonly BinaryStep[];ambient:readonly GraphScope[];domains:readonly (readonly string[])[];envelope:GraphScope;root:string;history:readonly {scope:GraphScope;path:readonly BinaryStep[]}[]};
 type LiteralPlan={field:'enum'|'const';assertion:string;remaining?:readonly string[];unchanged?:boolean};
 type Language={lengths:readonly number[];values:readonly string[]};
-type Case={scope:GraphScope;paths:BinaryPaths;states:State[];literals:LiteralPlan[];literalValues?:Map<string,readonly string[]>;scalar?:string;complete:boolean};
+type Case={scope:GraphScope;uses:readonly BinaryUse[];paths:BinaryPaths;states:State[];literals:LiteralPlan[];literalValues?:Map<string,readonly string[]>;scalar?:string;complete:boolean};
+export type BinaryConstraintOutput=Readonly<{
+    fields:ReadonlyMap<string,string>;omitted:ReadonlySet<string>;conjunctions:readonly string[];retained:readonly string[];
+}>;
+type OutputPlan=Omit<BinaryConstraintOutput,'conjunctions'>&Readonly<{conjunctions:readonly string[];guard?:string}>;
 
 /** Finite source-domain certificates. Generated predicates describe lengths,
  * never byte contents. Source acceptance is decided only by the canonical
@@ -58,11 +64,12 @@ export class BinaryConstraintProofs {
         const result=[...seen.values()];this.positiveCache.set(key(initial),result);return result;
     }
     async prepare(uses:readonly BinaryUse[]):Promise<void>{
-        const roots=new Map<string,{use:BinaryUse;paths:(readonly BinaryStep[])[]}>();
+        const roots=new Map<string,{use:BinaryUse;uses:BinaryUse[];paths:(readonly BinaryStep[])[]}>();
         for(const use of uses){
-            this.inspect();const id=binaryUseKey(use),root=roots.get(id)??{use,paths:[]};root.paths.push(use.path);roots.set(id,root);
+            this.inspect();const id=binaryUseKey(use),root=roots.get(id)??{use,uses:[],paths:[]};root.uses.push(use);root.paths.push(use.path);roots.set(id,root);
         }
-        for(const [id,{use,paths}]of roots){
+        for(const [id,{use,uses,paths}]of roots){
+            const capturedUses=Object.freeze(unique(uses,useMetadataKey));
             const cases=new Map<string,Case>(),pending:State[]=unique(paths,binaryPathKey).map(path=>({scope:use.schema,path,ambient:[],domains:[],envelope:use.schema,root:id,history:[]}));
             const seen=new Set<string>();
             for(let index=0;index<pending.length;index++){
@@ -71,7 +78,7 @@ export class BinaryConstraintProofs {
                 const stateKey=JSON.stringify([key(at),state.path,context.map(key).sort(),state.domains,key(state.envelope),state.history.map(item=>[key(item.scope),item.path])]);
                 if(seen.has(stateKey))continue;seen.add(stateKey);
                 if(seen.size>2048)throw new SourceError('limit.migration.binary-proof','A binary occurrence exceeds 2048 assertion route states');
-                const entry=cases.get(key(at))??{scope:at,paths:[],states:[],literals:[],complete:true};
+                const entry=cases.get(key(at))??{scope:at,uses:capturedUses,paths:[],states:[],literals:[],complete:true};
                 entry.paths=unique([...entry.paths,state.path],binaryPathKey);entry.states.push({...state,ambient:context});cases.set(key(at),entry);
                 const value=this.graph.docs.get(at.resource)!.dataNode(at.pointer)?.value;
                 if(!value||typeof value!=='object'||Array.isArray(value))continue;
@@ -290,50 +297,84 @@ export class BinaryConstraintProofs {
     requiresLiteralOwner(use:BinaryUse):boolean {
         return [...this.cases.get(binaryUseKey(use))?.values()??[]].some(entry=>entry.literals.some(plan=>!plan.unchanged));
     }
-    scalar(scope:GraphScope):string|undefined {
-        const entries=[...this.cases.values()].flatMap(cases=>{const entry=cases.get(key(scope));return entry&&entry.paths.some(path=>!path.length)?[entry]:[];});
+    /** Containing object/array cases retain the actual raw part uses that
+     * reached them. Their own media representation may be modeled data; that
+     * does not erase the independently proved nested raw-instance paths. */
+    usesFor(scope:GraphScope):readonly BinaryUse[] {
+        return Object.freeze(unique([...this.cases.values()].flatMap(cases=>cases.get(key(scope))?.uses??[]),useMetadataKey));
+    }
+    private casesFor(scope:GraphScope,selectedUses?:readonly BinaryUse[]):readonly Case[] {
+        const selected=selectedUses===undefined?this.cases.keys():new Set(selectedUses.map(binaryUseKey));
+        return [...selected].flatMap(id=>{const entry=this.cases.get(id)?.get(key(scope));return entry?[entry]:[];});
+    }
+    scalar(scope:GraphScope,selectedUses?:readonly BinaryUse[]):string|undefined {
+        const entries=this.casesFor(scope,selectedUses).filter(entry=>entry.paths.some(path=>!path.length));
         if(!entries.length||entries.some(entry=>entry.scalar===undefined))return;
         const assertions=[...new Set(entries.map(entry=>entry.scalar!))];
         return assertions.length===1?assertions[0]:'{"anyOf":['+assertions.join(',')+']}';
     }
-    projectGuards(sources:ReadonlyMap<string,SourcePlan>,from:string):void {
-        for(const [id,language]of this.guards){
-            const [resource,pointer]=JSON.parse(id) as [string,string],scope=this.graph.scopeAs(resource,pointer,'schema');
-            if(!scope||scope.family!==from)continue;
-            const source=sources.get(resource)!,at=source.current(pointer);if(at===undefined)continue;
-            const all=at+'/allOf';if(!source.doc.dataNode(all))source.set(all,[]);
-            source.exact(all+'/'+source.doc.dataNode(all)!.children.size,this.lengthAssertion(language.lengths));
-        }
-    }
-    projectLiterals(sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,from:string,to:string,issue:MigrationIssue):void {
-        const entries=new Map<string,Case[]>();
-        for(const cases of this.cases.values())for(const entry of cases.values())if(entry.scope.family===from&&entry.paths.some(path=>path.length)){
-            const values=entries.get(key(entry.scope))??[];values.push(entry);entries.set(key(entry.scope),values);
-        }
-        for(const cases of entries.values()){
-            const scope=cases[0].scope,source=sources.get(scope.resource)!,pointer=source.current(scope.pointer);if(pointer===undefined)continue;
+    private outputPlan(scope:GraphScope,from:string,to:string,issue:MigrationIssue,cases:readonly Case[],guard?:Language):OutputPlan {
+        const fields=new Map<string,string>(),omitted=new Set<string>(),conjunctions:string[]=[],retained:string[]=[];
+        const result=():OutputPlan=>Object.freeze({fields,omitted,conjunctions:Object.freeze(conjunctions),retained:Object.freeze(retained),
+            ...(guard&&scope.family===from?{guard:this.lengthAssertion(guard.lengths)}:{})});
+        if(scope.family!==from)return result();
+        const literals=cases.filter(entry=>entry.paths.some(path=>path.length));
+        if(literals.length){
             const value=this.graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
             for(const field of ['enum','const'] as const)if(Object.hasOwn(value??{},field)){
-                const plans=cases.map(entry=>entry.literals.find(plan=>plan.field===field));
+                const plans=literals.map(entry=>entry.literals.find(plan=>plan.field===field));
                 if(plans.some(plan=>!plan)||new Set(plans.map(plan=>plan?.assertion)).size!==1){
                     issue({...scope,pointer:scope.pointer+'/'+field},'migration.schema.binary-literal','The finite containing literal has no common exact projection at every captured raw occurrence','unavailable-proof');continue;
                 }
                 if(plans.every(plan=>plan!.unchanged))continue;
+                omitted.add(field);retained.push(field);
                 if(plans[0]!.remaining!==undefined){
                     const remaining=plans[0]!.remaining!;
-                    owners.retainLiteralValue({...scope,pointer:scope.pointer+'/'+field},source,pointer+'/'+field,'binary_container_literal');
-                    if(remaining.length)source.exact(pointer+'/'+field,field==='enum'?'['+remaining.join(',')+']':remaining[0]);
-                    else{
-                        const at=pointer+'/allOf';if(!source.doc.dataNode(at))source.set(at,[]);
-                        source.set(at+'/'+source.doc.dataNode(at)!.children.size,modernFamily(to)?{not:{}}:restrictedBooleanSchema(false,to));
-                    }
+                    if(remaining.length){fields.set(field,field==='enum'?'['+remaining.join(',')+']':remaining[0]);omitted.delete(field);}
+                    else conjunctions.push(JSON.stringify(modernFamily(to)?{not:{}}:restrictedBooleanSchema(false,to)));
                     continue;
                 }
                 if(!modernFamily(to))throw new SourceError('migration.binary.literal-route','A raw-byte equality assertion requires a modern target after reverse literal projection');
-                owners.retainLiteralValue({...scope,pointer:scope.pointer+'/'+field},source,pointer+'/'+field,'binary_container_literal');
-                const at=pointer+'/allOf';if(!source.doc.dataNode(at))source.set(at,[]);
-                source.exact(at+'/'+source.doc.dataNode(at)!.children.size,plans[0]!.assertion);
+                conjunctions.push(plans[0]!.assertion);
             }
+        }
+        return result();
+    }
+    /** Consume the existing original certificates. Raw exact fields and
+     * conjunctions are laid out by the final occurrence compiler; no working
+     * source document participates in selecting this assertion projection. */
+    output(scope:GraphScope,from:string,to:string,issue:MigrationIssue,selectedUses?:readonly BinaryUse[]):BinaryConstraintOutput {
+        const cases=this.casesFor(scope,selectedUses),guard=selectedUses===undefined||cases.length?this.guards.get(key(scope)):undefined;
+        const plan=this.outputPlan(scope,from,to,issue,cases,guard);
+        return Object.freeze({fields:plan.fields,omitted:plan.omitted,retained:plan.retained,
+            conjunctions:Object.freeze([...(plan.guard?[plan.guard]:[]),...plan.conjunctions])});
+    }
+    /** Transitional writer delegates the same original plan. Guard predicates
+     * precede literal retirement exactly as before; remove this adapter when
+     * the final occurrence consumer owns every active family. */
+    project(sources:ReadonlyMap<string,SourcePlan>,owners:MigrationSchemaOwners,from:string,to:string,issue:MigrationIssue):void {
+        const entries=new Map<string,{scope:GraphScope;cases:Case[]}>();
+        for(const cases of this.cases.values())for(const entry of cases.values())if(entry.scope.family===from){
+            const id=key(entry.scope),values=entries.get(id)??{scope:entry.scope,cases:[]};values.cases.push(entry);entries.set(id,values);
+        }
+        for(const id of this.guards.keys())if(!entries.has(id)){
+            const [resource,pointer]=JSON.parse(id) as [string,string],scope=this.graph.scopeAs(resource,pointer,'schema');
+            if(scope?.family===from)entries.set(id,{scope,cases:[]});
+        }
+        const plans=[...entries].flatMap(([id,{scope,cases}])=>{
+            const source=sources.get(scope.resource)!,pointer=source.current(scope.pointer);if(pointer===undefined)return [];
+            return [{scope,source,plan:this.outputPlan(scope,from,to,issue,cases,this.guards.get(id))}];
+        });
+        const append=(source:SourcePlan,pointer:string,assertion:string)=>{
+            const at=pointer+'/allOf';if(!source.doc.dataNode(at))source.set(at,[]);
+            source.exact(at+'/'+source.doc.dataNode(at)!.children.size,assertion);
+        };
+        for(const {scope,source,plan}of plans)if(plan.guard){const pointer=source.current(scope.pointer);if(pointer!==undefined)append(source,pointer,plan.guard);}
+        for(const {scope,source,plan}of plans){
+            const pointer=source.current(scope.pointer);if(pointer===undefined)continue;
+            for(const field of plan.retained)owners.retainLiteralValue({...scope,pointer:scope.pointer+'/'+field},source,pointer+'/'+field,'binary_container_literal');
+            for(const [field,raw]of plan.fields)source.exact(pointer+'/'+field,raw);
+            for(const assertion of plan.conjunctions)append(source,pointer,assertion);
         }
     }
 }

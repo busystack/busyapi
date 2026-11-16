@@ -1,6 +1,7 @@
 import type {GraphScope,ReferenceGraph,GraphReference} from './reference_graph';
 import {pointerFragment} from './reference_graph';
 import {SourceError,segments} from './document';
+import {migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
 import {type SourcePlan} from './source_plan';
 import {MigrationSchemaOwners} from './migration_schema_owners';
 import type {MigrationIssue} from './migration_schema';
@@ -56,12 +57,12 @@ export function conditionalMappingFailure(graph:ReferenceGraph,scope:GraphScope,
 /** Contextual constant reduction needs facts outside the applicator being
  * removed. Stop at the conditional/dependency boundary; using its own allOf
  * constraints as premises would erase the cause of a contradiction. */
-function conditionalApplicatorContext(graph:ReferenceGraph,scope:GraphScope,owners:MigrationSchemaOwners,references:readonly GraphReference[]):
+function conditionalApplicatorContext(graph:ReferenceGraph,scope:GraphScope,independent:(scope:GraphScope)=>boolean):
     Readonly<{guard:SchemaGuardAssumptions;assumptions:readonly GraphScope[]}>|undefined {
     const pending=[scope],seen=new Set<string>();
     while(pending.length){
         const child=pending.pop()!,id=JSON.stringify([child.resource,child.pointer]);
-        if(seen.has(id)||owners.hasRootConsumer(child,references))continue;
+        if(seen.has(id)||independent(child))continue;
         if(seen.size>=128)return;seen.add(id);
         for(const parent of graph.schemaParentsOf(child)){
             if(parent.resource!==child.resource)continue;
@@ -165,23 +166,26 @@ export function discardInactiveMigrationSchema(graph:ReferenceGraph,origin:{reso
     if(current!==undefined){owners.admit(source,4);source.remove(current,true,true,true);}
 }
 
-/** Restricted families can express every proved annotation-free constant.
- * Lower before child conversion so unsupported Boolean applicators do not
- * obstruct their equivalent constant. Independently used children retain CST
- * owners and ordinary reference repair; surviving root metadata stays put.
- */
-export function lowerConstantSchemaApplicators(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan,target:string,
-    owners:MigrationSchemaOwners,references:readonly GraphReference[]):void {
-    if(graph.literalContainer(scope.resource,scope.pointer)!==undefined||graph.hasOverlappingScope(scope.resource,scope.pointer))return;
+type LogicalKeyword='allOf'|'anyOf'|'oneOf'|'not';
+type ConstantApplicatorContext=Readonly<{guard:SchemaGuardAssumptions;assumptions:readonly GraphScope[]}>;
+type ConstantApplicatorSelection=Readonly<{
+    constant?:boolean;whole:boolean;contextual?:ConstantApplicatorContext;
+    applications:readonly Readonly<{keyword:LogicalKeyword;children:readonly GraphScope[];selected:readonly GraphScope[];
+        equivalent?:GraphScope;truth?:readonly (boolean|undefined)[]}>[];
+}>;
+
+/** The same original assertion/annotation proof drives final output and the
+ * staged adapter. A child is selected by its typed application, never by a
+ * current pointer or by a schema invented during conversion. */
+function constantApplicatorSelection(graph:ReferenceGraph,scope:GraphScope,options:Readonly<{
+    independent:(scope:GraphScope)=>boolean;projected?:boolean;selected?:(field:string)=>boolean;
+}>):ConstantApplicatorSelection|undefined {
     const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
-    const fields=['allOf','anyOf','oneOf','not'].filter(field=>Object.hasOwn(value??{},field));
-    if(!fields.length)return;
-    const conditional=conditionalContext(graph,scope)||owners.isProjectionSource(scope),proofs=new MigrationSchemaProofs(graph);
+    const fields=(['allOf','anyOf','oneOf','not'] as const).filter(field=>Object.hasOwn(value??{},field));
+    if(!fields.length||options.selected&&Object.keys(value??{}).some(field=>!options.selected!(field)))return;
+    const conditional=conditionalContext(graph,scope)||options.projected,proofs=new MigrationSchemaProofs(graph);
     const retained=proofs.conjuncts(scope),presence=new MigrationPropertyPresence(graph);
-    // These facts survive a true reduction: direct assertions, fixed references
-    // and allOf are retained. Facts established only by a removed logical
-    // choice or dependency cannot erase their own cause.
-    const contextual=conditional?(conditionalApplicatorContext(graph,scope,owners,references)??{
+    const contextual=conditional?(conditionalApplicatorContext(graph,scope,options.independent)??{
         guard:{domains:proofs.domains(scope),present:(name:string)=>retained.some(part=>{
             const body=graph.docs.get(part.resource)!.dataNode(part.pointer)?.value;
             return !graph.referenceObject(body,part)&&body?.required?.includes(name)&&requiredInBothDirections(graph,part,name);
@@ -192,67 +196,101 @@ export function lowerConstantSchemaApplicators(graph:ReferenceGraph,scope:GraphS
         const child=graph.scopeAs(scope.resource,scope.pointer+'/'+field+'/'+index,'schema');
         return child&&proofs.annotationsInactiveIn(child,contextual!.guard.domains);
     }));
-    const constant=(conditional?constantCondition(graph,scope):constantSchemaAssertion(graph,scope))??
-        (contextualTruth===false?false:contextualTruth===true&&childrenInactive()?true:undefined);
-    const retireChild=(child:GraphScope,label:string)=>{
-        discardInactiveMigrationSchema(graph,child,source,owners,references);
-        const at=source.current(child.pointer,child.resource),parent=source.current(scope.pointer,scope.resource);
-        if(at!==undefined&&parent!==undefined&&at.startsWith(parent+'/'))
-            owners.move(child,source,at,label,{context:owners.contextOf(scope)??graph,layout:'array-item'});
-    };
+    const originalConstant=conditional?constantCondition(graph,scope):constantSchemaAssertion(graph,scope);
+    const constant=originalConstant??(contextualTruth===false?false:contextualTruth===true&&childrenInactive()?true:undefined);
+    const applications:ConstantApplicatorSelection['applications'][number][]=[];
     if(constant===undefined){
         if(!conditional)return;
         for(const keyword of ['anyOf','oneOf'] as const)if(Array.isArray(value?.[keyword])){
-            const field=source.current(scope.pointer+'/'+keyword,scope.resource);
-            const parent=source.current(scope.pointer,scope.resource);
-            if(field===undefined||parent===undefined||field!==parent+'/'+keyword)continue;
             const children:GraphScope[]=value[keyword].map((_:unknown,index:number)=>graph.scopeAs(scope.resource,scope.pointer+'/'+keyword+'/'+index,'schema'));
             if(children.some(child=>!child))continue;
             const falseInContext=(child:GraphScope)=>proofs.validationConstant(child)===false||
                 !!contextual&&proofs.guardedTruth(child,contextual.guard,contextual.assumptions)===false;
             const selected=proofs.equivalentBranch(scope,keyword,contextual?.guard,contextual?.assumptions);
-            let successful:GraphScope[]|undefined;
-            if(selected&&children.every(child=>child.pointer===selected.pointer||falseInContext(child)||proofs.annotationFree(child)))
-                successful=[selected];
+            let successful:GraphScope[]|undefined,truth:(boolean|undefined)[]|undefined;
+            if(selected&&children.every(child=>child.pointer===selected.pointer||falseInContext(child)||proofs.annotationFree(child)))successful=[selected];
             else {
-                const truth=children.map(child=>proofs.validationConstant(child)??
-                    (contextual?proofs.guardedTruth(child,contextual.guard,contextual.assumptions):undefined));
-                if(truth.every(value=>value!==undefined)&&truth.some(Boolean)&&(keyword==='anyOf'||truth.filter(Boolean).length===1))
-                    successful=children.filter((_,index)=>truth[index]);
+                truth=children.map(child=>proofs.validationConstant(child)??(contextual?proofs.guardedTruth(child,contextual.guard,contextual.assumptions):undefined));
+                if(truth.every(value=>value!==undefined)&&truth.some(Boolean)&&(keyword==='anyOf'||truth.filter(Boolean).length===1))successful=children.filter((_,index)=>truth![index]);
             }
-            if(!successful)continue;
-            const selectedOwners=successful.map(child=>{
-                const current=source.current(child.pointer,child.resource);
-                if(current===undefined)throw new SourceError('migration.schema.logical-owner','A selected logical branch lost its material schema');
-                return owners.move(child,source,current,'logical_choice',{context:owners.contextOf(scope)??graph,layout:'array-item'});
-            });
-            for(const child of children)if(!successful.includes(child))retireChild(child,'logical_original');
-            const at=source.current(scope.pointer+'/'+keyword,scope.resource);if(at!==undefined)source.remove(at,true,true,true);
-            const current=source.current(scope.pointer,scope.resource);
-            const effect=owners.isolateApplication(scope,source,current!,keyword,[],target);
-            owners.admit(effect.source);effect.source.set(effect.location.pointer,{allOf:selectedOwners.map(owner=>({$ref:owners.reference(owner,target)}))});
+            if(successful)applications.push(Object.freeze({keyword,children:Object.freeze(children),selected:Object.freeze(successful),
+                ...(selected&&successful.length===1&&successful[0]===selected?{equivalent:selected}:{}),...(truth?{truth:Object.freeze(truth)}:{})}));
         }
-        return;
+    }else for(const keyword of fields){
+        if(constant&&keyword==='allOf')continue;
+        const pointers=keyword==='not'?[scope.pointer+'/not']:
+            [...graph.docs.get(scope.resource)!.dataNode(scope.pointer+'/'+keyword)!.children.keys()].map(index=>scope.pointer+'/'+keyword+'/'+index);
+        const children=pointers.map(pointer=>graph.scopeAs(scope.resource,pointer,'schema')).filter((scope):scope is GraphScope=>scope!==undefined);
+        applications.push(Object.freeze({keyword,children:Object.freeze(children),selected:Object.freeze([])}));
     }
-    const pointer=source.current(scope.pointer,scope.resource);if(pointer===undefined)return;
-    for(const name of fields){
-        // A contextual truth certificate can depend on these retained
-        // conjuncts. Keeping allOf also preserves its successful annotations.
-        if(constant&&name==='allOf')continue;
-        const children=name==='not'?[scope.pointer+'/not']:
-            [...graph.docs.get(scope.resource)!.dataNode(scope.pointer+'/'+name)!.children.keys()].map(index=>scope.pointer+'/'+name+'/'+index);
-        for(const original of children){
-            const child=graph.scopeAs(scope.resource,original,'schema');if(child)retireChild(child,'constant_applicator');
-        }
-        const at=source.doc.dataNode(pointer+'/'+name)?.pointer;
-        if(at!==undefined){owners.admit(source,4);source.remove(at,true,true,true);}
-        if(constant&&(name==='anyOf'||name==='oneOf'))owners.retireApplication(scope,name);
+    return applications.length?Object.freeze({constant,whole:originalConstant!==undefined,contextual,applications:Object.freeze(applications)}):undefined;
+}
+
+export type MigrationConstantApplicatorsOutput=Readonly<{
+    fields:ReadonlyMap<string,MigrationOutputOccurrence>;omitted:ReadonlySet<string>;
+    conjunctions:readonly MigrationOutputOccurrence[];preserved:readonly never[];
+    replacement?:Readonly<{scope:GraphScope;truth:boolean;context:'whole'|'application'}>;
+    unapplied:readonly Readonly<{context:ReferenceGraph;application:GraphScope;scope:GraphScope;
+        proof:Readonly<{kind:'constant-applicator'|'logical-choice';keyword:string;constant?:boolean;
+            whole:boolean;selected:readonly GraphScope[];equivalent?:GraphScope;truth?:readonly (boolean|undefined)[];
+            contextual?:ConstantApplicatorContext}>}>[];
+}>;
+
+/** Constant or equivalent logical applications emit final Schema occurrences.
+ * The original parent remains complete only for an unconditional certificate;
+ * contextual effects identify their application-qualified replacement. */
+export function compileMigrationConstantApplicatorsOutput(context:ReferenceGraph,scope:GraphScope,target:string,
+    callbacks:Readonly<{independent:(scope:GraphScope)=>boolean;projected?:boolean;selected?:(field:string)=>boolean;
+        schema:(context:ReferenceGraph,scope:GraphScope)=>MigrationOutputOccurrence}>):MigrationConstantApplicatorsOutput|undefined {
+    if(target!=='2.0'&&target!=='3.0')return;
+    const plan=constantApplicatorSelection(context,scope,callbacks);if(!plan)return;
+    const fields=new Map<string,MigrationOutputOccurrence>(),omitted=new Set<string>(),conjunctions:MigrationOutputOccurrence[]=[],unapplied:MigrationConstantApplicatorsOutput['unapplied'][number][]=[];
+    for(const application of plan.applications){
+        omitted.add(application.keyword);
+        for(const child of application.children)if(!application.selected.includes(child))unapplied.push(Object.freeze({context,application:scope,scope:child,
+            proof:Object.freeze({kind:plan.constant===undefined?'logical-choice':'constant-applicator',keyword:application.keyword,
+                constant:plan.constant,whole:plan.whole,selected:application.selected,equivalent:application.equivalent,truth:application.truth,contextual:plan.contextual})}));
+        if(application.selected.length)conjunctions.push(Object.freeze({kind:'mapping',fields:new Map([['allOf',Object.freeze({kind:'array',
+            members:Object.freeze(application.selected.map(child=>callbacks.schema(context,child)))}) as MigrationOutputOccurrence]])}));
     }
-    // Keep captured reference fields even when their constant target is known;
-    // those independent connections still participate in publication proofs.
-    if(!constant)for(const [field,assertion]of Object.entries(restrictedBooleanSchema(false,target))){
-        owners.admit(source);source.set(pointer+'/'+field,assertion);
+    if(plan.constant===false)for(const [name,assertion]of Object.entries(restrictedBooleanSchema(false,target))){
+        fields.set(name,migrationValueOccurrence(assertion));omitted.delete(name);
     }
+    return Object.freeze({fields,omitted,conjunctions:Object.freeze(conjunctions),preserved:Object.freeze([] as const),
+        ...(plan.constant!==undefined?{replacement:Object.freeze({scope,truth:plan.constant,context:plan.whole?'whole':'application'})}:{}),
+        unapplied:Object.freeze(unapplied)});
+}
+
+/** Transitional mutable adapter; its admission and physical overlap checks do
+ * not constrain independent final typed occurrences. */
+export function lowerConstantSchemaApplicators(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan,target:string,
+    owners:MigrationSchemaOwners,references:readonly GraphReference[]):void {
+    if(graph.literalContainer(scope.resource,scope.pointer)!==undefined||graph.hasOverlappingScope(scope.resource,scope.pointer))return;
+    const plan=constantApplicatorSelection(graph,scope,{independent:child=>owners.hasRootConsumer(child,references),projected:owners.isProjectionSource(scope)});if(!plan)return;
+    const retireChild=(child:GraphScope,label:string)=>{
+        discardInactiveMigrationSchema(graph,child,source,owners,references);
+        const at=source.current(child.pointer,child.resource),parent=source.current(scope.pointer,scope.resource);
+        if(at!==undefined&&parent!==undefined&&at.startsWith(parent+'/'))owners.move(child,source,at,label,{context:owners.contextOf(scope)??graph,layout:'array-item'});
+    };
+    for(const application of plan.applications){
+        const field=source.current(scope.pointer+'/'+application.keyword,scope.resource),parent=source.current(scope.pointer,scope.resource);
+        if(field===undefined||parent===undefined||field!==parent+'/'+application.keyword)continue;
+        const selected=application.selected.map(child=>{
+            const current=source.current(child.pointer,child.resource);
+            if(current===undefined)throw new SourceError('migration.schema.logical-owner','A selected logical branch lost its material schema');
+            return owners.move(child,source,current,'logical_choice',{context:owners.contextOf(scope)??graph,layout:'array-item'});
+        });
+        for(const child of application.children)if(!application.selected.includes(child))retireChild(child,plan.constant===undefined?'logical_original':'constant_applicator');
+        const current=source.current(scope.pointer+'/'+application.keyword,scope.resource);
+        if(current!==undefined){owners.admit(source,4);source.remove(current,true,true,true);}
+        if(selected.length){
+            const pointer=source.current(scope.pointer,scope.resource)!;
+            const effect=owners.isolateApplication(scope,source,pointer,application.keyword as 'anyOf'|'oneOf',[],target);
+            owners.admit(effect.source);effect.source.set(effect.location.pointer,{allOf:selected.map(owner=>({$ref:owners.reference(owner,target)}))});
+        }else if(plan.constant&&(application.keyword==='anyOf'||application.keyword==='oneOf'))owners.retireApplication(scope,application.keyword);
+    }
+    const pointer=source.current(scope.pointer,scope.resource);
+    if(plan.constant===false&&pointer!==undefined)for(const [field,assertion]of Object.entries(restrictedBooleanSchema(false,target))){owners.admit(source);source.set(pointer+'/'+field,assertion);}
 }
 
 /** Remove a proved inactive, unconsumed branch before vocabulary conversion.

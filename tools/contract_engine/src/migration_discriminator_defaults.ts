@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {modernFamily} from './specification';
 import {SourceError} from './document';
 import type {GraphScope,ReferenceGraph} from './reference_graph';
 import type {SourceLocation} from './source_plan';
@@ -27,7 +28,7 @@ export async function planMigrationDiscriminatorDefaults(input:MigrationInput,co
     let proposedBytes=0,proposedChecks=0;
     for(const scope of graph.scopesFor('schema')){
         const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
-        if(scope.family!=='3.2'||typeof value?.discriminator?.propertyName!=='string'||value.discriminator.defaultMapping!==undefined)continue;
+        if(!modernFamily(scope.family)||typeof value?.discriminator?.propertyName!=='string'||value.discriminator.defaultMapping!==undefined)continue;
         const name=value.discriminator.propertyName,location={...scope,pointer:scope.pointer+'/discriminator'};
         if(requirements.requires(scope,name))continue;
         if(requirements.exhausted){
@@ -66,7 +67,7 @@ export async function planMigrationDiscriminatorDefaults(input:MigrationInput,co
     const proved=await proveDiscriminatorFallbacks(input,context,candidates);
     for(const plan of plans){
         const alternatives=plan.candidates.filter(candidate=>proved.has(candidate));
-        const location={...plan.scope,pointer:plan.scope.pointer+'/discriminator',decisionKey:key(plan.scope)};
+        const location={...plan.scope,pointer:plan.scope.pointer+'/discriminator',decisionKey:JSON.stringify([graph.root,key(plan.scope)])};
         if(!alternatives.length){
             const limited=plan.candidates.some(candidate=>candidate.limited);
             issue(location,'migration.discriminator.unproven',limited?

@@ -41,18 +41,35 @@ function fixture(version,format,independent=true,bodyMode){
  const resources=objects.map((value,index)=>({id:ids[index],generation:index+1,text:(format==='yaml'?'# Keep source organization 雪\r\n'+YAML.stringify(value,{aliasDuplicateObjects:false}).replaceAll('\n','\r\n'):JSON.stringify(value)).replaceAll('"EXACT"','9007199254740993.000').replaceAll('EXACT','9007199254740993.000')+'\r\n'}));
  return {root,resources,snapshot:'coordinated-documents',destination:'file:///converted/'};
 }
-for(const format of ['yaml','json'])test(`${format} planning retains entry, direction, resource and literal interpretations independently`,()=>{
+for(const format of ['yaml','json'])test(`${format} planning retains entry, direction, resource and literal interpretations independently`,async()=>{
  const input=fixture('2.0',format,true,'inline'),primary=createGraph(input),problems=[];
  assert.equal(analyse(input).status,'complete');
  const contexts=migrationDocumentContexts(input,primary,(...problem)=>{problems.push(problem);return false;});
  assert.deepEqual(problems,[]);assert.equal(contexts.length,3);
  for(const context of contexts){
-  assert(context.uses.every(use=>use.entryNamespace===context.graph.root));
-  const shared=context.uses.filter(use=>use.resource.endsWith('/models.'+format)&&use.pointer==='/definitions/Node'&&use.role==='schema');
-  assert.deepEqual(shared.map(use=>use.direction).sort(),context.graph.root.endsWith('/models.'+format)?['neutral']:['neutral','request','response']);
-  assert(shared.every(use=>use.family==='2.0'&&use.dialect==='urn:busyapi:schema-dialect:swagger-2.0'&&use.baseUri.endsWith('/models.'+format)&&use.resourceBoundary===''));
-  assert(shared.every(use=>use.schemaResourceIdentity===JSON.stringify([use.resource,use.baseUri,use.resourceBoundary,use.family,use.dialect])));
-  assert(context.uses.some(use=>use.literal&&use.pointer==='/x-literal'&&use.direction==='neutral'));
+  const resource='file:///owners/models.'+format,shared=context.graph.scopeAs(resource,'/definitions/Node','schema');
+  assert(shared&&context.graph.isEntryUse(shared));
+  assert.equal(shared.family,'2.0');assert.equal(shared.dialect,'urn:busyapi:schema-dialect:swagger-2.0');
+  assert.equal(shared.base,resource);assert.equal(shared.resourcePointer,'');
+  assert.equal(context.graph.literalContainer(context.graph.root,'/x-literal/$ref'),'/x-literal');
+  assert(!context.graph.entryReferences().some(reference=>reference.resource===context.graph.root&&reference.pointer.startsWith('/x-literal')));
+  const capture={...input,root:context.graph.root},payloads=['{"n":9007199254740993.000}','{"n":1}'];
+  for(const subject of ['request-body','response-body']){
+   const checked=await evaluateSchemas({...capture,runtimeInstances:payloads.map(text=>({subject,location:'application/json',text,schema:{resource,pointer:shared.pointer}}))});
+   assert.equal(checked.complete,true,JSON.stringify(checked.findings));
+   assert.deepEqual(checked.runtimeEvaluations.map(value=>value.valid),[true,false]);
+  }
+  for(const operation of context.graph.operations()){
+   const plan=requestOperation({...capture,resource:operation.source.resource,pointer:operation.source.pointer,occurrence:operation.occurrence});
+   for(const schema of [plan.requestBody.content[0].schema,plan.responses[0].content[0].schema]){
+    let at=schema;
+    for(let depth=0;depth<128;depth++){
+     const edge=context.graph.referenceAs(at.resource,at.pointer,'$ref','schema');if(!edge)break;
+     assert.equal(edge.resolution,'resolved');at={resource:edge.targetResource,pointer:edge.targetPointer};
+    }
+    assert.equal(at.resource,resource);assert.equal(at.pointer,shared.pointer);
+   }
+  }
  }
 });
 for(const version of versions)for(const targetVersion of versions)for(const format of ['yaml','json'])for(const independent of [false,true])

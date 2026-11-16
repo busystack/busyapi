@@ -1,11 +1,12 @@
 import {richTextField} from './authoring';
-import {segments,SourceError} from './document';
+import {escape,segments,SourceError} from './document';
 import {relativeMarkdownDestinations} from './markdown_links';
 import {relocateSharedMarkdownLinks} from './markdown_relocation';
 import type {RelocationField} from './migration_relocation';
 import type {SourceLocation} from './source_plan';
 import type {MigrationIssue} from './migration_schema';
 import {documentUriBase,type GraphScope,type ReferenceGraph} from './reference_graph';
+import {migrationOccurrenceSources,migrationOccurrenceSourceTail,type MigrationOutputOccurrence,type MigrationOccurrenceSourceView} from './migration_occurrences';
 
 export type CapturedMarkdown=Readonly<{
     original:SourceLocation;
@@ -15,6 +16,60 @@ export type CapturedMarkdown=Readonly<{
     namespace:string;
     scope:GraphScope;
 }>;
+/** Only an actual final native description discharges a rendering obligation.
+ * Opaque history and a scalar copied under another field retain data, not its
+ * rendered context. This inspects the existing occurrence membership once. */
+export function missingMigrationMarkdown(captured:readonly CapturedMarkdown[],roots:Iterable<MigrationOutputOccurrence>,
+    family:string):readonly CapturedMarkdown[] {
+    type Rendering=Readonly<{view:MigrationOccurrenceSourceView;namespaces:ReadonlySet<string>;value:string;tail:readonly string[]}>;
+    const rendered=new Map<string,Rendering[]>(),visited=new Set<MigrationOutputOccurrence>();let work=0;
+    const field=(node:MigrationOutputOccurrence,name:string):MigrationOutputOccurrence|undefined=>{
+        if(node.kind==='mapping')return node.fields.get(name);
+        if(node.kind!=='captured'||node.members)return;
+        const names=new Set([...node.document.dataNode(node.pointer)!.children.keys(),...node.fields?.keys()??[]]);
+        for(const before of names)if(!node.omitted?.has(before)&&(node.names?.get(before)??before)===name){
+            const member=node.fields?.get(before);if(member)return member;
+            const original=node.document.dataNode(node.pointer+'/'+escape(before));
+            if(original)return {kind:'captured',document:node.document,pointer:original.pointer,context:node.context,scope:node.scope};
+        }
+    };
+    const scalar=(node:MigrationOutputOccurrence|undefined):unknown=>node?.kind==='value'?node.value:
+        node?.kind==='captured'?node.document.dataNode(node.pointer)?.value:node?.kind==='address'?'planned-reference':undefined;
+    const walk=(node:MigrationOutputOccurrence,inherited:ReadonlySet<string>,opaque=false)=>{
+        if(visited.has(node))return;visited.add(node);
+        if(++work>400000)throw new SourceError('limit.migration.markdown','Documentation delivery exceeds 400000 output occurrences');
+        const namespaces=new Set([...inherited,...node.namespaces??[]]),literal=opaque||node.kind==='captured'&&node.opaque===true;
+        const kind=node.nativeKind??(node.kind==='captured'&&node.pointer===node.scope?.pointer?node.scope.kind:node.origin?.scope?.pointer===node.origin?.pointer?node.origin?.scope?.kind:undefined);
+        const description=kind&&!literal?field(node,'description'):undefined,value=scalar(description);
+        // These are the native object selectors used by authoring metadata;
+        // source membership supplies unchanged values, never a target parse.
+        if(kind&&typeof value==='string'&&richTextField(kind,family,
+            Object.fromEntries(['$ref','type','in','flow'].map(name=>[name,scalar(field(node,name))])),'description')){
+            const direct=node.kind==='captured'&&description?.kind==='captured'&&description.document===node.document&&
+                description.pointer===node.pointer+'/description'&&!node.fields?.has('description')&&!node.names?.has('description');
+            for(const view of migrationOccurrenceSources(direct?node:description!))if(!view.opaque&&view.context){
+                const id=JSON.stringify([view.document.id,view.pointer]),values=rendered.get(id)??[];
+                values.push({view,namespaces,value,tail:direct?['description']:[]});rendered.set(id,values);
+            }
+        }
+        const members=node.kind==='mapping'?[...node.fields.values()]:node.kind==='array'?node.members:
+            node.kind==='captured'?node.members??[...node.fields??[]].filter(([name])=>!node.omitted?.has(name)).map(([,member])=>member):[];
+        for(const member of members)walk(member,namespaces,literal);
+    };
+    for(const root of roots)walk(root,new Set());
+    return Object.freeze(captured.filter(source=>{
+        for(let pointer=source.original.pointer;;pointer=pointer.slice(0,pointer.lastIndexOf('/'))){
+            for(const rendering of rendered.get(JSON.stringify([source.original.resource,pointer]))??[]){
+                if(rendering.value!==source.value||rendering.view.context!.root!==source.namespace&&!rendering.namespaces.has(source.namespace))continue;
+                const tail=migrationOccurrenceSourceTail(rendering.view,source.original,source.scope);
+                if(tail&&tail.length===rendering.tail.length&&tail.every((name,index)=>name===rendering.tail[index]))return false;
+            }
+            if(!pointer)break;
+        }
+        return true;
+    }));
+}
+
 type Mapped=(original:SourceLocation,namespace:string,scope:GraphScope)=>readonly SourceLocation[];
 type Target=Readonly<{source:CapturedMarkdown;location:SourceLocation;scope:GraphScope;context:ReferenceGraph;value:string}>;
 const key=(location:SourceLocation)=>JSON.stringify([location.resource,location.pointer]);

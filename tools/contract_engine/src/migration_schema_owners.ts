@@ -551,19 +551,6 @@ export class MigrationSchemaOwners {
         return material.doc.dataNode(pointerAt)?{resource:url.href,pointer:pointerAt}:undefined;
     }
 
-    /** A flat declaration copies value fields, not the independent Schema
-     * Object's target identity. Preserve exact CST data/comments and retire
-     * schema-target provenance only in the new use. */
-    copyAssertionField(source:SourcePlan,pointer:string,input:SourcePlan,from:string):void {
-        const captured=input.fork();this.admit(source,4);
-        if(source.doc.dataNode(pointer))source.remove(pointer,true,true,true);
-        source.copy(captured,from,pointer,true);
-        for(const context of this.contexts)for(const scope of context.entryScopes())if(scope.kind==='schema'){
-            this.inspectUse();const locations=scope.resource===source.original.id?source.origins.get(scope.pointer):source.foreignOrigins.get(scope.resource+'#'+scope.pointer);
-            for(const at of [...locations??[]])if(at===pointer||at.startsWith(pointer+'/'))locations!.delete(at);
-        }
-    }
-
     materializeNativeUse(scope:GraphScope,source:SourcePlan,pointer:string,input:SourcePlan,from:string):void {
         const captured=input.fork();
         // Ignored siblings remain literal data. A pure Reference Object needs
@@ -1069,15 +1056,6 @@ export class MigrationSemanticOrigins {
     }
     locations(namespace:string,origin:SourceLocation,scope:GraphScope|undefined):readonly SourceLocation[] {
         this.inspect();return scope?this.records.get(this.key(namespace,origin,scope.kind))?.locations??[]:[];
-    }
-    projectLocations(project:(location:SourceLocation)=>readonly SourceLocation[]):void {
-        for(const record of this.records.values()){
-            this.inspect();const locations=new Map<string,SourceLocation>();
-            for(const location of record.locations)for(const current of project(location)){
-                this.inspect();locations.set(JSON.stringify([current.resource,current.pointer]),current);
-            }
-            record.locations=[...locations.values()];
-        }
     }
     /** Project surviving typed fields after actual structural edits. The next
      * family capture has a new CST coordinate space; literal review provenance

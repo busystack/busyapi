@@ -17,10 +17,11 @@ export type MigrationSchemaReferenceRequirements=Readonly<{
 /** Keep each original entry/role/resource interpretation. Fixed targets and
  * dynamic candidate closure come only from the canonical projection; output
  * layout cannot select a candidate or turn ignored siblings into assertions. */
-export function migrationSchemaReferences(contexts:readonly ReferenceGraph[]):MigrationSchemaReferenceRequirements {
+export function migrationSchemaReferences(contexts:readonly ReferenceGraph[],selected?:ReadonlyMap<ReferenceGraph,ReadonlySet<GraphScope>>):MigrationSchemaReferenceRequirements {
     const references:MigrationSchemaReference[]=[],requiredAnchors:{context:ReferenceGraph;scope:GraphScope}[]=[];
     const anchors=new Set<GraphScope>();let work=0;
-    for(const context of contexts)for(const reference of context.entryReferences()){
+    for(const context of contexts)for(const reference of selected?context.references:context.entryReferences()){
+        if(selected&&!selected.get(context)?.has(context.referenceOwner(reference)!))continue;
         if(reference.kind!=='schema'||reference.connection||!['$ref','$dynamicRef'].includes(reference.keyword))continue;
         const scope=context.scopeAs(reference.resource,reference.pointer,'schema')!;
         const value=context.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;

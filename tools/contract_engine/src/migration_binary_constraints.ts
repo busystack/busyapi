@@ -1,6 +1,5 @@
 import {SourceError,type SourceDocument} from './document';
 import {compare,decimal} from './exact_numbers';
-import type {SourcePlan} from './source_plan';
 import {universalNamePatterns} from './migration_schema_regex';
 
 /** A legacy opaque instance is the bijective Latin-1 octet view, not UTF-8
@@ -112,16 +111,4 @@ export function rawConstraintProjection(document:SourceDocument,pointer:string,e
         assertions.push(literals.includes('')?'{"maxLength":0}':'{"not":{}}');retained.push(name);
     }
     return finish();
-}
-
-/** Transitional source writer consumes the same certified effects. The final
- * occurrence compiler assigns conjunction membership without this adapter. */
-export function projectRawConstraints(source:SourcePlan,pointer:string,captured:SourceDocument,capturedPointer:string,
-    retain:(field:string)=>void,equivalent?:string):void {
-    const projection=rawConstraintProjection(captured,capturedPointer,equivalent);
-    for(const field of projection.omitted)source.remove(pointer+'/'+field);
-    for(const field of projection.retained)retain(field);
-    if(!projection.assertions.length)return;
-    const at=pointer+'/allOf';if(!source.doc.dataNode(at))source.set(at,[]);
-    for(const assertion of projection.assertions)source.exact(at+'/'+source.doc.dataNode(at)!.children.size,assertion);
 }

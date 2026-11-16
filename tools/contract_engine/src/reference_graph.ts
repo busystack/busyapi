@@ -505,7 +505,18 @@ export class ReferenceGraph {
                 const resolved = this.resolveConnection(ref);
                 Object.assign(ref, resolved);
                 if (ref.targetResource !== undefined && ref.targetPointer !== undefined && ref.resolution === 'resolved') {
-                    const scope = this.scope(ref.targetResource, ref.targetPointer);
+                    let scope = this.scope(ref.targetResource, ref.targetPointer);
+                    if(ref.kind==='schema'&&scope.kind!=='schema'){
+                        // A native role may be the nearest physical context.
+                        // A Schema reference instead enters its already
+                        // declared resource frame; equal URI spellings do not
+                        // turn that declaration into a document base.
+                        for(let pointer=ref.targetPointer;;pointer=pointer.slice(0,pointer.lastIndexOf('/'))){
+                            const frame=this.scopeAs(ref.targetResource,pointer,'schema');
+                            if(frame&&frame.resourcePointer===pointer){scope=frame;break;}
+                            if(!pointer)break;
+                        }
+                    }
                     this.index(ref.targetResource, ref.targetPointer, ref.kind, scope);
                 }
             }
@@ -867,7 +878,7 @@ export class ReferenceGraph {
         }
         if (this.indexed.has(id)) {
             const previous=kind==='schema'&&depth>0?this.schemaAdmissions.get(id):undefined;
-            const sameContext=previous&&(['base','resourcePointer','dialect','family'] as const).every(field=>previous.inherited[field]===inherited[field]);
+            const sameContext=previous&&(['base','baseOrigin','resourcePointer','dialect','family'] as const).every(field=>previous.inherited[field]===inherited[field]);
             const value=previous&&this.docs.get(resource)!.dataNode(pointer)?.value;
             // A native Components schema map can also be an independently
             // referenced Schema Object. Its applicators may reach a member

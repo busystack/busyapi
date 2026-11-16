@@ -2,10 +2,11 @@ import type {GraphScope,GraphReference,ReferenceGraph} from './reference_graph';
 import type {SourcePlan} from './source_plan';
 import type {MigrationSchemaOwners} from './migration_schema_owners';
 import {constantSchemaAssertion} from './schema_constant_assertions';
+import type {MigrationOutputOccurrence} from './migration_occurrences';
 
 type Field='unevaluatedProperties'|'unevaluatedItems';
 const fields:readonly Field[]=['unevaluatedProperties','unevaluatedItems'];
-const destination=(field:Field)=>field==='unevaluatedProperties'?'additionalProperties':'items';
+const destination=(field:Field):'additionalProperties'|'items'=>field==='unevaluatedProperties'?'additionalProperties':'items';
 
 /** Core 2020-12 §§10.3, 11.2–3. An explicit additionalProperties covers all
  * remaining names, and explicit items together with prefixItems covers all
@@ -25,6 +26,49 @@ export function migrationUnevaluatedMapping(value:any,field:Field,containsAll=fa
     return 'local';
 }
 
+type UnevaluatedSelection=Readonly<{field:Field;destination:'additionalProperties'|'items';scope:GraphScope;
+    mode:'inactive'|'local';contains?:GraphScope;containsConstant?:boolean}>;
+function unevaluatedSelections(context:ReferenceGraph,scope:GraphScope):readonly UnevaluatedSelection[] {
+    const value=context.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
+    const contains=context.scopeAs(scope.resource,scope.pointer+'/contains','schema');
+    const truth=contains?constantSchemaAssertion(context,contains):undefined,selections:UnevaluatedSelection[]=[];
+    for(const field of fields){
+        const mode=migrationUnevaluatedMapping(value,field,truth===true);if(mode===undefined)continue;
+        const child=context.scopeAs(scope.resource,scope.pointer+'/'+field,'schema');
+        if(child)selections.push(Object.freeze({field,destination:destination(field),scope:child,mode,contains,containsConstant:truth}));
+    }
+    return Object.freeze(selections);
+}
+export type MigrationUnevaluatedOutput=Readonly<{
+    fields:ReadonlyMap<string,MigrationOutputOccurrence>;names:ReadonlyMap<string,string>;omitted:ReadonlySet<string>;
+    conjunctions:readonly never[];preserved:readonly never[];tail?:GraphScope;
+    unapplied:readonly Readonly<{context:ReferenceGraph;application:GraphScope;scope:GraphScope;
+        proof:Readonly<{kind:'unevaluated-local-mapping';mapping:'inactive';field:Field;contains?:GraphScope;containsConstant?:boolean}>}>[];
+}>;
+
+/** The canonical local coverage certificate selects the original child. A
+ * tuple compiler consumes tail directly; no renamed working field becomes its
+ * semantic origin. Never-applied children are retired only as applications. */
+export function compileMigrationUnevaluatedOutput(context:ReferenceGraph,scope:GraphScope,target:string,
+    schema:(context:ReferenceGraph,scope:GraphScope)=>MigrationOutputOccurrence):MigrationUnevaluatedOutput|undefined {
+    if(target!=='2.0'&&target!=='3.0')return;
+    const selections=unevaluatedSelections(context,scope);if(!selections.length)return;
+    const fields=new Map<string,MigrationOutputOccurrence>(),names=new Map<string,string>(),omitted=new Set<string>();
+    const unapplied:MigrationUnevaluatedOutput['unapplied'][number][]=[];let tail:GraphScope|undefined;
+    for(const selected of selections){
+        if(selected.mode==='inactive'){
+            omitted.add(selected.field);unapplied.push(Object.freeze({context,application:scope,scope:selected.scope,
+                proof:Object.freeze({kind:'unevaluated-local-mapping',mapping:selected.mode,field:selected.field,
+                    contains:selected.contains,containsConstant:selected.containsConstant})}));
+        }else{
+            names.set(selected.field,selected.destination);fields.set(selected.field,schema(context,selected.scope));
+            if(selected.field==='unevaluatedItems')tail=selected.scope;
+        }
+    }
+    return Object.freeze({fields,names,omitted,conjunctions:Object.freeze([] as const),preserved:Object.freeze([] as const),
+        ...(tail?{tail}:{}),unapplied:Object.freeze(unapplied)});
+}
+
 function independent(graph:ReferenceGraph,scope:GraphScope):boolean {
     return graph.literalContainer(scope.resource,scope.pointer)===undefined&&!graph.hasOverlappingScope(scope.resource,scope.pointer);
 }
@@ -35,12 +79,9 @@ function independent(graph:ReferenceGraph,scope:GraphScope):boolean {
 export function discardInactiveUnevaluated(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan,
     owners:MigrationSchemaOwners,references:readonly GraphReference[]):void {
     if(!independent(graph,scope))return;
-    const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
-    const contains=graph.scopeAs(scope.resource,scope.pointer+'/contains','schema');
-    const containsAll=contains!==undefined&&constantSchemaAssertion(graph,contains)===true;
-    for(const field of fields){
-        if(migrationUnevaluatedMapping(value,field,containsAll)!=='inactive')continue;
-        const original={resource:scope.resource,pointer:scope.pointer+'/'+field},current=source.current(original.pointer,scope.resource);
+    for(const selected of unevaluatedSelections(graph,scope)){
+        if(selected.mode!=='inactive')continue;
+        const original=selected.scope,current=source.current(original.pointer,scope.resource);
         if(current!==undefined&&!owners.hasConsumers(original,references)){
             owners.admit(source,4);source.remove(current,true,true,true);
         }
@@ -53,12 +94,9 @@ export function discardInactiveUnevaluated(graph:ReferenceGraph,scope:GraphScope
 export function migrateSchemaUnevaluated(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan,pointer:string,
     owners:MigrationSchemaOwners,references:readonly GraphReference[]):string|undefined {
     if(!independent(graph,scope))return;
-    const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
-    const contains=graph.scopeAs(scope.resource,scope.pointer+'/contains','schema');
-    const containsAll=contains!==undefined&&constantSchemaAssertion(graph,contains)===true;
     let tail:string|undefined;
-    for(const field of fields){
-        const mode=migrationUnevaluatedMapping(value,field,containsAll);if(mode===undefined)continue;
+    for(const selected of unevaluatedSelections(graph,scope)){
+        const {field,mode}=selected;
         const original={resource:scope.resource,pointer:scope.pointer+'/'+field},current=source.current(original.pointer,scope.resource);
         if(current!==pointer+'/'+field)continue;
         if(mode==='inactive'){

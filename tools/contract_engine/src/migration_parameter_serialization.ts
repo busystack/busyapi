@@ -2,7 +2,8 @@ import {emitMigrationSequence} from './migration_emission';
 import {escape,SourceDocument,SourceError} from './document';
 import type {ExternalExampleResourcePacket} from './external_examples';
 import {pointerFragment,type GraphScope,type ReferenceGraph} from './reference_graph';
-import {ParameterSemantics,parameterStyle} from './parameter_semantics';
+import {ParameterSemantics,parameterStyle,type ParameterOccurrence} from './parameter_semantics';
+import {migrationOperationUses,type MigrationOperationUse} from './migration_operation_contexts';
 import {FiniteMigrationDomain} from './migration_finite_domain';
 import {evaluateSchemas} from './schema_evaluation';
 import {migrationScopeUses} from './migration_documents';
@@ -57,7 +58,7 @@ class ParameterProofBudget {
 }
 
 /** Resolve through the canonical Parameter owner, including reference chains.
- * Media references have already been materialized by the shared preparation. */
+ * Media references retain the original canonical captured owner. */
 function declaration(graph:ReferenceGraph,at:SourceLocation):Declaration|undefined {
  let parameters=parameterModels.get(graph);
  if(!parameters){parameters=new ParameterSemantics(graph);parameterModels.set(graph,parameters);}
@@ -595,286 +596,291 @@ function sameParameterExampleOrder(graph:ReferenceGraph,after:readonly Declarati
  return true;
 }
 
-/** Identity-value mappings preserve cross-property assertions, requiredness,
- * independent schemas and examples without splitting one constrained object
- * into unrelated parameters. The common allocator still owns every move.
- * Proved obsolete native flags retire directly: SourcePlan preserves their
- * actual YAML consumers, and prepared semantic owners retain typed uses. An
- * unreferenced scalar does not need an invented historical Schema component. */
+export type MigrationParameterSchema=Readonly<
+ {kind:'captured';scope:GraphScope}|
+ {kind:'finite';type?:string;values:Domain;conjuncts:readonly GraphScope[];items?:Readonly<Record<string,string>>}|
+ {kind:'empty-language'}|{kind:'empty-text'}
+>;
+export type MigrationParameterMember=Readonly<{
+ name:string;location:'query'|'cookie';required:boolean;schema:MigrationParameterSchema;
+ media?:string;allowReserved?:true;allowEmptyValue?:true;
+}>;
+export type MigrationParameterOutput=Readonly<{
+ context:ReferenceGraph;scope:GraphScope;schema?:GraphScope;media?:SourceLocation;
+ kind:'retire-reserved'|'empty-language'|'empty-text'|'fields'|'repeated-field'|'singleton-cookie'|'identity';
+ members:readonly MigrationParameterMember[];examples?:ParameterExampleProjection;
+ retired:readonly SourceLocation[];history:readonly SourceLocation[];
+ preservedSchemas:readonly GraphScope[];retainedExamples:readonly GraphScope[];
+}>;
+export type MigrationParameterOutputPlan=Readonly<{
+ definitions:readonly MigrationParameterOutput[];
+ operations:readonly Readonly<{context:ReferenceGraph;use:MigrationOperationUse;
+  parameters:readonly Readonly<{parameter:ParameterOccurrence;definition?:MigrationParameterOutput}>[]}>[];
+}>;
+
+/** One original Parameter supplies both the semantic proof and its intended
+ * target members. All enums remain exact JSON tokens; captured Schema and
+ * Example owners are never replaced with parsed output or working locations. */
+async function parameterOutput(graph:ReferenceGraph,scope:GraphScope,target:string,issue:MigrationIssue,
+ examples:readonly ExternalExampleResourcePacket[],budget:ParameterProofBudget):Promise<MigrationParameterOutput|undefined> {
+ const authored=graph.docs.get(scope.resource)!.dataNode(scope.pointer)!.value;
+ const reserved=target==='2.0'&&authored?.in==='query'&&authored.allowReserved===true&&!authored.content&&typeof authored.$ref!=='string';
+ if(!reserved&&(scope.family!=='3.2'||typeof authored?.$ref==='string'||authored?.in!=='querystring'&&!(authored?.in==='cookie'&&authored?.style==='cookie')))return;
+ const before=declaration(graph,scope);
+ const at=(name:string):SourceLocation=>({resource:scope.resource,pointer:scope.pointer+'/'+escape(name)});
+ const existing=(names:readonly string[])=>names.filter(name=>graph.docs.get(scope.resource)!.dataNode(at(name).pointer)).map(at);
+ const member=(owner:Declaration,schema:MigrationParameterSchema,allowEmptyValue=false):MigrationParameterMember=>Object.freeze({
+  name:owner.value.name,location:owner.value.in as 'query'|'cookie',required:owner.value.required===true,schema,
+  ...(owner.media?{media:owner.media}:{}),...(owner.value.in==='query'&&owner.value.allowReserved===true?{allowReserved:true}:{}),
+  ...(allowEmptyValue?{allowEmptyValue:true}:{})});
+ const result=(kind:MigrationParameterOutput['kind'],members:readonly MigrationParameterMember[],projection?:ParameterExampleProjection,
+  options:Readonly<{retired?:readonly string[];history?:readonly string[];preserveSchema?:boolean;retainExamples?:boolean}>={}):MigrationParameterOutput=>{
+  const retainedExamples:GraphScope[]=[];
+  if(options.retainExamples&&before)for(const layer of [scope,...(before.mediaOwner?[before.mediaOwner]:[])])
+   for(const name of graph.docs.get(layer.resource)!.dataNode(layer.pointer+'/examples')?.children.keys()??[]){
+    const example=graph.scopeAs(layer.resource,layer.pointer+'/examples/'+escape(name),'example');if(example)retainedExamples.push(example);
+   }
+  return Object.freeze({context:graph,scope,schema:before?.schema,media:before?.mediaOwner,kind,members:Object.freeze(members),
+   ...(projection?{examples:projection}:{}),retired:Object.freeze(existing(options.retired??[])),history:Object.freeze(existing([...options.history??[],...(projection?['example','examples']:[])])),
+   preservedSchemas:Object.freeze(options.preserveSchema&&before?.schema?[before.schema]:[]),retainedExamples:Object.freeze(retainedExamples)});
+ };
+ if(reserved){
+  const values=before?.schema&&await domain(graph,before,examples,budget);
+  const kinds=before?.schema&&new MigrationSchemaProofs(graph).domains(before.schema),type=kinds?.size===1?[...kinds][0]:undefined;
+  if(before&&values&&type&&['string','number','boolean','array'].includes(type)){
+   const after:Declaration={...before,scope:{...before.scope,family:'2.0'},value:{...before.value,allowReserved:undefined,type,
+    collectionFormat:type==='array'?'multi':undefined}};
+   if(equalWire(before,after,values)&&await wireLanguage(graph,before,values,examples,budget))
+    return result('retire-reserved',[],undefined,{retired:['allowReserved']});
+  }
+  return;
+ }
+ const whole=authored.in==='querystring',field={...scope,pointer:scope.pointer+(whole?'/in':'/style')};
+ const fail=(suffix:string,message:string,reason:'unavailable-proof'|'target-representation'='unavailable-proof')=>
+  issue(field,'migration.parameter.'+(whole?'querystring':'cookie')+'-'+suffix,message,reason);
+ if(target==='2.0'&&!whole){fail('target','Swagger has no native cookie Parameter location; an ordinary Header is not an equivalent cookie owner','target-representation');return;}
+ if(!before?.schema){fail('proof','No captured effective schema establishes the complete parameter value domain');return;}
+ const values=await domain(graph,before,examples,budget);
+ if(whole&&values?.length===0){
+  const after:Declaration={...before,...(target==='2.0'?{media:undefined,mediaOwner:undefined}:{}),value:{...before.value,in:'query'}};
+  return result('empty-language',[member(after,target==='2.0'?{kind:'empty-language'}:{kind:'captured',scope:before.schema})],undefined,
+   {retired:['allowEmptyValue'],history:target==='2.0'?['content']:[],preserveSchema:target==='2.0'});
+ }
+ if(whole&&values&&emptyTextDomain(before,values)&&before.value.required===true){
+  fail('target','A required whole-query empty text value has no named target owner retaining required presence without emitting a field','target-representation');return;
+ }
+ if(whole&&values&&emptyTextDomain(before,values)&&before.value.required!==true){
+  const after:Declaration={...before,media:undefined,mediaOwner:undefined,wholeForm:false,value:{...before.value,in:'query',style:'form',explode:true}};
+  if(!equalEmptyTextWire(before,after,values)){fail('proof','The empty text value has no equal omitted-field target serialization');return;}
+  let projectedExamples:ParameterExampleProjection;
+  try{projectedExamples=await parameterExamples(graph,before,[after],values,examples,undefined,false,true);}
+  catch(error){if(!(error instanceof SourceError))throw error;fail(error.code.endsWith('example-target')?'example-target':'example-proof',error.message,error.code.endsWith('example-target')?'target-representation':'unavailable-proof');return;}
+  return result('empty-text',[member(after,{kind:'empty-text'})],projectedExamples,
+   {retired:['allowEmptyValue'],history:['content'],preserveSchema:true,retainExamples:true});
+ }
+ if(whole&&(!before.media||!formMedia(before.media))){
+  const essence=before.media?.split(';')[0].trim().toLowerCase(),charset=before.media&&mediaTypes(before.media,false)[0].parameters.get('charset');
+  const textCodec=essence==='text/plain'&&values?.every(raw=>wire(before,raw)!==undefined);
+  if((charset===undefined||['utf-8','us-ascii'].includes(charset))&&(essence==='application/json'||essence?.endsWith('+json')||textCodec))
+   fail('target','The selected whole-query media uses percent-encoded field-free framing; named query Parameters necessarily add a name/value delimiter','target-representation');
+  else fail('media-proof','No captured whole-query media/charset certificate establishes an equivalent complete target serialization language');
+  return;
+ }
+ if(whole&&!defaultFormEncoding(graph,before)){
+  fail('encoding-proof','No established scalar form certificate covers these Encoding instructions; advanced positional and nested Encoding remain separately assigned');return;
+ }
+ if(!values){fail('proof','An exhaustive finite source domain could not be established within the captured proof budget');return;}
+ const factors=queryFactors(graph,before,values,budget),schemaExamples=whole?schemaExampleCandidates(graph,before.schema):undefined;
+ const layer=(at:SourceLocation)=>{
+  const doc=graph.docs.get(at.resource)!,single=doc.dataNode(at.pointer+'/example'),named=doc.dataNode(at.pointer+'/examples');
+  return {present:!!single||!!named,choices:!!single||!!named?.children.size};
+ };
+ const parameterLayer=layer(scope),mediaLayer=before.mediaOwner?layer(before.mediaOwner):{present:false,choices:false};
+ const hasExamples=parameterLayer.choices||mediaLayer.choices||!mediaLayer.present&&!!schemaExamples&&(!schemaExamples.complete||schemaExamples.values.length>0);
+ const splitCookie=!whole&&factors&&!factors.restriction&&factors.fields.every(field=>field.type!=='array')&&
+  !equalWire(before,{...before,value:{...before.value,style:'form',explode:true}},values);
+ const identityQuery:Declaration={...before,media:undefined,mediaOwner:undefined,scope:{...before.scope,family:target},value:{...before.value,in:'query',style:'form',explode:true}};
+ const identityWire=whole&&target!=='2.0'&&(equalWire(before,identityQuery,values)||equalWire(before,{...identityQuery,value:{...identityQuery.value,allowReserved:true}},values));
+ if(factors&&!factors.restriction&&factors.fields.length&&(splitCookie||whole&&(target==='2.0'||!hasExamples||!identityWire||factors.fields.some(field=>field.type==='array')))){
+  const declarations:Declaration[]=factors.fields.map(field=>{
+   const result:Declaration={...before,wholeForm:false,media:undefined,mediaOwner:undefined,scope:{...before.scope,family:target},
+    value:{...before.value,name:field.name,in:whole?'query':'cookie',required:field.required,style:'form',explode:true,
+     ...(target==='2.0'?{type:field.type,collectionFormat:field.type==='array'?'multi':undefined,allowEmptyValue:true}:{})}};
+   if(whole&&target!=='2.0'&&!equalQueryFieldWire(before,result,field.name,values)){
+    const reserved={...result,value:{...result.value,allowReserved:true}};if(equalQueryFieldWire(before,reserved,field.name,values))return reserved;
+   }
+   if(!whole&&!equalRepeatedCookieField(before,result,field.name,values))return {...result,media:field.type==='string'?'text/plain':'application/json'};
+   return result;
+  });
+  if(!values.every(raw=>equalFactorWire(before,declarations,raw))||!await wireLanguage(graph,before,values,examples,budget)){
+   fail('proof','The complete field product does not preserve original escaping, ordered repeated fields or captured inversion');return;
+  }
+  let projectedExamples:ParameterExampleProjection;
+  try{projectedExamples=await parameterExamples(graph,before,declarations,values,examples,factors.fields.map(field=>field.name));}
+  catch(error){if(!(error instanceof SourceError))throw error;fail(error.code.endsWith('example-target')?'example-target':'example-proof',error.message,error.code.endsWith('example-target')?'target-representation':'unavailable-proof');return;}
+  if(target==='2.0'&&projectedExamples.fields.some(field=>field.length)){
+   fail('example-target','Swagger flat Parameters have no standard field retaining these active whole-query examples and their selection names','target-representation');return;
+  }
+  const order=projectedExamples.order;
+  const members=order.map(index=>{
+   const field=factors.fields[index],empty=whole&&field.values.some(raw=>{const doc=new SourceDocument(raw,'file:///empty-field.json',true,'json'),node=doc.dataNode('')!;
+    return node.kind==='string'&&node.value===''||node.kind==='array'&&[...node.children.values()].some(node=>node.kind==='string'&&node.value==='');});
+   const items=field.type==='array'?finiteArrayItems(field.values):undefined;
+   return member(declarations[index],{kind:'finite',type:field.type,values:field.values,conjuncts:field.schemas,...(items?{items}:{})},empty);
+  });
+  return result('fields',members,{...projectedExamples,fields:order.map(index=>projectedExamples.fields[index]),order:order.map((_,index)=>index)},
+   {retired:whole?['allowEmptyValue']:['allowReserved','allowEmptyValue'],history:whole?['content']:[],preserveSchema:true,retainExamples:true});
+ }
+ if(target==='2.0'){
+  if(factors?.restriction)fail('factorization',factors.restriction,'target-representation');else fail('proof','No complete finite factorization into valid flat Swagger Parameters has been established');
+  return;
+ }
+ const repeated=whole&&!factors?.restriction?await repeatedField(graph,before,values,examples,budget):undefined;
+ if(repeated){
+  const after:Declaration={...before,wholeForm:false,media:undefined,mediaOwner:undefined,value:{...before.value,name:repeated.name,in:'query',required:repeated.required,style:'form',explode:true}};
+  let projectedExamples:ParameterExampleProjection;
+  try{projectedExamples=await parameterExamples(graph,before,[after],values,examples,[repeated.name]);}
+  catch(error){if(!(error instanceof SourceError))throw error;fail(error.code.endsWith('example-target')?'example-target':'example-proof',error.message,error.code.endsWith('example-target')?'target-representation':'unavailable-proof');return;}
+  return result('repeated-field',[member(after,{kind:'finite',type:'array',values:repeated.values,conjuncts:[repeated.schema]})],projectedExamples,
+   {retired:['allowEmptyValue'],history:['content'],preserveSchema:true,retainExamples:true});
+ }
+ const formTarget:Declaration={...before,media:undefined,mediaOwner:undefined,scope:{...scope,family:target},value:{...before.value,content:undefined,in:whole?'query':'cookie',style:'form',explode:true}};
+ if(!whole&&!equalWire(before,formTarget,values)&&values.length&&values.every(raw=>singletonCookieValue(raw)!==undefined)){
+  const projected=values.map(raw=>singletonCookieValue(raw)!),kinds=new Set(projected.map(raw=>new SourceDocument(raw,'file:///cookie-element.json',true,'json').dataNode('')!.kind));
+  const media=kinds.size===1&&kinds.has('string')?'text/plain':[...kinds].every(kind=>['number','boolean','null'].includes(kind))?'application/json':undefined;
+  const after={...formTarget,media};
+  if(media&&equalSingletonCookieWire(before,after,values)&&await wireLanguage(graph,before,values,examples,budget)){
+   let projectedExamples:ParameterExampleProjection;
+   try{projectedExamples=await parameterExamples(graph,before,[after],values,examples,undefined,true);}
+   catch(error){if(!(error instanceof SourceError))throw error;fail(error.code.endsWith('example-target')?'example-target':'example-proof',error.message,error.code.endsWith('example-target')?'target-representation':'unavailable-proof');return;}
+   return result('singleton-cookie',[member(after,{kind:'finite',...(kinds.size===1?{type:[...kinds][0]}:{}),values:projected,conjuncts:[]})],projectedExamples,
+    {retired:['style','explode','allowReserved'],preserveSchema:true,retainExamples:true});
+  }
+ }
+ let after=formTarget;
+ if(whole&&!equalWire(before,after,values)){
+  const reserved={...formTarget,value:{...formTarget.value,allowReserved:true}};if(equalWire(before,reserved,values))after=reserved;
+ }
+ if(!equalWire(before,after,values)){
+  if(factors?.restriction){fail('factorization',factors.restriction,'target-representation');return;}
+  const kinds=values.map(raw=>new SourceDocument(raw,'file:///cookie-domain.json',true,'json').dataNode('')!.kind);
+  if(!whole&&kinds.every(kind=>kind==='string'||['number','boolean','null'].includes(kind))){
+   const media=kinds.every(kind=>kind==='string')?'text/plain':kinds.every(kind=>['number','boolean','null'].includes(kind))?'application/json':undefined;
+   if(media)after={...formTarget,media,value:{...formTarget.value,style:undefined,explode:undefined}};
+  }
+  if(!equalWire(before,after,values)){
+   if(!whole&&values.some(raw=>{const doc=new SourceDocument(raw,'file:///cookie-multiplicity.json',true,'json');return doc.dataNode('')!.kind==='array'&&doc.dataNode('')!.children.size>1&&wire(before,raw)!==undefined;})){
+    fail('target','The source repeats one cookie name with semicolon delimiters; older form Cookies use ampersand grouping and duplicate native Cookie Parameter names cannot retain independent ownership','target-representation');return;
+   }
+   fail('proof',whole?'The complete domain does not establish equal form/RFC6570 escaping, scalar fields, member ordering and empty presence behavior':
+    'The complete domain does not establish legal cookie octets, equal escaping, delimiters, field ownership and empty behavior');return;
+  }
+ }
+ let projectedExamples:ParameterExampleProjection;
+ try{projectedExamples=await parameterExamples(graph,before,[after],values,examples);}
+ catch(error){if(!(error instanceof SourceError))throw error;fail(error.code.endsWith('example-target')?'example-target':'example-proof',error.message,error.code.endsWith('example-target')?'target-representation':'unavailable-proof');return;}
+ return result('identity',[member(after,{kind:'captured',scope:before.schema})],projectedExamples,
+  {retired:whole?['allowEmptyValue']:after.media?['style','explode','allowReserved']:['allowReserved'],history:whole?['content']:[],retainExamples:true});
+}
+
+/** Resolve original definitions once, then bind those facts to actual operation
+ * uses. Entry contexts never pool their independently inherited Parameter
+ * meanings, and collisions are judged from complete intended member names. */
+export async function planMigrationParameterOutput(originalGraphs:readonly ReferenceGraph[],target:string,issue:MigrationIssue,
+ examples:readonly ExternalExampleResourcePacket[]=[]):Promise<MigrationParameterOutputPlan> {
+ const definitions:MigrationParameterOutput[]=[],operations:MigrationParameterOutputPlan['operations'][number][]=[],budget=new ParameterProofBudget();
+ if(target==='3.2')return Object.freeze({definitions:Object.freeze(definitions),operations:Object.freeze(operations)});
+ const byContext=new Map<ReferenceGraph,Map<string,MigrationParameterOutput>>();let work=0;
+ for(const context of originalGraphs){
+  const facts=new Map<string,MigrationParameterOutput>();byContext.set(context,facts);
+  for(const {scope}of migrationScopeUses([context]))if(scope.kind==='parameter'){
+   if(++work>200000)throw new SourceError('limit.migration.uses','Conversion ownership exceeds 200000 captured scope states');
+   const fact=await parameterOutput(context,scope,target,issue,examples,budget);
+   if(fact){definitions.push(fact);facts.set(key(scope),fact);}
+  }
+ }
+ for(const context of originalGraphs){
+  const parameters=new ParameterSemantics(context),facts=byContext.get(context)!;
+  for(const use of migrationOperationUses(context)){
+   const entries=parameters.operation(use.source.resource,use.source.pointer,use.pathItem).visible;
+   const members=entries.map(parameter=>Object.freeze({parameter,definition:parameter.definition&&facts.get(key(parameter.definition))}));
+   const names=new Map<string,MigrationParameterOutput|undefined>();
+   for(const {parameter,definition}of members){
+    if(parameter.location!=='cookie')continue;
+    const outputs=definition?.kind==='fields'?definition.members.map(member=>member.name):[parameter.name];
+    for(const name of outputs){
+     if(name===undefined)continue;
+     if(names.has(name)){
+      const conflict=definition??names.get(name);
+      if(conflict)issue({...conflict.scope,pointer:conflict.scope.pointer+'/style'},'migration.parameter.cookie-collision',
+       'The extracted cookie names collide with another effective Cookie Parameter owner; neither declaration can be merged or overwritten','target-representation');
+     }else names.set(name,definition);
+    }
+   }
+   operations.push(Object.freeze({context,use,parameters:Object.freeze(members)}));
+  }
+ }
+ return Object.freeze({definitions:Object.freeze(definitions),operations:Object.freeze(operations)});
+}
+
+/** Transitional stage admission only. The representation above is shared with
+ * the final compiler; this adapter alone translates it to current locations. */
 export async function migrateParameterSerialization(graphs:readonly ReferenceGraph[],sources:Map<string,SourcePlan>,families:readonly string[],
  target:string,owners:MigrationSchemaOwners,issue:MigrationIssue,examples:readonly ExternalExampleResourcePacket[]=[]):Promise<boolean> {
  if(target==='3.2'||!families.includes('3.2')&&target!=='2.0')return false;
- let changed=false;const budget=new ParameterProofBudget(),factorOwners=new Map<string,readonly SourceLocation[]>();
- for(const {graph,scope}of migrationScopeUses(graphs)){
-  if(scope.kind!=='parameter')continue;
-  const authored=graph.docs.get(scope.resource)!.dataNode(scope.pointer)!.value;
-  if(target==='2.0'&&authored?.in==='query'&&authored.allowReserved===true&&!authored.content&&typeof authored.$ref!=='string'){
-   const before=declaration(graph,scope),values=before?.schema&&await domain(graph,before,examples,budget);
-   const kinds=before?.schema&&new MigrationSchemaProofs(graph).domains(before.schema),type=kinds?.size===1?[...kinds][0]:undefined;
-   if(before&&values&&type&&['string','number','boolean','array'].includes(type)){
-    const after:Declaration={...before,scope:{...before.scope,family:'2.0'},value:{...before.value,allowReserved:undefined,type,
-     collectionFormat:type==='array'?'multi':undefined}};
-    if(equalWire(before,after,values)&&await wireLanguage(graph,before,values,examples,budget)){
-     const {source,location:{pointer}}=owners.uniqueLocation(scope);
-     owners.retireNativeField({...scope,pointer:scope.pointer+'/allowReserved'},source,pointer+'/allowReserved',graph);
-     source.presentationChanges.push(pointer);changed=true;
-    }
+ const plan=await planMigrationParameterOutput(graphs,target,issue,examples),factorOwners=new Map<string,readonly SourceLocation[]>(),seen=new Set<string>();let changed=false;
+ for(const fact of plan.definitions){
+  const {context:graph,scope}=fact;if(seen.has(key(scope)))continue;seen.add(key(scope));
+  const {source,location:{pointer}}=owners.uniqueLocation(scope);
+  for(const field of fact.retired)owners.retireNativeField({...scope,pointer:field.pointer},source,pointer+field.pointer.slice(scope.pointer.length),graph);
+  if(fact.kind==='retire-reserved'){source.presentationChanges.push(pointer);changed=true;continue;}
+  if(fact.retainedExamples.length||fact.examples)retainMigrationParameterExampleOwners(graph,{parameter:scope,schema:fact.schema!,media:fact.media,
+   mediaType:declaration(graph,scope)?.media},owners);
+  const schemaLabel=fact.kind==='empty-language'?'empty_query_language':fact.kind==='empty-text'?'empty_query_text':fact.kind==='singleton-cookie'?'literal_cookie_array':'whole_query_object';
+  for(const schema of fact.preservedSchemas){const material=owners.uniqueLocation(schema);owners.move(schema,material.source,material.location.pointer,schemaLabel,{context:graph});}
+  const retainHistory=(afterSchema:boolean)=>{for(const field of fact.history){
+   const deferred=fact.kind==='identity'&&field.pointer===scope.pointer+'/content';if(deferred!==afterSchema)continue;
+   const name=field.pointer.slice(field.pointer.lastIndexOf('/')+1),label=name==='example'||name==='examples'?'parameter_examples':
+    fact.kind==='empty-language'||fact.kind==='empty-text'?'empty_query_media':'whole_query_media';
+   owners.retainNativeHistory(field,source,pointer+field.pointer.slice(scope.pointer.length),label,graph);
+  }};
+  retainHistory(false);
+  const base=fact.members.length>1?source.fork():undefined,outputs:SourceLocation[]=[];
+  for(const [index,member]of fact.members.entries()){
+   const output=index===0?{source,location:{resource:source.doc.id,pointer}}:
+    owners.reserve(scope,'whole_query_field',JSON.stringify([graph.root,scope.resource,scope.pointer,member.name]),{resource:graph.root,pointer:graph.family==='2.0'?'/parameters':'/components/parameters'});
+   const at=output.location.pointer;
+   if(index){
+    output.source.copy(base!,pointer,at,true);for(const locations of output.source.originSets())locations.delete(at);
+    for(const context of graphs)if(context.scopeAs(scope.resource,scope.pointer,'parameter'))owners.rememberAdditionalUse(context.root,scope,output.location,new Set(['content','schema','name','in','required','style','explode','allowEmptyValue']));
    }
-   continue;
-  }
-  if(scope.family!=='3.2')continue;
-  if(typeof authored?.$ref==='string'||authored?.in!=='querystring'&&!(authored?.in==='cookie'&&authored?.style==='cookie'))continue;
-  const whole=authored.in==='querystring',field={...scope,pointer:scope.pointer+(whole?'/in':'/style')};
-  const fail=(suffix:string,message:string,reason:'unavailable-proof'|'target-representation'='unavailable-proof')=>
-   issue(field,'migration.parameter.'+(whole?'querystring':'cookie')+'-'+suffix,message,reason);
-  if(target==='2.0'&&!whole){fail('target','Swagger has no native cookie Parameter location; an ordinary Header is not an equivalent cookie owner','target-representation');continue;}
-  const before=declaration(graph,scope);
-  if(!before?.schema){fail('proof','No captured effective schema establishes the complete parameter value domain');continue;}
-  const values=await domain(graph,before,examples,budget);
-  // No present value is permitted. Modern targets keep the native media;
-  // Swagger uses a proved contradictory flat scalar with the same empty
-  // language. Neither case needs an invented codec for a present value.
-  if(whole&&values?.length===0){
-   const {source,location:{pointer}}=owners.uniqueLocation(scope);
-   if(source.doc.dataNode(pointer+'/allowEmptyValue'))owners.retireNativeField({...scope,pointer:scope.pointer+'/allowEmptyValue'},source,pointer+'/allowEmptyValue',graph);
-   if(target==='2.0'){
-    const material=owners.uniqueLocation(before.schema!);owners.move(before.schema!,material.source,material.location.pointer,'empty_query_language',{context:graph});
-    owners.retainNativeHistory({...scope,pointer:scope.pointer+'/content'},source,pointer+'/content','empty_query_media',graph);
-    // A finite contradictory scalar is a standard flat Swagger schema. Its
-    // complete domain is empty, including every numeric lexical spelling.
-    source.set(pointer+'/schema',{type:'integer',enum:[0],minimum:1});source.set(pointer+'/style','form');source.set(pointer+'/explode',true);
-    for(const at of logicalSourcePointers(source.doc))if(!source.origins.has(at))source.origins.set(at,new Set([at]));
+   const schema=member.schema;
+   if(schema.kind==='empty-language')output.source.set(at+'/schema',{type:'integer',enum:[0],minimum:1});
+   else if(schema.kind==='empty-text')output.source.set(at+'/schema',{type:'array',maxItems:0,items:{type:'string'},enum:[[]]});
+   else if(schema.kind==='finite'){
+    const references=schema.conjuncts.map(at=>({$ref:owners.reference(owners.uniqueLocation(at).location,fact.kind==='fields'?scope.family:target)}));
+    output.source.set(at+'/schema',{...(schema.type?{type:schema.type}:{}),...(references.length?{allOf:references}:{}),...(schema.items?{items:schema.items}:{})});
+    output.source.exact(at+'/schema/enum','['+schema.values.join(',')+']');
+   }else if(fact.kind==='identity'&&fact.media){
+    const media=declaration(graph,scope)!.media!;output.source.move(at+'/content/'+escape(media)+'/schema',at+'/schema');
    }
-   source.set(pointer+'/in','query');source.presentationChanges.push(pointer);changed=true;continue;
-  }
-  if(whole&&values&&emptyTextDomain(before,values)&&before.value.required===true){
-   fail('target','A required whole-query empty text value has no named target owner retaining required presence without emitting a field','target-representation');continue;
-  }
-  if(whole&&values&&emptyTextDomain(before,values)&&before.value.required!==true){
-   const after:Declaration={...before,media:undefined,mediaOwner:undefined,wholeForm:false,
-    value:{...before.value,in:'query',style:'form',explode:true}};
-   if(!equalEmptyTextWire(before,after,values)){fail('proof','The empty text value has no equal omitted-field target serialization');continue;}
-   let projectedExamples:ParameterExampleProjection;
-   try{projectedExamples=await parameterExamples(graph,before,[after],values,examples,undefined,false,true);}
-   catch(error){if(!(error instanceof SourceError))throw error;fail(error.code.endsWith('example-target')?'example-target':'example-proof',error.message,error.code.endsWith('example-target')?'target-representation':'unavailable-proof');continue;}
-   retainMigrationParameterExampleOwners(graph,{parameter:before.scope,schema:before.schema!,media:before.mediaOwner,mediaType:before.media},owners);
-   const {source,location:{pointer}}=owners.uniqueLocation(scope),material=owners.uniqueLocation(before.schema!);
-   owners.move(before.schema!,material.source,material.location.pointer,'empty_query_text',{context:graph});
-   owners.retainNativeHistory({...scope,pointer:scope.pointer+'/content'},source,pointer+'/content','empty_query_media',graph);
-   source.set(pointer+'/schema',{type:'array',maxItems:0,items:{type:'string'},enum:[[]]});
-   source.set(pointer+'/in','query');source.set(pointer+'/style','form');source.set(pointer+'/explode',true);
-   if(source.doc.dataNode(pointer+'/allowEmptyValue'))owners.retireNativeField({...scope,pointer:scope.pointer+'/allowEmptyValue'},source,pointer+'/allowEmptyValue',graph);
-   installMigrationParameterExamples(graph,projectedExamples,0,source,pointer,owners);
-   for(const at of logicalSourcePointers(source.doc))if(!source.origins.has(at))source.origins.set(at,new Set([at]));
-   source.presentationChanges.push(pointer);changed=true;continue;
-  }
-  if(whole&&(!before.media||!formMedia(before.media))){
-   const essence=before.media?.split(';')[0].trim().toLowerCase();
-   const charset=before.media&&mediaTypes(before.media,false)[0].parameters.get('charset');
-   const textCodec=essence==='text/plain'&&values?.every(raw=>wire(before,raw)!==undefined);
-   if((charset===undefined||['utf-8','us-ascii'].includes(charset))&&(essence==='application/json'||essence?.endsWith('+json')||textCodec))
-    fail('target','The selected whole-query media uses percent-encoded field-free framing; named query Parameters necessarily add a name/value delimiter','target-representation');
-   else fail('media-proof','No captured whole-query media/charset certificate establishes an equivalent complete target serialization language');
-   continue;
-  }
-  if(whole&&!defaultFormEncoding(graph,before)){
-   fail('encoding-proof','No established scalar form certificate covers these Encoding instructions; advanced positional and nested Encoding remain separately assigned');continue;
-  }
-  if(!values){fail('proof','An exhaustive finite source domain could not be established within the captured proof budget');continue;}
-  const factors=queryFactors(graph,before,values,budget);
-  const schemaExamples=whole?schemaExampleCandidates(graph,before.schema):undefined;
-  const layer=(at:SourceLocation)=>{
-   const doc=graph.docs.get(at.resource)!,single=doc.dataNode(at.pointer+'/example'),named=doc.dataNode(at.pointer+'/examples');
-   return {present:!!single||!!named,choices:!!single||!!named?.children.size};
-  };
-  const parameterLayer=layer(scope),mediaLayer=before.mediaOwner?layer(before.mediaOwner):{present:false,choices:false};
-  const hasExamples=parameterLayer.choices||mediaLayer.choices||!mediaLayer.present&&!!schemaExamples&&(!schemaExamples.complete||schemaExamples.values.length>0);
-  const splitCookie=!whole&&factors&&!factors.restriction&&factors.fields.every(field=>field.type!=='array')&&
-   !equalWire(before,{...before,value:{...before.value,style:'form',explode:true}},values);
-  const identityQuery:Declaration={...before,media:undefined,mediaOwner:undefined,scope:{...before.scope,family:target},
-   value:{...before.value,in:'query',style:'form',explode:true}};
-  const identityWire=whole&&target!=='2.0'&&(equalWire(before,identityQuery,values)||
-   equalWire(before,{...identityQuery,value:{...identityQuery.value,allowReserved:true}},values));
-  if(factors&&!factors.restriction&&factors.fields.length&&(splitCookie||whole&&(target==='2.0'||!hasExamples||!identityWire||factors.fields.some(field=>field.type==='array')))){
-   if(!whole){
-    const semantics=new ParameterSemantics(graph),names=new Set(factors.fields.map(field=>field.name));
-    const collision=graph.operations().some(operation=>{
-     const visible=semantics.operation(operation.source.resource,operation.source.pointer,operation.pathItem).visible;
-     if(!visible.some(parameter=>parameter.definition&&key(parameter.definition)===key(scope)))return false;
-     return visible.some(parameter=>{
-      if(parameter.location!=='cookie'||!parameter.definition||key(parameter.definition)===key(scope))return false;
-      const outputs=factorOwners.get(key(parameter.definition));
-      return outputs?outputs.some(output=>names.has(sources.get(output.resource)!.doc.dataNode(output.pointer+'/name')?.value)):names.has(parameter.name!);
-     });
-    });
-    if(collision){fail('collision','The extracted cookie names collide with another effective Cookie Parameter owner; neither declaration can be merged or overwritten','target-representation');continue;}
+   output.source.set(at+'/in',member.location);
+   if(fact.kind!=='empty-language'||target==='2.0'){
+    if(fact.kind==='fields'||fact.kind==='repeated-field'){output.source.set(at+'/name',member.name);output.source.set(at+'/required',member.required);}
+    if(member.media){
+     for(const field of ['style','explode'])if(output.source.doc.dataNode(at+'/'+field))output.source.remove(at+'/'+field);
+     output.source.set(at+'/content',{[member.media]:{}});output.source.move(at+'/schema',at+'/content/'+escape(member.media)+'/schema');
+    }else {output.source.set(at+'/style','form');output.source.set(at+'/explode',true);}
    }
-   const declarations:Declaration[]=factors.fields.map(field=>{
-    const result:Declaration={...before,wholeForm:false,media:undefined,mediaOwner:undefined,scope:{...before.scope,family:target},
-     value:{...before.value,name:field.name,in:whole?'query':'cookie',required:field.required,style:'form',explode:true,
-      ...(target==='2.0'?{type:field.type,collectionFormat:field.type==='array'?'multi':undefined,allowEmptyValue:true}:{})}};
-    if(whole&&target!=='2.0'&&!equalQueryFieldWire(before,result,field.name,values)){
-     const reserved={...result,value:{...result.value,allowReserved:true}};
-     if(equalQueryFieldWire(before,reserved,field.name,values))return reserved;
-    }
-    if(!whole&&!equalRepeatedCookieField(before,result,field.name,values))return {...result,media:field.type==='string'?'text/plain':'application/json'};
-    return result;
-   });
-   if(!values.every(raw=>equalFactorWire(before,declarations,raw))||!await wireLanguage(graph,before,values,examples,budget)){
-    fail('proof','The complete field product does not preserve original escaping, ordered repeated fields or captured inversion');continue;
-   }
-   let projectedExamples:ParameterExampleProjection;
-   try{projectedExamples=await parameterExamples(graph,before,declarations,values,examples,factors.fields.map(field=>field.name));}
-   catch(error){if(!(error instanceof SourceError))throw error;fail(error.code.endsWith('example-target')?'example-target':'example-proof',error.message,error.code.endsWith('example-target')?'target-representation':'unavailable-proof');continue;}
-   if(target==='2.0'&&projectedExamples.fields.some(field=>field.length)){
-    fail('example-target','Swagger flat Parameters have no standard field retaining these active whole-query examples and their selection names','target-representation');continue;
-   }
-   const {source,location:{pointer}}=owners.uniqueLocation(scope);
-   retainMigrationParameterExampleOwners(graph,{parameter:before.scope,schema:before.schema!,media:before.mediaOwner,mediaType:before.media},owners);
-   const schemaAt=before.schema!,schemaMaterial=owners.uniqueLocation(schemaAt);
-   owners.move(schemaAt,schemaMaterial.source,schemaMaterial.location.pointer,'whole_query_object',{context:graph});
-   if(whole)owners.retainNativeHistory({...scope,pointer:scope.pointer+'/content'},source,pointer+'/content','whole_query_media',graph);
-   if(!whole&&source.doc.dataNode(pointer+'/allowReserved'))owners.retireNativeField({...scope,pointer:scope.pointer+'/allowReserved'},source,pointer+'/allowReserved',graph);
-   if(source.doc.dataNode(pointer+'/allowEmptyValue'))owners.retireNativeField({...scope,pointer:scope.pointer+'/allowEmptyValue'},source,pointer+'/allowEmptyValue',graph);
-   const base=source.fork(),outputs:SourceLocation[]=[];
-   const orderedFields=projectedExamples.order.map(index=>({field:factors.fields[index],declaration:declarations[index],examples:projectedExamples.fields[index]}));
-   const orderedExamples={...projectedExamples,fields:orderedFields.map(field=>field.examples)};
-   for(const [index,{field,declaration}]of orderedFields.entries()){
-    const output=index===0?{source,location:{resource:source.doc.id,pointer}}:
-     owners.reserve(scope,'whole_query_field',JSON.stringify([graph.root,scope.resource,scope.pointer,field.name]),{resource:graph.root,pointer:graph.family==='2.0'?'/parameters':'/components/parameters'});
-    const at=output.location.pointer;
-    if(index){
-     output.source.copy(base,pointer,at,true);
-     for(const locations of output.source.originSets())locations.delete(at);
-     // Additional typed root ownership is explicit. Its copied metadata keeps
-     // provenance, but the original content/schema remains a neutral owner.
-     for(const context of graphs)if(context.scopeAs(scope.resource,scope.pointer,'parameter'))owners.rememberAdditionalUse(context.root,scope,output.location,new Set(['content','schema','name','in','required','style','explode','allowEmptyValue']));
-    }
-    const references=field.schemas.map(schema=>({$ref:owners.reference(owners.uniqueLocation(schema).location,scope.family)}));
-    output.source.set(at+'/schema',{type:field.type,...(references.length?{allOf:references}:{})});
-    if(field.type==='array'){
-     const items=finiteArrayItems(field.values);if(items)output.source.set(at+'/schema/items',items);
-    }
-    output.source.exact(at+'/schema/enum','['+field.values.join(',')+']');
-    output.source.set(at+'/name',field.name);output.source.set(at+'/in',whole?'query':'cookie');output.source.set(at+'/required',field.required);
-    output.source.set(at+'/style','form');output.source.set(at+'/explode',true);
-    if(whole&&declaration.value.allowReserved===true)output.source.set(at+'/allowReserved',true);
-    if(!whole&&declaration.media){
-     output.source.remove(at+'/style');output.source.remove(at+'/explode');
-     output.source.set(at+'/content',{[declaration.media]:{}});
-     output.source.move(at+'/schema',at+'/content/'+escape(declaration.media)+'/schema');
-    }
-    installMigrationParameterExamples(graph,orderedExamples,index,output.source,at,owners);
-    // Retain the standard empty-value flag through modern/composed routes too.
-    if(whole&&field.values.some(raw=>{const doc=new SourceDocument(raw,'file:///empty-field.json',true,'json');return doc.dataNode('')!.kind==='string'&&doc.dataNode('')!.value===''||doc.dataNode('')!.kind==='array'&&[...doc.dataNode('')!.children.values()].some(node=>node.kind==='string'&&node.value==='');}))output.source.set(at+'/allowEmptyValue',true);
-    output.source.presentationChanges.push(at);outputs.push(output.location);
-    for(const at of logicalSourcePointers(output.source.doc))if(!output.source.origins.has(at))output.source.origins.set(at,new Set([at]));
-   }
-   factorOwners.set(key(scope),outputs);changed=true;continue;
+   if(member.allowReserved)output.source.set(at+'/allowReserved',true);
+   if(member.allowEmptyValue)output.source.set(at+'/allowEmptyValue',true);
+   if(fact.examples)installMigrationParameterExamples(graph,fact.examples,index,output.source,at,owners);
+   for(const at of logicalSourcePointers(output.source.doc))if(!output.source.origins.has(at))output.source.origins.set(at,new Set([at]));
+   output.source.presentationChanges.push(at);outputs.push(output.location);
   }
-  if(target==='2.0'){
-   if(factors?.restriction)fail('factorization',factors.restriction,'target-representation');
-   else fail('proof','No complete finite factorization into valid flat Swagger Parameters has been established');
-   continue;
-  }
-  const repeated=whole&&!factors?.restriction?await repeatedField(graph,before,values,examples,budget):undefined;
-  if(repeated){
-   const material=owners.uniqueLocation(scope),{source,location:{pointer}}=material;
-   const declaration:Declaration={...before,wholeForm:false,media:undefined,mediaOwner:undefined,
-    value:{...before.value,name:repeated.name,in:'query',required:repeated.required,style:'form',explode:true}};
-   let projectedExamples:ParameterExampleProjection;
-   try{projectedExamples=await parameterExamples(graph,before,[declaration],values,examples,[repeated.name]);}
-   catch(error){if(!(error instanceof SourceError))throw error;fail(error.code.endsWith('example-target')?'example-target':'example-proof',error.message,error.code.endsWith('example-target')?'target-representation':'unavailable-proof');continue;}
-   retainMigrationParameterExampleOwners(graph,{parameter:before.scope,schema:before.schema!,media:before.mediaOwner,mediaType:before.media},owners);
-   const schemaAt=before.schema!,schemaMaterial=owners.uniqueLocation(schemaAt);
-   owners.move(schemaAt,schemaMaterial.source,schemaMaterial.location.pointer,'whole_query_object',{context:graph});
-   const fieldAt=owners.uniqueLocation(repeated.schema).location;
-   source.set(pointer+'/schema',{type:'array',allOf:[{$ref:owners.reference(fieldAt,target)}]});
-   // Exact literals are copied as source text, never machine numbers.
-   source.exact(pointer+'/schema/enum','['+repeated.values.join(',')+']');
-   owners.retainNativeHistory({...scope,pointer:scope.pointer+'/content'},source,pointer+'/content','whole_query_media',graph);
-   if(source.doc.dataNode(pointer+'/allowEmptyValue'))owners.retireNativeField({...scope,pointer:scope.pointer+'/allowEmptyValue'},source,pointer+'/allowEmptyValue',graph);
-   source.set(pointer+'/name',repeated.name);source.set(pointer+'/in','query');source.set(pointer+'/required',repeated.required);
-   source.set(pointer+'/style','form');source.set(pointer+'/explode',true);
-   installMigrationParameterExamples(graph,projectedExamples,0,source,pointer,owners);
-   source.presentationChanges.push(pointer);changed=true;
-   for(const at of logicalSourcePointers(source.doc))if(!source.origins.has(at))source.origins.set(at,new Set([at]));
-   continue;
-  }
-  const formTarget:Declaration={...before,media:undefined,mediaOwner:undefined,scope:{...scope,family:target},
-   value:{...before.value,content:undefined,in:whole?'query':'cookie',style:'form',explode:true}};
-  if(!whole&&!equalWire(before,formTarget,values)&&values.length&&values.every(raw=>singletonCookieValue(raw)!==undefined)){
-   const projected=values.map(raw=>singletonCookieValue(raw)!),kinds=new Set(projected.map(raw=>new SourceDocument(raw,'file:///cookie-element.json',true,'json').dataNode('')!.kind));
-   const media=kinds.size===1&&kinds.has('string')?'text/plain':[...kinds].every(kind=>['number','boolean','null'].includes(kind))?'application/json':undefined;
-   const after={...formTarget,media};
-   if(media&&equalSingletonCookieWire(before,after,values)&&await wireLanguage(graph,before,values,examples,budget)){
-    let projectedExamples:ParameterExampleProjection;
-    try{projectedExamples=await parameterExamples(graph,before,[after],values,examples,undefined,true);}
-    catch(error){if(!(error instanceof SourceError))throw error;fail(error.code.endsWith('example-target')?'example-target':'example-proof',error.message,error.code.endsWith('example-target')?'target-representation':'unavailable-proof');continue;}
-    retainMigrationParameterExampleOwners(graph,{parameter:before.scope,schema:before.schema!},owners);
-    const {source,location:{pointer}}=owners.uniqueLocation(scope),material=owners.uniqueLocation(before.schema!);
-    owners.move(before.schema!,material.source,material.location.pointer,'literal_cookie_array',{context:graph});
-    for(const name of ['style','explode','allowReserved'])if(source.doc.dataNode(pointer+'/'+name))owners.retireNativeField({...scope,pointer:scope.pointer+'/'+name},source,pointer+'/'+name,graph);
-    source.set(pointer+'/content',{[media]:{schema:kinds.size===1?{type:[...kinds][0]}:{}}});
-    const schema=pointer+'/content/'+escape(media)+'/schema';source.exact(schema+'/enum','['+projected.join(',')+']');
-    installMigrationParameterExamples(graph,projectedExamples,0,source,pointer,owners);
-    for(const at of logicalSourcePointers(source.doc))if(!source.origins.has(at))source.origins.set(at,new Set([at]));
-    source.presentationChanges.push(pointer);changed=true;continue;
-   }
-  }
-  let after=formTarget;
-  if(whole&&!equalWire(before,after,values)){
-   const reserved={...formTarget,value:{...formTarget.value,allowReserved:true}};
-   if(equalWire(before,reserved,values))after=reserved;
-  }
-  if(!equalWire(before,after,values)){
-   if(factors?.restriction){fail('factorization',factors.restriction,'target-representation');continue;}
-   const kinds=values.map(raw=>new SourceDocument(raw,'file:///cookie-domain.json',true,'json').dataNode('')!.kind);
-   if(!whole&&kinds.every(kind=>kind==='string'||['number','boolean','null'].includes(kind))){
-    const media=kinds.every(kind=>kind==='string')?'text/plain':kinds.every(kind=>['number','boolean','null'].includes(kind))?'application/json':undefined;
-    if(media)after={...formTarget,media,value:{...formTarget.value,style:undefined,explode:undefined}};
-   }
-   if(!equalWire(before,after,values)){
-    if(!whole&&values.some(raw=>{const doc=new SourceDocument(raw,'file:///cookie-multiplicity.json',true,'json');return doc.dataNode('')!.kind==='array'&&doc.dataNode('')!.children.size>1&&wire(before,raw)!==undefined;})){
-     fail('target','The source repeats one cookie name with semicolon delimiters; older form Cookies use ampersand grouping and duplicate native Cookie Parameter names cannot retain independent ownership','target-representation');continue;
-    }
-    fail('proof',whole?'The complete domain does not establish equal form/RFC6570 escaping, scalar fields, member ordering and empty presence behavior':
-     'The complete domain does not establish legal cookie octets, equal escaping, delimiters, field ownership and empty behavior');continue;
-   }
-  }
-  let cookieExamples:ParameterExampleProjection|undefined;
-  if(!whole){
-   try{cookieExamples=await parameterExamples(graph,before,[after],values,examples);}
-   catch(error){if(!(error instanceof SourceError))throw error;fail(error.code.endsWith('example-target')?'example-target':'example-proof',error.message,error.code.endsWith('example-target')?'target-representation':'unavailable-proof');continue;}
-  }
-  retainMigrationParameterExampleOwners(graph,{parameter:before.scope,schema:before.schema!,media:before.mediaOwner,mediaType:before.media},owners);
-  const material=owners.uniqueLocation(scope),{source,location:{pointer}}=material;
-  if(whole){
-   const media=pointer+'/content/'+escape(before.media!);
-   let projectedExamples:ParameterExampleProjection;
-   try{projectedExamples=await parameterExamples(graph,before,[after],values,examples);}
-   catch(error){if(!(error instanceof SourceError))throw error;fail(error.code.endsWith('example-target')?'example-target':'example-proof',error.message,error.code.endsWith('example-target')?'target-representation':'unavailable-proof');continue;}
-   if(source.doc.dataNode(pointer+'/allowEmptyValue'))owners.retireNativeField({...scope,pointer:scope.pointer+'/allowEmptyValue'},source,pointer+'/allowEmptyValue',graph);
-   source.move(media+'/schema',pointer+'/schema');
-   installMigrationParameterExamples(graph,projectedExamples,0,source,pointer,owners);
-   owners.retainNativeHistory({...scope,pointer:scope.pointer+'/content'},source,pointer+'/content','whole_query_media',graph);
-   source.set(pointer+'/in','query');source.set(pointer+'/style','form');source.set(pointer+'/explode',true);
-   if(after.value.allowReserved===true)source.set(pointer+'/allowReserved',true);
-  }else if(after.media){
-   owners.retireNativeField({...scope,pointer:scope.pointer+'/style'},source,pointer+'/style',graph);
-   if(source.doc.dataNode(pointer+'/explode'))owners.retireNativeField({...scope,pointer:scope.pointer+'/explode'},source,pointer+'/explode',graph);
-   if(source.doc.dataNode(pointer+'/allowReserved'))owners.retireNativeField({...scope,pointer:scope.pointer+'/allowReserved'},source,pointer+'/allowReserved',graph);
-   source.set(pointer+'/content',{[after.media]:{}});source.move(pointer+'/schema',pointer+'/content/'+escape(after.media)+'/schema');
-  }else {
-   if(source.doc.dataNode(pointer+'/allowReserved'))owners.retireNativeField({...scope,pointer:scope.pointer+'/allowReserved'},source,pointer+'/allowReserved',graph);
-   source.set(pointer+'/style','form');source.set(pointer+'/explode',true);
-  }
-  if(cookieExamples)installMigrationParameterExamples(graph,cookieExamples,0,source,pointer,owners);
-  source.presentationChanges.push(pointer);changed=true;
-  // Subsequent stages inspect the refreshed graph's new schema/example
-  // coordinates. Keep those synthetic coordinates alongside the original
-  // move provenance, as in native media materialization.
-  for(const at of logicalSourcePointers(source.doc))if(!source.origins.has(at))source.origins.set(at,new Set([at]));
+  retainHistory(true);
+  if(fact.members.length>1)factorOwners.set(key(scope),outputs);
+  changed=true;
  }
  expandQueryUses(graphs,owners,factorOwners);
  return changed;

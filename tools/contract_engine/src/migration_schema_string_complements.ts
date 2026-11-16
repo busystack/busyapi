@@ -2,6 +2,7 @@ import {MigrationSchemaProofs} from './migration_schema_proofs';
 import type {GraphScope,ReferenceGraph} from './reference_graph';
 import type {MigrationSchemaOwners} from './migration_schema_owners';
 import type {SourcePlan} from './source_plan';
+import {migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
 
 const metadata=new Set(['title','description','default','examples','deprecated','readOnly','writeOnly','externalDocs','xml']);
 const structure=new Set(['$id','$schema','$anchor','$dynamicAnchor','$ref','$dynamicRef','allOf','type']);
@@ -43,12 +44,27 @@ export function schemaStringComplement(graph:ReferenceGraph,child:GraphScope):Re
     return assertion;
 }
 
+/** Negation is replaced by its proved value-domain complement, not by an
+ * allegedly inactive predicate. Independent entries retain their original
+ * interpretation; this record relates only this actual not application. */
+export function migrationSchemaStringComplementOutput(graph:ReferenceGraph,scope:GraphScope,target:string):Readonly<{
+    omitted:ReadonlySet<string>;conjunctions:readonly MigrationOutputOccurrence[];preserved:readonly GraphScope[];
+    replacement:Readonly<{context:ReferenceGraph;application:GraphScope;scope:GraphScope;
+        proof:Readonly<{kind:'string-complement';assertion:Readonly<Record<string,unknown>>}>}>;
+}>|undefined {
+    if(target!=='2.0')return;
+    const child=graph.scopeAs(scope.resource,scope.pointer+'/not','schema');if(!child)return;
+    const assertion=schemaStringComplement(graph,child);if(!assertion)return;
+    return Object.freeze({omitted:new Set(['not']),conjunctions:Object.freeze([migrationValueOccurrence(assertion)]),preserved:Object.freeze([child]),
+        replacement:Object.freeze({context:graph,application:scope,scope:child,proof:Object.freeze({kind:'string-complement',assertion})})});
+}
+
 export function migrateSchemaStringComplement(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan,pointer:string,
     owners:MigrationSchemaOwners,target:string):boolean {
     if(target!=='2.0'||!source.doc.dataNode(pointer+'/not')||graph.hasOverlappingScope(scope.resource,scope.pointer)||
         graph.literalContainer(scope.resource,scope.pointer)!==undefined)return false;
-    const child=graph.scopeAs(scope.resource,scope.pointer+'/not','schema');if(!child)return false;
-    const assertion=schemaStringComplement(graph,child);if(!assertion)return false;
+    const output=migrationSchemaStringComplementOutput(graph,scope,target);if(!output)return false;
+    const child=output.replacement.scope,assertion=output.replacement.proof.assertion;
     owners.move(child,source,pointer+'/not','string_complement',{context:graph,layout:'array-item'});
     const collection=pointer+'/allOf';owners.admit(source,3);if(!source.doc.dataNode(collection))source.set(collection,[]);
     const branch=collection+'/'+source.doc.dataNode(collection)!.children.size;source.set(branch,assertion);source.presentationChanges.push(branch);

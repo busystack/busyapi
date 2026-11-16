@@ -161,32 +161,37 @@ export function compileMigrationDependenciesOutput(context:ReferenceGraph,scope:
         if(dependentSchemas.kind!=='object'){
             issue({...scope,pointer:scope.pointer+'/dependentSchemas'},'migration.schema.dependent-schemas','Expected a captured dependentSchemas map before conversion','source-incomplete');return result();
         }
-        const proofs=new MigrationSchemaProofs(context),objectOnly=requirements.objectOnly(scope);
+        const proofs=target==='2.0'?new MigrationSchemaProofs(context):undefined;
         for(const trigger of dependentSchemas.children.keys()){
             const pointer=scope.pointer+'/dependentSchemas/'+escape(trigger),schema=context.scopeAs(scope.resource,pointer,'schema');
             if(!schema){issue({...scope,pointer},'migration.schema.dependent-schemas','A dependent schema has no captured original interpretation','source-incomplete');return result();}
-            const absent=requirements.absent(scope,trigger),forbidden=target==='2.0'&&requirements.forbidden(scope,trigger);
-            const existing=constantSchemaAssertion(context,schema),constant=existing??(proofs.validationConstant(schema)===false?false:
-                proofs.annotationsCoveredByProperties(schema,new Set(Object.keys(value.properties??{})))&&proofs.implies(scope,schema)?true:undefined);
-            const direct=proofs.neutralWithoutProperty(schema,trigger)||requirements.requires(scope,trigger)&&(objectOnly||proofs.neutralOutside(schema,new Set(['object'])));
-            const projection=dependencyProjection(context,scope,trigger,requirements,proofs);
-            if(absent||target==='2.0'&&constant===true&&!forbidden){preserved.add(schema);continue;}
-            if(target==='2.0'&&!forbidden&&constant===undefined&&!direct&&!projection){
-                const identity=proofs.conjuncts(schema).find(part=>Object.hasOwn(context.docs.get(part.resource)!.dataNode(part.pointer)?.value??{},'discriminator'));
+            if(requirements.absent(scope,trigger)){preserved.add(schema);continue;}
+            if(target!=='2.0'){
+                conjunctions.push(mapping([['anyOf',array([
+                    mapping([['not',mapping([['type',literalValue('object')],['required',literalValue([trigger])]])]]),
+                    mapping([['type',literalValue('object')],['required',literalValue([trigger])],['allOf',array([callbacks.schema(context,schema)])]])
+                ])]]));continue;
+            }
+            if(requirements.forbidden(scope,trigger)){
+                conjunctions.push(mapping([['properties',mapping([[trigger,migrationGuardLiteral(restrictedBooleanSchema(false,target),target)]])]]));
+                preserved.add(schema);continue;
+            }
+            const proof=proofs!,existing=constantSchemaAssertion(context,schema),constant=existing??(proof.validationConstant(schema)===false?false:
+                proof.annotationsCoveredByProperties(schema,new Set(Object.keys(value.properties??{})))&&proof.implies(scope,schema)?true:undefined);
+            if(constant===true){preserved.add(schema);continue;}
+            if(constant===false){conjunctions.push(mapping([['properties',mapping([[trigger,callbacks.schema(context,schema)]])]]));continue;}
+            const direct=proof.neutralWithoutProperty(schema,trigger)||requirements.requires(scope,trigger)&&
+                (requirements.objectOnly(scope)||proof.neutralOutside(schema,new Set(['object'])));
+            const projection=direct?undefined:dependencyProjection(context,scope,trigger,requirements,proof);
+            if(!direct&&!projection){
+                const identity=proof.conjuncts(schema).find(part=>Object.hasOwn(context.docs.get(part.resource)!.dataNode(part.pointer)?.value??{},'discriminator'));
                 issue(identity?{...identity,pointer:identity.pointer+'/discriminator'}:{...scope,pointer},identity?'migration.proof.guard-identity':'migration.schema.dependency-conditional',identity?
                     'No captured identity certificate establishes that this discriminator keeps the same model relationships under a guarded assertion variant':requirements.exhausted?
                     'The captured property-presence proof exhausted its budget before establishing a faithful Swagger 2.0 mapping':
                     'The captured presence, native-domain, guarded-composition and finite-language proofs did not establish a faithful Swagger assertion and annotation mapping for this dependency','implementation');return result();
             }
-            if(target==='2.0'&&(forbidden||constant===false)){
-                const assertion=forbidden?migrationGuardLiteral(restrictedBooleanSchema(false,target),target):callbacks.schema(context,schema);
-                conjunctions.push(mapping([['properties',mapping([[trigger,assertion]])]]));if(forbidden)preserved.add(schema);
-            }else if(target==='2.0'&&!direct&&projection){conjunctions.push(callbacks.project(context,projection));preserved.add(schema);}
-            else if(target==='2.0')conjunctions.push(callbacks.schema(context,schema));
-            else conjunctions.push(mapping([['anyOf',array([
-                mapping([['not',mapping([['type',literalValue('object')],['required',literalValue([trigger])]])]]),
-                mapping([['type',literalValue('object')],['required',literalValue([trigger])],['allOf',array([callbacks.schema(context,schema)])]])
-            ])]]));
+            if(projection){conjunctions.push(callbacks.project(context,projection));preserved.add(schema);}
+            else conjunctions.push(callbacks.schema(context,schema));
         }
     }
     return result();

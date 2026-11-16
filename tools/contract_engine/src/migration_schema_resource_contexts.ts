@@ -27,7 +27,7 @@ export function authoredSchemaDialect(graph:ReferenceGraph,scope:GraphScope):str
  * retrieval aliases and native containers are not schema resource boundaries.
  * In particular an implicit resource can have several independently embedded
  * Schema roots. All its captured anchors belong to that same resource. */
-export function capturedSchemaResources(graph:ReferenceGraph):ReadonlyMap<string,CapturedSchemaResource> {
+export function capturedSchemaResources(graph:ReferenceGraph,includeDeclarations=false):ReadonlyMap<string,CapturedSchemaResource> {
     const resources=new Map<string,{identity:string;members:GraphScope[];roots:GraphScope[];boundary?:GraphScope;anchors:Map<string,GraphScope>;dynamicAnchors:Map<string,GraphScope>}>();let work=0;
     const inspect=()=>{if(++work>2000000)throw new SourceError('limit.migration.resources','Schema resource capture exceeds 2000000 typed states');};
     const ownsAnchors=(scope:GraphScope):boolean=>{
@@ -42,20 +42,24 @@ export function capturedSchemaResources(graph:ReferenceGraph):ReadonlyMap<string
         }
         return false;
     };
-    for(const scope of graph.entryScopes()){
+    for(const scope of includeDeclarations?graph.interpretedScopes():graph.entryScopes()){
         inspect();if(scope.kind!=='schema')continue;
+        const entered=graph.isEntryUse(scope),value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
+        if(!entered&&!(includeDeclarations&&scope.pointer===scope.resourcePointer&&
+            ['$id','$schema','$anchor','$dynamicAnchor'].some(name=>typeof value?.[name]==='string')))continue;
         const identity=schemaResourceContextIdentity(scope);
         let resource=resources.get(identity);
         if(!resource){resource={identity,members:[],roots:[],anchors:new Map(),dynamicAnchors:new Map()};resources.set(identity,resource);}
-        resource.members.push(scope);
+        if(entered)resource.members.push(scope);
     }
     // Resource declarations and anchor availability do not apply unrelated
     // sibling assertions or native model metadata to a referenced fragment.
     for(const scope of graph.interpretedScopes()){
         inspect();if(scope.kind!=='schema')continue;
-        const resource=resources.get(schemaResourceContextIdentity(scope));if(!resource)continue;
+        const identity=schemaResourceContextIdentity(scope),value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
+        const resource=resources.get(identity);
+        if(!resource)continue;
         if(scope.pointer===scope.resourcePointer)resource.boundary=scope;
-        const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
         for(const [keyword,index]of [['$anchor',resource.anchors],['$dynamicAnchor',resource.dynamicAnchors]] as const)
             if(typeof value?.[keyword]==='string'&&ownsAnchors(scope))index.set(value[keyword],scope);
     }

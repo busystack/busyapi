@@ -12,6 +12,8 @@ import {constantSchemaAssertion} from './schema_constant_assertions';
 import type {GraphReference} from './reference_graph';
 import {discardInactiveMigrationSchema} from './migration_schema_conditions';
 import {SourceDocument} from './document';
+import {capturedMigrationOccurrence,migrationValueOccurrence,type MigrationOutputOccurrence,type MigrationSchemaProjection} from './migration_occurrences';
+import {RawJsonValue} from './document';
 
 type TupleField=Readonly<{source:Readonly<{resource:string;pointer:string}>;raw:string}>;
 type UniformTuple=Readonly<{selected:GraphScope|undefined;applications:readonly GraphScope[];aliases:readonly GraphScope[]}>;
@@ -337,34 +339,73 @@ function homogeneousTuple(graph:ReferenceGraph,scope:GraphScope,source:SourcePla
     return true;
 }
 
-/** An inline prefix-only conjunct and its containing unevaluated tail can be
- * one homogeneous application. Prove equality before moving either selector.
- * Independent roots retain their original language and cannot inherit this
- * containing constraint. Prefix/tail descendants keep allocator identities.
- */
-export function migrateComposedUnevaluatedTuple(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan,pointer:string,target:string,
-    owners:MigrationSchemaOwners,references:readonly GraphReference[],bounds:MigrationArrayBounds):boolean {
-    if(target!=='3.0'||graph.hasOverlappingScope(scope.resource,scope.pointer)||graph.literalContainer(scope.resource,scope.pointer)!==undefined)return false;
+/** Qualify the captured composition before either selector acquires output
+ * membership. The containing tail never changes an independent prefix entry. */
+function composedUnevaluatedTuple(graph:ReferenceGraph,scope:GraphScope,target:string,bounds:MigrationArrayBounds){
+    if(target!=='3.0')return;
     const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
     if(!Array.isArray(value?.allOf)||!Object.hasOwn(value,'unevaluatedItems')||
-        ['items','prefixItems','contains','$ref','$dynamicRef','anyOf','oneOf','if'].some(field=>Object.hasOwn(value,field)))return false;
+        ['items','prefixItems','contains','$ref','$dynamicRef','anyOf','oneOf','if'].some(field=>Object.hasOwn(value,field)))return;
     const proofs=new MigrationSchemaProofs(graph);let selected:GraphScope|undefined;
     for(let index=0;index<value.allOf.length;index++){
-        const at=graph.scopeAs(scope.resource,scope.pointer+'/allOf/'+index,'schema');if(!at)return false;
+        const at=graph.scopeAs(scope.resource,scope.pointer+'/allOf/'+index,'schema');if(!at)return;
         const child=graph.docs.get(at.resource)!.dataNode(at.pointer)?.value;
         if(Array.isArray(child?.prefixItems)&&Object.keys(child).length===1){
-            if(selected||owners.hasRootConsumer(at,references)||graph.hasOverlappingScope(at.resource,at.pointer)||
-                graph.literalContainer(at.resource,at.pointer)!==undefined)return false;
+            if(selected)return;
             selected=at;
-        }else if(!proofs.annotationFree(at))return false;
+        }else if(!proofs.annotationFree(at))return;
     }
-    if(!selected)return false;
+    if(!selected)return;
     const child=graph.docs.get(selected.resource)!.dataNode(selected.pointer)!.value;
     const prefixes=child.prefixItems.map((_:unknown,index:number)=>graph.scopeAs(selected!.resource,selected!.pointer+'/prefixItems/'+index,'schema'));
     const tail=graph.scopeAs(scope.resource,scope.pointer+'/unevaluatedItems','schema');
     const maximum=bounds.maximum(scope),closed=tail&&constantSchemaAssertion(graph,tail)===false;
-    if(!tail||prefixes.some(scope=>!scope))return false;
-    const uniform=homogeneousTupleProof(graph,prefixes,tail,!!closed,maximum);if(!uniform)return false;
+    if(!tail||prefixes.some(scope=>!scope))return;
+    const uniform=homogeneousTupleProof(graph,prefixes,tail,!!closed,maximum);if(!uniform)return;
+    return Object.freeze({selected,prefixes,tail,maximum,closed:!!closed,uniform});
+}
+
+/** One final uniform item application replaces the equivalent original
+ * prefix/tail applications. The selected conjunct is an explicit partial
+ * occurrence; ordinary references still request its complete interpretation. */
+export function migrationComposedUnevaluatedTupleOutput(graph:ReferenceGraph,scope:GraphScope,target:string,bounds:MigrationArrayBounds,
+    schema:(scope:GraphScope,projection?:MigrationSchemaProjection)=>MigrationOutputOccurrence):Readonly<{
+        fields:ReadonlyMap<string,MigrationOutputOccurrence>;omitted:ReadonlySet<string>;
+        conjunctions:readonly never[];preserved:readonly GraphScope[];
+        uniform:UniformTuple;
+        replacement:Readonly<{context:ReferenceGraph;application:GraphScope;scope:GraphScope;
+            proof:Readonly<{kind:'composed-unevaluated-tuple';result:NonNullable<ReturnType<typeof composedUnevaluatedTuple>>}>}>;
+    }>|undefined {
+    const plan=composedUnevaluatedTuple(graph,scope,target,bounds);if(!plan)return;
+    const document=graph.docs.get(scope.resource)!,fields=new Map<string,MigrationOutputOccurrence>();
+    fields.set('items',plan.uniform.selected?schema(plan.uniform.selected):{kind:'mapping',fields:new Map()});
+    fields.set('allOf',{
+        ...capturedMigrationOccurrence(document,scope.pointer+'/allOf',{context:graph,scope}) as Extract<MigrationOutputOccurrence,{kind:'captured'}>,
+        members:[...document.dataNode(scope.pointer+'/allOf')!.children.values()].map(child=>{
+            const member=graph.scopeAs(scope.resource,child.pointer,'schema')!;
+            return schema(member,member===plan.selected?{
+                identity:JSON.stringify(['composed-unevaluated-tuple',graph.root,scope.resource,scope.pointer]),omitted:['prefixItems'],
+            }:undefined);
+        }),
+    });
+    const upper=plan.closed?Math.min(plan.maximum??Infinity,plan.prefixes.length):plan.maximum;
+    const existing=document.dataNode(scope.pointer+'/maxItems');
+    if(upper!==undefined&&(!existing||compare(decimal(document.dataJson(existing.pointer)),decimal(String(upper)))>0))
+        fields.set('maxItems',migrationValueOccurrence(new RawJsonValue(String(upper))));
+    return Object.freeze({fields,omitted:new Set(['unevaluatedItems']),conjunctions:Object.freeze([] as const),
+        preserved:Object.freeze([...plan.prefixes,plan.tail]),uniform:plan.uniform,
+        replacement:Object.freeze({context:graph,application:scope,scope:plan.selected,
+            proof:Object.freeze({kind:'composed-unevaluated-tuple',result:plan})})});
+}
+
+/** Transitional physical adapter; final output uses original occurrences. */
+export function migrateComposedUnevaluatedTuple(graph:ReferenceGraph,scope:GraphScope,source:SourcePlan,pointer:string,target:string,
+    owners:MigrationSchemaOwners,references:readonly GraphReference[],bounds:MigrationArrayBounds):boolean {
+    if(graph.hasOverlappingScope(scope.resource,scope.pointer)||graph.literalContainer(scope.resource,scope.pointer)!==undefined)return false;
+    const plan=composedUnevaluatedTuple(graph,scope,target,bounds);if(!plan)return false;
+    const {selected,prefixes,tail,maximum,closed,uniform}=plan;
+    if(owners.hasRootConsumer(selected,references)||graph.hasOverlappingScope(selected.resource,selected.pointer)||
+        graph.literalContainer(selected.resource,selected.pointer)!==undefined)return false;
     const prefixAt=source.current(selected.pointer+'/prefixItems',selected.resource),tailAt=source.current(tail.pointer,tail.resource);
     if(prefixAt===undefined||tailAt!==pointer+'/unevaluatedItems')return false;
     owners.admit(source,8);source.move(prefixAt,pointer+'/prefixItems',true);source.move(tailAt,pointer+'/items',true);

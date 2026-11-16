@@ -111,9 +111,8 @@ export async function proveDiscriminatorFallbacks(input:MigrationInput,context:D
     if(checked.snapshot!==input.snapshot||checked.producer!==schemaProducer.name||checked.producerVersion!==schemaProducer.version||
         checked.configuration!==schemaProducer.configuration||checked.runtimeEvaluations.length!==runtimeInstances.length)
         throw new SourceError('migration.discriminator.proof','Fallback evaluation returned an unrelated proof');
-    const pendingIncomplete=checked.findings.some(finding=>pendingFinding(finding)&&finding.code==='discriminator.required.incomplete');
     if(checked.coverage.schemaAssertions.complete!==true||checked.coverage.schemaAssertions.valid!==true||checked.skipped.length||
-        checked.coverage.serializedMediaExamples.complete!==true||!checked.complete&&!pendingIncomplete||
+        checked.coverage.serializedMediaExamples.complete!==true||checked.coverage.authoredData.complete!==true||
         checked.findings.some(finding=>!pendingFinding(finding)&&
             (finding.severity==='error'||finding.incomplete===true))||
         checked.runtimeEvaluations.some(value=>value.complete!==true))

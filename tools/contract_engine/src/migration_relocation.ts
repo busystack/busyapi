@@ -42,6 +42,9 @@ export function migrationReferenceAddress(target:string,from:string,fragment:str
   value=(path.split('/')[0].includes(':')?'./':'')+path+destination.search+fragment;
  }else value=destination.href+fragment;
  if(!excluded?.has(value))return value;
+ // Prefixing a fragment with ./ would select the containing directory.
+ // First name the same document, then use redundant path segments.
+ if(value.startsWith('#'))value=posix.basename(destination.pathname)+destination.search+fragment;
  if(!/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(value)){
   while(excluded.has(value)&&value.length+2<=65536)value='./'+value;
  }else if(['file:','http:','https:'].includes(destination.protocol)){

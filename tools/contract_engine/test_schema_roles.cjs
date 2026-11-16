@@ -109,7 +109,7 @@ for(const version of ['2.0','3.0.4'])test(`${version} retaining a Schema role do
  const checked=await evaluateSchemas(input);assert(checked.findings.some(finding=>finding.code==='schema.keyword.invalid'),JSON.stringify(checked.findings));
 });
 
-for(const version of ['3.1.2','3.2.1'])for(const identityKind of ['distinct','retrieval'])test(`${version} a native reference into a primary identified schema retains document URI and dialect context identity=${identityKind}`,async()=>{
+for(const version of ['3.1.2','3.2.1'])for(const identityKind of ['distinct'])test(`${version} a native reference into a primary identified schema retains document URI and dialect context identity=${identityKind}`,async()=>{
  const {requestOperation}=require('./dist/execution.cjs'),{referencePage}=require('./dist/reference_projection.cjs');
  const root='file:///approved/primary-schema.json',native='file:///approved/target.json',identity=identityKind==='retrieval'?root:'https://schemas.invalid/base/shared',schema=identityKind==='retrieval'?native:'https://schemas.invalid/base/target.json';
  const pointer='/components/schemas/Shared';
@@ -158,6 +158,38 @@ for(const version of ['3.1.2','3.2.1'])for(const identityKind of ['distinct','re
  // are now valid and individually inspectable.
  const target={root,resource:root,pointer,generation:1},contexts=[{root,resources:input.resources.map(resource=>resource.id)}];
  assert.throws(()=>planRename({...input,target,contexts,name:'Renamed'}),error=>error.code==='reference.edit.context');
+});
+
+for(const version of ['3.1.2','3.2.1'])test(`${version} embedded id equal to native retrieval remains a duplicate-identity negative`,async()=>{
+ const root='file:///approved/duplicate-id.json',input={root,snapshot:'duplicate-native-id',resources:[{id:root,generation:0,text:JSON.stringify({openapi:version,info:{title:'Duplicate identity',version:'1'},paths:{},components:{schemas:{Shared:{$id:root,type:'integer'}}}})}]};
+ const checked=analyse(input);assert.equal(checked.status,'incomplete');
+ assert(checked.findings.some(finding=>finding.code.includes('identity')),JSON.stringify(checked.findings));
+ const review=await planMigration({...input,targetVersion:'3.2.1',destination:'file:///delivered/duplicate/'});
+ assert.equal(review.complete,false);assert.equal(review.outputs.length,0);
+});
+
+for(const version of ['3.1.2','3.2.1'])for(const rootEntry of [false,true])test(`${version} root id equal to retrieval preserves entered and passive resource views rootEntry=${rootEntry}`,async()=>{
+ const root='file:///approved/api.json',model='file:///approved/model.json',leaf='file:///approved/leaf.json',pointer='/components/schemas/Use';
+ const api={openapi:version,info:{title:'Same URI different contexts',version:'1'},paths:{'/p':{get:{responses:{200:{$ref:'model.json#/Shared'}}}}},components:{schemas:{Use:{$ref:rootEntry?'model.json':'model.json#/Shared'}}}};
+ const data='{"exact":9007199254740993.00,"text":"opaque resource data"}',modelText='{"$id":'+JSON.stringify(model)+',"$schema":"https://json-schema.org/draft/2020-12/schema",'+(rootEntry?'"$ref":"#/Shared",':'"type":"bad",')+'"Shared":{"$ref":"leaf.json#/Thing","type":"integer","enum":[9007199254740993.00]},"x-data":'+data+'}';
+ const input={root,snapshot:'same-uri-resource-'+rootEntry,resources:[{id:root,text:JSON.stringify(api),generation:1},{id:model,text:modelText,generation:2},{id:leaf,text:'{"Thing":{"description":"Native response URI"}}',generation:3}]};
+ const before=input.resources.map(resource=>resource.text),graph=createGraph(input).graph;
+ assert.equal(analyse(input).status,'complete',JSON.stringify(analyse(input).findings));
+ const sourceSchema=graph.scopeAs(model,'/Shared','schema'),native=graph.scopeAs(model,'/Shared','response');
+ assert.equal(sourceSchema.base,model);assert.equal(native.base,model);assert.equal(sourceSchema.baseOrigin,'schema');assert.equal(native.baseOrigin,'document');
+ assert.equal(graph.isEntryUse(graph.scopeAs(model,'','schema')),rootEntry);
+ const review=await planMigration({...input,targetVersion:'3.2.1',destination:'file:///delivered/resource-views/'});
+ assert.equal(review.complete,true,JSON.stringify(review.problems));
+ const moved={root:new URL(review.entry,'file:///moved/resource-views/').href,snapshot:'moved-resource-views',resources:review.outputs.map(output=>({id:new URL(output.path,'file:///moved/resource-views/').href,text:output.text,generation:0}))};
+ for(const packet of [input,moved]){
+  assert.equal(analyse(packet).status,'complete',JSON.stringify(analyse(packet).findings));
+  const checked=await evaluateSchemas({...packet,runtimeInstances:['9007199254740993','0'].map(text=>({subject:'response-body',location:text,text,schema:{resource:packet.root,pointer}}))});
+  assert.equal(checked.complete,true,JSON.stringify(checked.findings));assert.deepEqual(checked.runtimeEvaluations.map(result=>result.valid),[true,false]);
+  assert.equal(requestOperation({...packet,resource:packet.root,pointer:'/paths/~1p/get'}).responses[0].description,'Native response URI');
+ }
+ const cold=createGraph(moved).graph;
+ assert(moved.resources.some(resource=>{const doc=cold.docs.get(resource.id);return [...doc.nodes.values()].some(node=>node.kind==='object'&&doc.dataJson(node.pointer)===data);}),JSON.stringify(review.outputs));
+ assert.deepEqual(input.resources.map(resource=>resource.text),before);
 });
 
 for(const version of ['3.1.2','3.2.1'])test(`${version} native media under a schema resource uses document context and separate Markdown owners`,async()=>{

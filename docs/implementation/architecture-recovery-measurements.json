@@ -529,6 +529,21 @@
     "completeCurrentConversionQualified": false,
     "diagnostics": "build/diagnostics/architecture-20261115/example-occurrences"
   },
+  "flatNativeOutput": {
+    "scope": "Frozen coherent working engine source before Body/Response port; old coordinator plus direct native helper. Target2 coordinator cutover not enabled.",
+    "sourceIdentity": "e3a4f456a70049feaa358a9a4d19e21d76027325e7440ee5e4dc7c5193732960",
+    "sourceFiles": 528,
+    "sourceGuard": true,
+    "privateHelpers": 7,
+    "privateHelperGuard": true,
+    "productionWorkersBuiltOrTested": false,
+    "typecheckExitCode": 0,
+    "sameExistingCasesRepeated": 189,
+    "directHeaderParameterGroupsPassed": 5,
+    "completeCurrentConversionQualified": false,
+    "nativeOrReleaseQualified": false,
+    "diagnostics": "build/diagnostics/architecture-20261115/flat-native-output"
+  },
   "formFileOccurrences": {
     "scope": "Frozen e3a4 engine source plus form-file module. Old coordinator and direct raw-part helper; actual target2 caller not switched.",
     "sourceIdentity": "6fc0bcc0d5747dccb9d20cec46529616fbe52a3481dcdd5a16c086b273f8d540",
@@ -547,5 +562,59 @@
     "completeCurrentConversionQualified": false,
     "nativeOrReleaseQualified": false,
     "diagnostics": "build/diagnostics/architecture-20261115/form-file-occurrences"
+  },
+  "forwardOccurrenceCutover": {
+    "scope": "Qualified original Swagger forward route and original3.1/3.2 to3.2 route. Older staged routes andtarget2 notcutover; native/release excluded.",
+    "engineSourceIdentity": "3cf82aab6257d028d75c69f900069e43bce662630cba47c85d8f50e33aa097ea",
+    "engineSourceFiles": 490,
+    "sourceGuard": true,
+    "privateHelpers": 40,
+    "privateHelperGuard": true,
+    "actualFourProductionWorkerGuard": true,
+    "engineCases": {
+      "binary": 1066,
+      "schemaRoles": 162,
+      "discriminator": 127,
+      "directSwagger": 64,
+      "native20": 29,
+      "modernDefaults": 23,
+      "resources": 22
+    },
+    "uniqueEnginePassed": 1493,
+    "syntaxByteBoundGroups": 5,
+    "publicationSourceIdentity": "bd0a8c51ba1923e8b9d3df61b548a122cc0ad5fe51ab3db9adc071d9a7d815d4",
+    "coreDerivedBoundaryCases": 11,
+    "corePublicationCases": 5,
+    "actualMovedCLIJourneys": 2,
+    "publicationSourceRuntimeAndPackageGuards": true,
+    "baselineRuntimeLedger": {
+      "baseline": "7cc6ab6",
+      "scope": "Staged runtime source checkpoint including all superseded writers still needed by uncut routes. No whole-recovery net-reduction claim.",
+      "rows": {
+        "lib/": {
+          "added": 1798,
+          "deleted": 1523,
+          "net": 275
+        },
+        "packages/busyapi_core/lib/": {
+          "added": 3284,
+          "deleted": 3123,
+          "net": 161
+        },
+        "tools/contract_engine/src/": {
+          "added": 10983,
+          "deleted": 5923,
+          "net": 5060
+        }
+      },
+      "total": {
+        "added": 16065,
+        "deleted": 10569,
+        "net": 5496
+      }
+    },
+    "completeCurrentConversionQualified": false,
+    "nativeOrReleaseQualified": false,
+    "diagnostics": "build/diagnostics/architecture-20261115/forward-occurrence-cutover"
   }
 }

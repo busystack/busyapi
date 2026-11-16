@@ -12,13 +12,7 @@ import {migrationServerSignature} from './migration_servers';
 import {swaggerServers} from './swagger_servers';
 
 type Context=ReturnType<typeof createGraph>;
-export type MigrationUse=Readonly<{
-    entryNamespace:string;resource:string;pointer:string;physicalPointer:string;
-    role:string;sourceKind?:string;family:string;dialect:string|null;
-    baseUri:string;resourceBoundary:string;schemaResourceIdentity:string;schemaParent?:string;
-    direction:'request'|'response'|'neutral';literal:boolean;
-}>;
-export type DocumentContext=Context&Readonly<{uses:readonly MigrationUse[]}>;
+export type DocumentContext=Context;
 
 /** Conversion owners come from actual entry uses, rather than dormant parsed
  * identities. Preserve differing contexts until the common allocator has
@@ -49,74 +43,6 @@ export function* migrationReferenceUses(contexts:readonly ReferenceGraph[]):Iter
 
 export function* migrationReferences(contexts:readonly ReferenceGraph[]):IterableIterator<GraphReference> {
     for(const {reference}of migrationReferenceUses(contexts))yield reference;
-}
-
-/** Keep entry interpretation separate from physical CST ownership. Direction
- * propagates over typed containment and resolved contract edges, including
- * reusable Header/schema chains. Literal containers remain independent uses;
- * payload fields that resemble references create no propagation edges. */
-export function migrationUses(graph:ReferenceGraph):readonly MigrationUse[] {
-    const identity=(at:{resource:string;pointer:string;kind:string})=>JSON.stringify([at.resource,at.pointer,at.kind]);
-    const scopes=[...graph.entryScopes()].filter(scope=>scope.kind!=='root'||graph.specifications.has(scope.resource));
-    const byLocation=new Map<string,GraphScope[]>();
-    for(const scope of scopes){
-        const key=JSON.stringify([scope.resource,scope.pointer]),values=byLocation.get(key)??[];
-        values.push(scope);byLocation.set(key,values);
-    }
-    const edges=new Map<string,Set<string>>(),directions=new Map<string,Set<'request'|'response'>>();
-    const pending:{id:string;direction:'request'|'response'}[]=[];
-    const mark=(id:string,direction:'request'|'response')=>{
-        const values=directions.get(id)??new Set<'request'|'response'>();
-        if(values.has(direction))return;
-        values.add(direction);directions.set(id,values);pending.push({id,direction});
-    };
-    const connect=(from:string,to:string)=>{const values=edges.get(from)??new Set<string>();values.add(to);edges.set(from,values);};
-    for(const scope of scopes){
-        const id=identity(scope);
-        if(scope.kind==='response')mark(id,'response');
-        if(scope.kind==='request-body'||scope.kind==='parameter')mark(id,'request');
-        if(!scope.pointer)continue;
-        const parent=scope.pointer.slice(0,scope.pointer.lastIndexOf('/'));
-        for(const owner of byLocation.get(JSON.stringify([scope.resource,parent]))??[])
-            connect(identity(owner),id);
-    }
-    for(const reference of graph.references){
-        if(reference.connection||reference.resolution!=='resolved'||!['$ref','$dynamicRef'].includes(reference.keyword))continue;
-        const target=graph.scopeAs(reference.targetResource!,reference.targetPointer!,reference.kind);
-        if(target)connect(identity(reference),identity(target));
-    }
-    for(let index=0;index<pending.length;index++){
-        if(index>=200000)throw new SourceError('limit.migration.uses','Semantic ownership exceeds 200000 directional states');
-        const {id,direction}=pending[index];
-        for(const next of edges.get(id)??[])mark(next,direction);
-    }
-    const uses:MigrationUse[]=[];
-    const lexicalDirection=(scope:GraphScope):boolean=>{
-        let pointer=scope.pointer;
-        while(true){
-            if(['response','request-body','parameter'].some(kind=>graph.scopeAs(scope.resource,pointer,kind)!==undefined))return true;
-            if(!pointer)return false;
-            pointer=pointer.slice(0,pointer.lastIndexOf('/'));
-        }
-    };
-    const append=(scope:GraphScope,literal:boolean)=>{
-        const node=graph.docs.get(scope.resource)!.dataNode(scope.pointer);
-        if(!node)return;
-        const active=directions.get(identity(scope));
-        const interpretations:MigrationUse['direction'][]=literal||!active?.size?['neutral']:
-            [...(!lexicalDirection(scope)?['neutral' as const]:[]),...active];
-        for(const direction of interpretations){
-            if(uses.length>=200000)throw new SourceError('limit.migration.uses','Semantic ownership exceeds 200000 captured uses');
-            uses.push({entryNamespace:graph.root,resource:scope.resource,pointer:scope.pointer,physicalPointer:node.pointer,
-                role:literal?'literal':scope.kind,...(scope.sourceKind?{sourceKind:scope.sourceKind}:{}),family:scope.family,dialect:scope.dialect,
-                baseUri:scope.base,resourceBoundary:scope.resourcePointer,schemaResourceIdentity:schemaResourceContextIdentity(scope),
-                ...(scope.schemaParent!==undefined?{schemaParent:scope.schemaParent}:{}),direction,literal});
-        }
-    };
-    for(const scope of scopes)append(scope,false);
-    for(const [resource]of graph.docs)for(const pointer of graph.literalContainers(resource))
-        append({...graph.scope(resource,pointer),resource,pointer},true);
-    return uses;
 }
 
 /** Core 8.2.3.1 gives an assertion-only static forwarder the same meaning in
@@ -183,16 +109,10 @@ export function sharedNativeSecurityDefinition(graph:ReferenceGraph,scope:GraphS
  * specialization unless their actual use has a shared representation proof.
  * Named connections are proved separately against each entry's namespace. */
 export function migrationDocumentContexts(input:{root:string;resources:Resource[]},primary:Context,issue:MigrationIssue,deferSpecialization=false,intent:'ordinary'|'planner'='planner'):readonly DocumentContext[] {
-    let useCount=0;
-    const capture=(context:Context):DocumentContext=>{
-        const uses=migrationUses(context.graph);
-        if((useCount+=uses.length)>200000)throw new SourceError('limit.migration.uses','Captured entries exceed 200000 semantic uses');
-        return {...context,uses};
-    };
-    const contexts=[capture(primary)];
+    const contexts=[primary];
     for(const root of [...primary.graph.specifications.keys()].sort()){
         if(root===input.root)continue;
-        contexts.push(capture(createGraph({...input,root},intent)));
+        contexts.push(createGraph({...input,root},intent));
     }
     if(!deferSpecialization)for(const [root,scopes]of migrationContextDifferences(contexts))for(const scope of scopes.values())
         issue({...scope,decisionKey:root},'migration.documents.context','This shared source has different captured contexts; independent entry owners are required','implementation');

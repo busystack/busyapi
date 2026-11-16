@@ -7,24 +7,54 @@ import type {MigrationSchemaOwners} from './migration_schema_owners';
 import {modernFamily} from './specification';
 import {securityFlowOrder,securityRequirementAlternatives,securityRequirementChain} from './security_requirements';
 
+import {capturedMigrationOccurrence,migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
+
 const key=(at:SourceLocation)=>JSON.stringify([at.resource,at.pointer]);
 type Binding=Readonly<{from:string;to:string}>;
 type Flow=Readonly<{name?:string;value?:string}>;
-type Prepared={scope:GraphScope;flows:readonly Flow[];uses:Map<string,readonly SourceLocation[]>;chain?:readonly SourceLocation[]};
+type CapturedSecurityOutput=Extract<MigrationOutputOccurrence,{kind:'captured'}>&Readonly<{names?:ReadonlyMap<string,string>}>;
+export type MigrationSecurityDefinition=Readonly<{context:ReferenceGraph;name:string;sourceScope:GraphScope;definitionScope:GraphScope;
+    occurrence:CapturedSecurityOutput;authoredName?:string;first:boolean}>;
+export type MigrationSecurityOutput=Readonly<{
+    maps:readonly Readonly<{context:ReferenceGraph;scope:GraphScope}>[];
+    definitions:readonly MigrationSecurityDefinition[];
+    requirements:readonly Readonly<{context:ReferenceGraph;scope:GraphScope;members:readonly CapturedSecurityOutput[]}>[];
+    history:readonly Readonly<{context:ReferenceGraph;source:SourceLocation}>[];
+    documentation:readonly Readonly<{context:ReferenceGraph;scope:GraphScope;description:CapturedSecurityOutput}>[];
+}>;
+type ReserveName=(context:ReferenceGraph,scope:GraphScope,label:string,identity:string,reserved:ReadonlySet<string>)=>string;
+type Prepared={scope:GraphScope;flows:readonly Flow[];uses:Map<string,readonly MigrationSecurityDefinition[]>;chain?:readonly SourceLocation[]};
 
-/** Plan each actual native consumer directly in its final Swagger namespace.
- * A Scheme's finite captured chain qualifies its fields once; independently
- * configured URI bindings retain independent names and ordered alternatives.
- * Foreign fragments remain captured source data, never temporary flow owners. */
-export function planSwaggerSecurity(graphs:readonly ReferenceGraph[],sources:ReadonlyMap<string,SourcePlan>,
-    families:readonly string[],owners:MigrationSchemaOwners,issue:MigrationIssue,
-    excludedNames:ReadonlySet<string>=new Set()):Readonly<{
-        fields:readonly MigrationFieldPlan[];
-        sequences:readonly Readonly<{source:SourceLocation;members:readonly MigrationArrayOccurrence[];graph:ReferenceGraph;scope:GraphScope}>[];
-    }> {
-    const fields:MigrationFieldPlan[]=[],sequences:{source:SourceLocation;members:readonly MigrationArrayOccurrence[];graph:ReferenceGraph;scope:GraphScope}[]=[];
-    const prepared=new Map<string,Prepared>(),associated=new Set<string>(),retained=new Set<string>(),expanded=new Set<string>();
-    const entries=[...graphs].filter(graph=>families.includes(graph.family)).sort((a,b)=>a.root.localeCompare(b.root));
+/** Qualified fields use their original CST and URI owner. An alias contributes
+ * its actual annotation precedence and source binding, never a working copy. */
+function securityDefinitionOutput(context:ReferenceGraph,entered:GraphScope,scope:GraphScope,flow:Flow,annotation?:GraphScope):CapturedSecurityOutput {
+    const document=context.docs.get(scope.resource)!,value=document.dataNode(scope.pointer)!.value;
+    const fields=new Map<string,MigrationOutputOccurrence>(),omitted=new Set<string>();
+    if(value.type==='http'){omitted.add('scheme');fields.set('type',migrationValueOccurrence('basic'));}
+    if(flow.name!==undefined){
+        omitted.add('flows');fields.set('flow',migrationValueOccurrence(flow.value));
+        const owner=context.scopeAs(scope.resource,scope.pointer+'/flows/'+flow.name,'oauth-flow')!;
+        for(const name of ['authorizationUrl','tokenUrl','scopes']){
+            const pointer=owner.pointer+'/'+name;
+            if(document.dataNode(pointer))fields.set(name,capturedMigrationOccurrence(document,pointer,{context,scope:owner}));
+        }
+    }
+    if(annotation)fields.set('description',capturedMigrationOccurrence(context.docs.get(annotation.resource)!,annotation.pointer+'/description',{context,scope:annotation}));
+    const alias=entered.resource!==scope.resource||entered.pointer!==scope.pointer;
+    return Object.freeze({...capturedMigrationOccurrence(document,scope.pointer,{context,scope}),fields,omitted,nativeKind:'security',
+        ...(alias?{origins:Object.freeze([{document:context.docs.get(entered.resource)!,pointer:entered.pointer,context,scope:entered}])}:{})}) as CapturedSecurityOutput;
+}
+
+/** One bounded native binding algorithm is shared by direct output and the
+ * remaining staged adapter. It reserves final names only; captured addresses,
+ * implicit identities and independent URI bindings never become coordinates. */
+function securityOutput(graphs:readonly ReferenceGraph[],entries:readonly ReferenceGraph[],issue:MigrationIssue,
+    reserveName:ReserveName,excludedNames:ReadonlySet<string>):MigrationSecurityOutput {
+    const maps:MigrationSecurityOutput['maps'][number][]=[],definitions:MigrationSecurityDefinition[]=[],requirements:MigrationSecurityOutput['requirements'][number][]=[],
+        history:MigrationSecurityOutput['history'][number][]=[],documentation:MigrationSecurityOutput['documentation'][number][]=[];
+    if(!entries.length)return Object.freeze({maps:Object.freeze(maps),definitions:Object.freeze(definitions),requirements:Object.freeze(requirements),
+        history:Object.freeze(history),documentation:Object.freeze(documentation)});
+    const prepared=new Map<string,Prepared>(),retained=new Set<string>(),expanded=new Set<string>();
     const nativeMaps=new Set(entries.filter(graph=>graph.docs.get(graph.root)?.dataNode('/components/securitySchemes')).map(graph=>graph.root));
     let work=0;
     const inspect=()=>{if(++work>2000000)throw new SourceError('limit.migration.security','OAuth specialization exceeds its bounded graph work');};
@@ -34,18 +64,7 @@ export function planSwaggerSecurity(graphs:readonly ReferenceGraph[],sources:Rea
         if(graph.specifications.has(graph.root))for(const name of graph.docs.get(graph.root)?.dataNode(container)?.children.keys()??[]){inspect();reservedNames.add(name);}
         for(const reference of graph.entryReferences())if(reference.connection==='security'){inspect();reservedNames.add(reference.value);}
     }
-    const copy=(graph:ReferenceGraph,source:SourceLocation,output:SourceLocation,scope?:GraphScope)=>fields.push({kind:'copy',
-        source:{resource:source.resource,pointer:source.pointer},output:{resource:output.resource,pointer:output.pointer},
-        captured:graph.docs.get(source.resource)!,context:graph,...(scope?{scope}:{})});
-    const associate=(graph:ReferenceGraph,scope:GraphScope,output:SourceLocation)=>{
-        const id=JSON.stringify([graph.root,scope.resource,scope.pointer]);
-        fields.push({kind:'copy',source:{resource:scope.resource,pointer:scope.pointer},output,scope,context:graph,shallow:true,
-            ...(associated.has(id)?{binding:'additional' as const}:{})});
-        associated.add(id);
-    };
     for(const graph of entries){
-        const entry=sources.get(graph.root);
-        if(!entry)throw new SourceError('migration.security.container','A Security Scheme requires its captured native entry');
         const doc=graph.docs.get(graph.root)!,map=doc.dataNode('/components/securitySchemes');
         const reserved=new Set(reservedNames);
         const descriptions=new Map<string,{scope:GraphScope;rendered:boolean}>();
@@ -92,10 +111,10 @@ export function planSwaggerSecurity(graphs:readonly ReferenceGraph[],sources:Rea
             }else if(!(value.type==='http'&&value.scheme?.toLowerCase()==='basic')&&!(scope.family==='2.0'&&['basic','oauth2'].includes(value.type))){
                 issue(scope,'migration.security.type','Swagger has no equivalent standard security scheme for this authentication type','target-representation');supported=false;
             }
-            const result={scope,flows:supported?flows:[],uses:new Map<string,readonly SourceLocation[]>()};
+            const result={scope,flows:supported?flows:[],uses:new Map<string,readonly MigrationSecurityDefinition[]>()};
             prepared.set(id,result);return result;
         };
-        const prepare=(entered:GraphScope,identity:string,name?:string):readonly SourceLocation[]=>{
+        const prepare=(entered:GraphScope,identity:string,name?:string):readonly MigrationSecurityDefinition[]=>{
             const id=JSON.stringify([graph.root,entered.resource,entered.pointer]);
             let captured=prepared.get(id);
             const previous=captured?.uses.get(identity);if(previous)return previous;
@@ -116,55 +135,25 @@ export function planSwaggerSecurity(graphs:readonly ReferenceGraph[],sources:Rea
                 if(!graph.referenceObject(value,owner)||!nativeMaps.has(at.resource)||!/^\/components\/securitySchemes\/[^/]+$/.test(at.pointer))continue;
                 const ignored=Object.keys(value).some(field=>field!=='$ref'&&(!modernFamily(owner.family)||!['description','summary'].includes(field)));
                 if(ignored&&!retained.has(key(at))){
-                    retained.add(key(at));fields.push({kind:'retain',source:{resource:at.resource,pointer:at.pointer},
-                        origin:{resource:at.resource,pointer:at.pointer},label:'ignored_reference',context:graph,captured:graph.docs.get(at.resource)!});
+                    retained.add(key(at));history.push(Object.freeze({context:graph,source:Object.freeze({resource:at.resource,pointer:at.pointer})}));
                 }
             }
-            const locations:SourceLocation[]=[];
+            const variants:MigrationSecurityDefinition[]=[];
             for(const [index,flow]of captured.flows.entries()){
                 inspect();
-                const output=index===0&&name!==undefined?{resource:graph.root,pointer:'/securityDefinitions/'+escape(name)}:
-                    owners.allocate(entry,'/securityDefinitions',index===0?'security_binding':'oauth_flow',
-                        index===0?identity:JSON.stringify([identity,flow.name]),reserved);
-                reserved.add(segments(output.pointer).at(-1)!);locations.push(output);
-                const direct=index===0&&name!==undefined&&scope.resource===entered.resource&&scope.pointer===entered.pointer;
-                const common=[...source.dataNode(scope.pointer)!.children.keys()].filter(field=>
-                    !(flow.name!==undefined&&field==='flows')&&!(value.type==='http'&&['scheme','type'].includes(field)));
-                const selected=new Set(common);
-                if(value.type==='http')selected.add('type');
-                if(flow.name!==undefined){
-                    selected.add('flow');
-                    for(const field of ['authorizationUrl','tokenUrl','scopes'])if(source.dataNode(scope.pointer+'/flows/'+flow.name+'/'+field))selected.add(field);
-                }
-                if(annotation)selected.add('description');
-                if(index===0&&name!==undefined)for(const field of graph.docs.get(entered.resource)!.dataNode(entered.pointer)!.children.keys())
-                    if(!selected.has(field))fields.push({kind:'omit',source:{...output,pointer:output.pointer+'/'+escape(field)}});
-                if(!direct)for(const field of common){
-                    inspect();if(field==='description'&&annotation&&(annotation.resource!==scope.resource||annotation.pointer!==scope.pointer))continue;
-                    copy(graph,{...scope,pointer:scope.pointer+'/'+escape(field)},{...output,pointer:output.pointer+'/'+escape(field)},scope);
-                }
-                if(direct&&annotation)copy(graph,{...annotation,pointer:annotation.pointer+'/description'},
-                    {...output,pointer:output.pointer+'/description'},annotation);
-                if(value.type==='http')fields.push({kind:'value',source:{...output,pointer:output.pointer+'/type'},value:'basic'});
-                if(flow.name!==undefined){
-                    fields.push({kind:'value',source:{...output,pointer:output.pointer+'/flow'},value:flow.value});
-                    const owner=graph.scopeAs(scope.resource,scope.pointer+'/flows/'+flow.name,'oauth-flow')!;
-                    for(const field of ['authorizationUrl','tokenUrl','scopes']){
-                        const pointer=scope.pointer+'/flows/'+flow.name+'/'+field;
-                        if(source.dataNode(pointer))copy(graph,{...scope,pointer},{...output,pointer:output.pointer+'/'+field},owner);
-                    }
-                }
-                if(annotation&&(annotation.resource!==scope.resource||annotation.pointer!==scope.pointer))
-                    copy(graph,{...annotation,pointer:annotation.pointer+'/description'},{...output,pointer:output.pointer+'/description'},annotation);
-                associate(graph,entered,output);
-                if(scope.resource!==entered.resource||scope.pointer!==entered.pointer)associate(graph,scope,output);
+                const outputName=index===0&&name!==undefined?name:reserveName(graph,entered,index===0?'security_binding':'oauth_flow',
+                    index===0?identity:JSON.stringify([identity,flow.name]),reserved);
+                reserved.add(outputName);
+                const occurrence=securityDefinitionOutput(graph,entered,scope,flow,annotation);
+                const definition=Object.freeze({context:graph,name:outputName,sourceScope:entered,definitionScope:scope,
+                    occurrence,authoredName:name,first:index===0});
+                definitions.push(definition);variants.push(definition);
             }
             if(annotation)descriptions.get(key(annotation))!.rendered=true;
-            const result=Object.freeze(locations);captured.uses.set(identity,result);return result;
+            const result=Object.freeze(variants);captured.uses.set(identity,result);return result;
         };
         if(map){
-            copy(graph,{resource:graph.root,pointer:'/components/securitySchemes'},{resource:graph.root,pointer:'/securityDefinitions'});
-            fields.push({kind:'omit',source:{resource:graph.root,pointer:'/components/securitySchemes'}});
+            const scope=graph.scopeAs(graph.root,'/components/securitySchemes','security-map');if(scope)maps.push(Object.freeze({context:graph,scope}));
             const named:{scope:GraphScope;name:string;alias:boolean}[]=[];
             for(const name of map.children.keys()){
                 inspect();const scope=graph.scopeAs(graph.root,'/components/securitySchemes/'+escape(name),'security');
@@ -184,7 +173,7 @@ export function planSwaggerSecurity(graphs:readonly ReferenceGraph[],sources:Rea
             inspect();if(scope.kind!=='security-array'||expanded.has(occurrence))continue;
             const array=graph.docs.get(scope.resource)!.dataNode(scope.pointer);if(array?.kind!=='array')continue;
             let changed=false;
-            const members:MigrationArrayOccurrence[]=[];
+            const members:CapturedSecurityOutput[]=[];
             for(const index of array.children.keys()){
                 const requirement=graph.docs.get(scope.resource)!.dataNode(scope.pointer+'/'+index)!;
                 const choices=[...requirement.children.keys()].map(from=>{
@@ -195,25 +184,78 @@ export function planSwaggerSecurity(graphs:readonly ReferenceGraph[],sources:Rea
                     const named=binding.targetUri===undefined&&entered.resource===graph.root&&/^\/components\/securitySchemes\/[^/]+$/.test(entered.pointer)
                         ?segments(entered.pointer).at(-1):undefined;
                     const identity=named===undefined?JSON.stringify([binding.resource,binding.pointer,binding.keyword,binding.targetResource,binding.targetPointer]):JSON.stringify([graph.root,'component',named]);
-                    const variants=prepare(entered,identity,named).map(location=>segments(location.pointer).at(-1)!);
+                    const variants=prepare(entered,identity,named).map(definition=>definition.name);
                     if(!variants.length)return [{from,to:from}];
                     if(variants.length!==1||variants[0]!==from)changed=true;
                     return variants.map(to=>({from,to}));
                 });
                 for(const alternative of securityRequirementAlternatives<Binding>(choices)){
-                    members.push({sourcePointer:scope.pointer+'/'+index,names:new Map(alternative.filter(binding=>binding.from!==binding.to).map(binding=>[binding.from,binding.to]))});
+                    const pointer=scope.pointer+'/'+index,owner=graph.scopeAs(scope.resource,pointer,'security-requirement')!;
+                    members.push(Object.freeze({...capturedMigrationOccurrence(graph.docs.get(scope.resource)!,pointer,{context:graph,scope:owner}),
+                        names:new Map(alternative.filter(binding=>binding.from!==binding.to).map(binding=>[binding.from,binding.to]))}) as CapturedSecurityOutput);
                     if(members.length>2048)throw new SourceError('limit.migration.security','OAuth expansion exceeds 2048 requirements in one array');
                 }
             }
-            if(changed){expanded.add(occurrence);sequences.push({source:{resource:scope.resource,pointer:scope.pointer},members:Object.freeze(members),graph,scope});}
+            if(changed){expanded.add(occurrence);requirements.push(Object.freeze({context:graph,scope,members:Object.freeze(members)}));}
         }
         // An overridden annotation remains documentation, not an unused
         // first-flow authentication owner or a changed foreign fragment.
-        const schemaNames=new Set(doc.dataNode('/components/schemas')?.children.keys()??[]);
-        for(const {scope,rendered}of descriptions.values())if(!rendered){
-            const output=owners.allocate(entry,'/definitions','security_documentation',JSON.stringify([graph.root,scope.resource,scope.pointer]),schemaNames);
-            copy(graph,{...scope,pointer:scope.pointer+'/description'},{...output,pointer:output.pointer+'/description'},scope);
+        for(const {scope,rendered}of descriptions.values())if(!rendered)documentation.push(Object.freeze({context:graph,scope,
+            description:capturedMigrationOccurrence(graph.docs.get(scope.resource)!,scope.pointer+'/description',{context:graph,scope}) as CapturedSecurityOutput}));
+    }
+    return Object.freeze({maps:Object.freeze(maps),definitions:Object.freeze(definitions),requirements:Object.freeze(requirements),
+        history:Object.freeze(history),documentation:Object.freeze(documentation)});
+}
+
+export function compileMigrationSecurityOutput(contexts:readonly ReferenceGraph[],target:string,issue:MigrationIssue,
+    callbacks:Readonly<{reserveName:ReserveName;reservedNames?:ReadonlySet<string>}>):MigrationSecurityOutput {
+    const entries=target==='2.0'?contexts.filter(context=>['3.0','3.1','3.2'].includes(context.family)).sort((a,b)=>a.root.localeCompare(b.root)):[];
+    return securityOutput(contexts,entries,issue,callbacks.reserveName,callbacks.reservedNames??new Set());
+}
+
+/** Temporary physical adapter. All scheme, alias, flow and requirement
+ * decisions above are shared with final output; only field placement remains. */
+export function planSwaggerSecurity(graphs:readonly ReferenceGraph[],sources:ReadonlyMap<string,SourcePlan>,
+    families:readonly string[],owners:MigrationSchemaOwners,issue:MigrationIssue,excludedNames:ReadonlySet<string>=new Set()):Readonly<{
+        fields:readonly MigrationFieldPlan[];sequences:readonly Readonly<{source:SourceLocation;members:readonly MigrationArrayOccurrence[];graph:ReferenceGraph;scope:GraphScope}>[];
+    }> {
+    const entries=[...graphs].filter(graph=>families.includes(graph.family)).sort((a,b)=>a.root.localeCompare(b.root));
+    for(const graph of entries)if(!sources.has(graph.root))throw new SourceError('migration.security.container','A Security Scheme requires its captured native entry');
+    const output=securityOutput(graphs,entries,issue,(context,scope,label,identity,reserved)=>segments(owners.allocate(sources.get(context.root)!,
+        '/securityDefinitions',label,identity,new Set(reserved)).pointer).at(-1)!,excludedNames);
+    const fields:MigrationFieldPlan[]=[],sequences:{source:SourceLocation;members:readonly MigrationArrayOccurrence[];graph:ReferenceGraph;scope:GraphScope}[]=[],associated=new Set<string>();
+    const copy=(context:ReferenceGraph,source:SourceLocation,destination:SourceLocation,scope?:GraphScope)=>fields.push({kind:'copy',source,output:destination,
+        captured:context.docs.get(source.resource)!,context,...(scope?{scope}:{})});
+    const associate=(context:ReferenceGraph,scope:GraphScope,destination:SourceLocation)=>{
+        const identity=JSON.stringify([context.root,scope.resource,scope.pointer]);
+        fields.push({kind:'copy',source:{resource:scope.resource,pointer:scope.pointer},output:destination,scope,context,shallow:true,
+            ...(associated.has(identity)?{binding:'additional' as const}:{})});associated.add(identity);
+    };
+    for(const {context,scope}of output.maps){copy(context,scope,{resource:context.root,pointer:'/securityDefinitions'});fields.push({kind:'omit',source:scope});}
+    for(const {context,source}of output.history)fields.push({kind:'retain',source,origin:source,label:'ignored_reference',context,captured:context.docs.get(source.resource)!});
+    for(const definition of output.definitions){
+        const {context,sourceScope:entered,definitionScope:scope,occurrence}=definition;
+        const destination={resource:context.root,pointer:'/securityDefinitions/'+escape(definition.name)},direct=definition.first&&definition.authoredName!==undefined&&entered.resource===scope.resource&&entered.pointer===scope.pointer;
+        const selected=new Set([...occurrence.document.dataNode(occurrence.pointer)!.children.keys()].filter(name=>!occurrence.omitted?.has(name)));
+        for(const name of occurrence.fields?.keys()??[])selected.add(name);
+        if(definition.first&&definition.authoredName!==undefined)for(const name of context.docs.get(entered.resource)!.dataNode(entered.pointer)!.children.keys())
+            if(!selected.has(name))fields.push({kind:'omit',source:{...destination,pointer:destination.pointer+'/'+escape(name)}});
+        if(!direct)for(const name of selected)if(!occurrence.fields?.has(name))
+            copy(context,{resource:scope.resource,pointer:scope.pointer+'/'+escape(name)},{...destination,pointer:destination.pointer+'/'+escape(name)},scope);
+        for(const [name,member]of occurrence.fields??[]){
+            const at={...destination,pointer:destination.pointer+'/'+escape(name)};
+            if(member.kind==='value')fields.push({kind:'value',source:at,value:member.value});
+            else {const captured=member as CapturedSecurityOutput;copy(context,{resource:captured.document.id,pointer:captured.pointer},at,captured.scope);}
         }
+        associate(context,entered,destination);if(entered.resource!==scope.resource||entered.pointer!==scope.pointer)associate(context,scope,destination);
+    }
+    for(const {context,scope,members}of output.requirements)sequences.push({source:scope,graph:context,scope,members:Object.freeze(members.map(member=>{
+        return {sourcePointer:member.pointer,names:member.names};
+    }))});
+    for(const {context,scope,description}of output.documentation){
+        const names=new Set(context.docs.get(context.root)!.dataNode('/components/schemas')?.children.keys()??[]);
+        const destination=owners.allocate(sources.get(context.root)!,'/definitions','security_documentation',JSON.stringify([context.root,scope.resource,scope.pointer]),names);
+        copy(context,{resource:description.document.id,pointer:description.pointer},{...destination,pointer:destination.pointer+'/description'},scope);
     }
     return Object.freeze({fields:Object.freeze(fields),sequences:Object.freeze(sequences)});
 }

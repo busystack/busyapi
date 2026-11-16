@@ -95,6 +95,24 @@ void _verifyMigrationReview(
     for (final resource in input.snapshot.resources)
       resource['id'] as String: resource,
   };
+  final capturedResources = <String>{};
+  for (final value in result['affectedResources'] as List) {
+    if (value case {
+      'resource': String resource,
+      'generation': int generation,
+      'identity': String identity,
+    }) {
+      final captured = resources[resource];
+      if (captured == null ||
+          !capturedResources.add(resource) ||
+          captured['generation'] != generation ||
+          captured['identity'] != identity)
+        invalid();
+    } else {
+      invalid();
+    }
+  }
+  if (capturedResources.length != resources.length) invalid();
   final parameterRecords = <String>{};
   for (final value in result['parameterChanges'] as List) {
     if (value case {'resource': String resource, 'pointer': String pointer,
@@ -310,7 +328,6 @@ void _verifyMigrationReview(
       result['identity'] is! String)
     invalid();
   final reviewed = <String>{};
-  final originalReviewed = <String>{};
   final reviewedDestinations = <String>{};
   for (final value in result['changes'] as List) {
     if (value case {
@@ -327,7 +344,6 @@ void _verifyMigrationReview(
         if (resources[resource]?['text'] != before ||
             value.containsKey('createdFrom'))
           invalid();
-        originalReviewed.add(resource);
       } else {
         final owner = value['createdFrom'];
         final usesCapturedIdentity = resources.values.any((input) {
@@ -335,7 +351,7 @@ void _verifyMigrationReview(
           return aliases is List && aliases.contains(resource);
         });
         if (owner is! String ||
-            !entryResources.contains(owner) ||
+            !resources.containsKey(owner) ||
             before.isNotEmpty ||
             usesCapturedIdentity)
           invalid();
@@ -344,7 +360,7 @@ void _verifyMigrationReview(
       invalid();
     }
   }
-  if (originalReviewed.length != resources.length ||
+  if (!entryResources.every(reviewed.contains) ||
       reviewed.length > 256 ||
       outputTexts.length != reviewed.length)
     invalid();

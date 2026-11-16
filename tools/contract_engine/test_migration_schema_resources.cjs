@@ -5,6 +5,15 @@ const {SourceDocument}=require('./dist/document.cjs');
 const {readFileSync}=require('node:fs'),{join}=require('node:path');
 const fixture=require('./migration_schema_resources_fixture.cjs');
 const cold=review=>({root:review.outputRoot,snapshot:'resources-cold',resources:review.outputs.map(output=>({id:output.id,text:output.text,generation:0}))});
+function exampleValue(packet,pointer){
+ const graph=createGraph(packet).graph;let resource=packet.root;
+ for(let depth=0;depth<128;depth++){
+  const reference=graph.referenceAs(resource,pointer,'$ref','example');
+  if(!reference)return {document:graph.docs.get(resource),pointer:pointer+'/value'};
+  assert.equal(reference.resolution,'resolved');resource=reference.targetResource;pointer=reference.targetPointer;
+ }
+ assert.fail('Example alias cycle');
+}
 const samples=name=>['{"n":9007199254740993}',`{"n":9007199254740993,"tag":"${name}"}`,`{"n":9007199254740993,"tag":"${name}","next":{"n":9007199254740993}}`,
  `{"n":9007199254740993,"tag":"${name}","next":{"n":9007199254740993,"tag":"${name}"}}`,'{"n":9007199254740992}','null'];
 async function outcomes(packet,name){
@@ -31,8 +40,8 @@ test(`${format} ${single?'ordinary role':'independent entries'} whole resources 
   const number=[...graph.entryScopes()].find(scope=>graph.docs.get(scope.resource).dataNode(scope.pointer+'/$anchor')?.value==='number');assert(number);
   assert.equal(number.dialect,'https://json-schema.org/draft/2020-12/schema');
  }
- const literal=input.resources.at(-1),copy=review.outputs.find(output=>output.id===review.changes.find(change=>change.resource===literal.id).destination);
- assert.equal(copy.text,literal.text,'Shared literal resource and YAML aliases remain byte-exact');
+ const literal=input.resources.at(-1),copy=exampleValue(output,'/components/examples/Payload');
+ assert.equal(copy.document.dataJson(copy.pointer),new SourceDocument(literal.text,literal.id).dataJson('/Example/value'),'The actual native Example preserves exact captured literal data');
  assert.deepEqual(input.resources.map(resource=>resource.text),before);
  const repeated=await planMigration({...input,resources:[...input.resources].reverse()});assert.equal(repeated.complete,true,JSON.stringify(repeated.problems));
  assert.deepEqual(repeated.outputs.slice().sort((a,b)=>a.path.localeCompare(b.path)),review.outputs.slice().sort((a,b)=>a.path.localeCompare(b.path)));
@@ -40,10 +49,9 @@ test(`${format} ${single?'ordinary role':'independent entries'} whole resources 
  assert.deepEqual(await outcomes(relocated,'First'),expected);
 });
 
-test('authored resource IDs resembling private owners remain published and collision-safe',async()=>{
+test('authored resource IDs colliding with a final retrieval address remain published and collision-safe',async()=>{
  const input=fixture('json','3.2.1',true),first=await planMigration(input);assert.equal(first.complete,true,JSON.stringify(first.problems));
- const firstGraph=createGraph(cold(first)).graph;
- const reserved=[...firstGraph.identities.keys()].find(value=>value.includes('busyapi-schema-owner'));assert(reserved);
+ const reserved=first.outputs.find(output=>output.path.startsWith('resources/')).id;assert(reserved);
  const api=JSON.parse(input.resources[0].text);api.components.schemas.Authored={$id:reserved,$dynamicAnchor:'authored',type:'string'};
  input.resources[0].text=JSON.stringify(api);
  const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));const output=cold(review),graph=createGraph(output).graph;
@@ -60,6 +68,19 @@ test('a referenced fragment retains its identified resource and unused static an
   {id:root,generation:1,text:JSON.stringify({openapi:'3.2.1',info:{title:'Fragment',version:'1'},paths:{},components:{schemas:{Use:{$ref:'model.json#/$defs/Used'}},examples:{Data:{$ref:'model.json#/Example'}}}})},
   {id:model,generation:1,text:JSON.stringify(value)},
  ]};
+ const anchorOutcomes=async packet=>{
+  const matches=createGraph(packet).graph.anchors.get(value.$id+'#spare');assert.equal(matches?.length,1);
+  // Exercise an actual named-anchor application while the original Use
+  // retains the ordinary retrieval edge which delivers this resource.
+  const resources=packet.resources.map(resource=>{
+   if(resource.id!==packet.root)return resource;
+   const api=JSON.parse(new SourceDocument(resource.text,resource.id).dataJson(''));
+   api.components.schemas.Anchor={$ref:value.$id+'#spare'};return {...resource,text:JSON.stringify(api)};
+  });
+  const anchored=await evaluateSchemas({...packet,resources,runtimeInstances:['"kept"','7'].map(text=>({subject:'response-body',location:text,text,schema:{resource:packet.root,pointer:'/components/schemas/Anchor'}}))});
+  assert.equal(anchored.complete,true,JSON.stringify(anchored.findings));return anchored.runtimeEvaluations.map(value=>value.valid);
+ };
+ assert.deepEqual(await anchorOutcomes(input),[true,false]);
  const original=input.resources.map(resource=>resource.text),review=await planMigration(input);
  assert.equal(review.complete,true,JSON.stringify(review.problems));
  const output=cold(review),graph=createGraph(output).graph,identity=graph.identities.get(value.$id);
@@ -70,8 +91,11 @@ test('a referenced fragment retains its identified resource and unused static an
  const spare=graph.anchors.get(value.$id+'#spare');assert.equal(spare?.length,1,'Unused static anchors remain available');
  assert.equal(graph.docs.get(spare[0].resource).dataNode(spare[0].pointer+'/type').value,'string');
  assert.equal(owner.resource,spare[0].resource);
+ assert.deepEqual(await anchorOutcomes(output),[true,false]);
  const evaluated=await evaluateSchemas({...output,runtimeInstances:['7','"7"'].map(text=>({subject:'response-body',location:text,text,schema:{resource:output.root,pointer:'/components/schemas/Use'}}))});
  assert.equal(evaluated.complete,true,JSON.stringify(evaluated.findings));assert.deepEqual(evaluated.runtimeEvaluations.map(value=>value.valid),[true,false]);
+ const moved='file:///moved-fragment-anchor/';
+ assert.deepEqual(await anchorOutcomes({root:new URL(review.entry,moved).href,snapshot:'moved-anchor',resources:review.outputs.map(output=>({id:new URL(output.path,moved).href,text:output.text,generation:0}))}),[true,false]);
  assert.deepEqual(input.resources.map(resource=>resource.text),original);
 });
 
@@ -91,9 +115,12 @@ for(const holder of [false,true])test(`native object copies retain independently
  const output=cold(review);assert.deepEqual(await evaluate(output),[true,true,false,false]);
  const graph=createGraph(output).graph,reference=graph.referenceAs(output.root,'/components/schemas/Use','$ref','schema');
  assert.equal(graph.scopeAs(reference.targetResource,reference.targetPointer,'schema').dialect.replace(/#$/,''),'https://json-schema.org/draft/2020-12/schema');
- const copiedData=graph.docs.get(review.changes.find(change=>change.resource===data).destination);
- assert.equal(copiedData.dataJson('/Example/value'),new SourceDocument(input.resources[1].text,data).dataJson('/Example/value'));
- if(holder)assert.equal(copiedData.dataNode('/Other/type').value,'object');
+ const copiedData=exampleValue(output,'/components/examples/Payload');
+ assert.equal(copiedData.document.dataJson(copiedData.pointer),new SourceDocument(input.resources[1].text,data).dataJson('/Example/value'));
+ if(holder){
+  const checked=await evaluateSchemas({...output,runtimeInstances:['{}','[]'].map(text=>({subject:'response-body',location:text,text,schema:{resource:output.root,pointer:'/components/schemas/Other'}}))});
+  assert.equal(checked.complete,true,JSON.stringify(checked.findings));assert.deepEqual(checked.runtimeEvaluations.map(value=>value.valid),[true,false]);
+ }
 });
 
 for(const defect of ['duplicate-id','duplicate-anchor','unknown-dialect','unavailable'])test(`whole resource ${defect} remains a located refusal with no partial output`,async()=>{

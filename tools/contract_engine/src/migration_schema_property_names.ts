@@ -4,6 +4,7 @@ import type {MigrationSchemaOwners} from './migration_schema_owners';
 import type {MigrationIssue} from './migration_schema';
 import {restrictedBooleanSchema} from './migration_schema_values';
 import {discardInactiveMigrationSchema} from './migration_schema_conditions';
+import {migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
 
 export type MigrationNameRestriction=Readonly<{names:readonly string[]|undefined;excluded?:readonly string[]}>;
 
@@ -27,6 +28,27 @@ export function finitePropertyNameSet(value:unknown):Readonly<{names:readonly st
     return {names};
 }
 
+export function migrationPropertyNamesOutput(graph:ReferenceGraph,scope:GraphScope,target:string,issue:MigrationIssue,
+    capturedProof?:MigrationNameRestriction):Readonly<{
+        omitted:ReadonlySet<string>;conjunctions:readonly MigrationOutputOccurrence[];preserved:readonly GraphScope[];
+    }>|undefined {
+    if(target!=='2.0'&&target!=='3.0')return;
+    const original=scope.pointer+'/propertyNames',node=graph.docs.get(scope.resource)!.dataNode(original);
+    if(!node)return;
+    const proof:MigrationNameRestriction|undefined=finitePropertyNameSet(node.value)??capturedProof;if(!proof)return;
+    if(proof.names&&proof.names.length>2048){
+        issue({...scope,pointer:original},'limit.migration.property-names','Finite property-name conversion exceeds 2048 named properties','implementation');return;
+    }
+    const conjunctions:MigrationOutputOccurrence[]=[],mapping=(fields:Iterable<readonly [string,MigrationOutputOccurrence]>):MigrationOutputOccurrence=>({kind:'mapping',fields:new Map(fields)});
+    if(proof.excluded?.length)conjunctions.push(mapping([['properties',mapping(proof.excluded.map(name=>
+        [name,migrationValueOccurrence(restrictedBooleanSchema(false,target))] as const))]]));
+    else if(proof.names!==undefined)conjunctions.push(proof.names.length?
+        mapping([['properties',mapping(proof.names.map(name=>[name,mapping([])] as const))],['additionalProperties',migrationValueOccurrence(false)]]):
+        mapping([['maxProperties',migrationValueOccurrence(0)]]));
+    const schema=graph.scopeAs(scope.resource,original,'schema');
+    return Object.freeze({omitted:new Set(['propertyNames']),conjunctions:Object.freeze(conjunctions),preserved:Object.freeze(schema?[schema]:[])});
+}
+
 /** Core 2020-12 §10.3.2.4 always evaluates property names as strings. For
  * annotation-free finite enum/const/type schemas, a closed properties map
  * expresses exactly the same object assertion in both restricted families.
@@ -40,7 +62,7 @@ export function migrateSchemaPropertyNames(graph:ReferenceGraph,scope:GraphScope
     const original=scope.pointer+'/propertyNames',node=graph.docs.get(scope.resource)!.dataNode(original);
     if(!node||!source.doc.dataNode(pointer+'/propertyNames'))return;
     const value=node.value;
-    const proof=finitePropertyNameSet(value)??capturedProof;if(!proof)return;
+    const direct=finitePropertyNameSet(value),proof=direct??capturedProof;if(!proof)return;
     const names=proof.names;
     if(names&&names.length>2048){
         issue({...scope,pointer:original},'limit.migration.property-names','Finite property-name conversion exceeds 2048 named properties','implementation');return;
@@ -63,7 +85,7 @@ export function migrateSchemaPropertyNames(graph:ReferenceGraph,scope:GraphScope
     // owner even without an independent reference, rather than dropping data
     // provenance or altering a separately interpreted operand's consumers.
     const literalOperands=node.kind==='object'&&(node.children.has('enum')||node.children.has('const'));
-    if(referenced||literalOperands&&finitePropertyNameSet(value)!==undefined)
+    if(referenced||literalOperands&&direct!==undefined)
         owners.move({resource:scope.resource,pointer:original},source,at,'property_names',{context:graph,layout:capturedProof?'array-item':undefined});
     else discardInactiveMigrationSchema(graph,{resource:scope.resource,pointer:original},source,owners,references);
     if(names===undefined&&!capturedProof?.excluded?.length)return;

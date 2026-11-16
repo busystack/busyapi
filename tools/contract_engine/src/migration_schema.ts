@@ -123,6 +123,49 @@ export function migrationPrimitiveSchema(context:ReferenceGraph,scope:GraphScope
         ...(typeAlternatives?{typeAlternatives}:{}),...(constantAssertion?{constantAssertion}:{}),...(arrayItemsRequired?{arrayItemsRequired}:{})});
 }
 
+const pendingSchemaMappings:Readonly<Record<string,string>>={
+    patternProperties:'No captured finite name domain, universal selector or equivalent uniform value proof establishes this pattern mapping; this is not a proof of target impossibility',
+    contains:'No exact structural match-count, supported existential/complement or exhaustive finite-language certificate establishes this containment mapping',
+    minContains:'No exact matching-item lower-count certificate is available; arbitrary array lengths cannot be truncated',
+    maxContains:'No exact matching-item upper-count certificate is available; arbitrary array lengths cannot be truncated',
+    unevaluatedItems:'The captured successful-applicator graph has no supported item-selection certificate (including positional or dynamic contributions)',
+    unevaluatedProperties:'The captured successful-applicator graph has no supported name-selection certificate; referenced, recursive or dynamically selected coverage cannot be guessed',
+    propertyNames:'No annotation-free string-domain, finite regex-language or closed-property-domain certificate preserves this name assertion and its applicable annotations',
+    contentSchema:'The older Schema Object vocabulary has no decoded-content-schema annotation; retaining an independent schema does not preserve its active decoded-content binding',
+    contentEncoding:'The captured encoding has no standard legacy annotation with the same string and wire representation (base64url and other encodings cannot be relabeled as base64)',
+    contentMediaType:'The decoded media annotation has no proved binding at every captured occurrence',
+};
+
+/** Finish the original Schema's vocabulary decisions against its actual
+ * retained fields. An accepted omission names the source field; a compiler
+ * must retain any separate target field generated from another source rule. */
+export function finishMigrationSchemaVocabulary(context:ReferenceGraph,scope:GraphScope,target:string,issue:MigrationIssue,
+    present:(name:string)=>boolean):ReadonlySet<string> {
+    const value=context.docs.get(scope.resource)!.dataNode(scope.pointer)?.value,omitted=new Set<string>();
+    if(!value||typeof value!=='object'||Array.isArray(value)||context.referenceObject(value,scope))return omitted;
+    const field=(name:string)=>({...scope,pointer:scope.pointer+'/'+escape(name)});
+    if(scope.family==='2.0'&&target!=='2.0'&&Array.isArray(value.type)&&value.type.includes('file'))
+        issue(field('type'),'migration.schema.file-union','Swagger permits file only as a scalar type in formData Parameters and response-root schemas; a type array containing file is not a valid source Schema Object','source-incomplete');
+    if(!modernFamily(target)){
+        if(Array.isArray(value.required)&&value.required.length===0&&present('required'))omitted.add('required');
+        for(const [name,message]of Object.entries(pendingSchemaMappings))if(Object.hasOwn(value,name)&&present(name))
+            issue(field(name),'migration.schema.'+name,message+' for '+target,
+                name==='contentSchema'||name==='contentEncoding'&&value.contentEncoding!=='base64'?'target-representation':
+                    name==='contentEncoding'||name==='contentMediaType'?'unavailable-proof':'implementation');
+        if(modernFamily(scope.family)&&Object.hasOwn(value,'nullable')&&present('nullable')&&
+            issue(field('nullable'),'migration.schema.annotation-activation',
+                'The target would activate the nonstandard nullable annotation; explicitly discard it or revise the source',
+                'decision',['discard-unrecognized-schema-keyword']))omitted.add('nullable');
+    }
+    if(target==='2.0'){
+        if(value.writeOnly===true&&present('writeOnly'))issue(field('writeOnly'),'migration.schema.write-only',
+            'Swagger 2.0 has no standard writeOnly annotation; directional required-list specialization cannot preserve this active annotation','target-representation');
+        for(const name of ['oneOf','anyOf','not','deprecated'])if(Object.hasOwn(value,name)&&present(name))
+            issue(field(name),'migration.schema.keyword','This Schema Object field requires an explicit faithful Swagger mapping','implementation');
+    }
+    return omitted;
+}
+
 /** Normative schema mappings. No schema is evaluated under another family's
  * dialect to make a migration pass. These edits affect planning copies only. */
 export async function migrateSchemas(graph:ReferenceGraph,sources:Map<string,SourcePlan>,from:string,to:string,issue:MigrationIssue,owners:MigrationSchemaOwners,contexts:readonly ReferenceGraph[],
@@ -142,7 +185,7 @@ export async function migrateSchemas(graph:ReferenceGraph,sources:Map<string,Sou
     };
     const patternsFor=(context:ReferenceGraph)=>{
         let mapping=patternMappings.get(context);
-        if(!mapping){mapping=new MigrationPatternProperties(context,owners,capturedReferences,issue,namesFor(context));patternMappings.set(context,mapping);}return mapping;
+        if(!mapping){mapping=new MigrationPatternProperties(context,issue,namesFor(context));patternMappings.set(context,mapping);}return mapping;
     };
     const booleans=new BooleanSchemaMigration(graph,to,owners,contexts);
     const requirements=new Map<ReferenceGraph,MigrationPropertyPresence>(),bounds=new Map<ReferenceGraph,MigrationArrayBounds>();
@@ -230,7 +273,7 @@ export async function migrateSchemas(graph:ReferenceGraph,sources:Map<string,Sou
             const namePointer=source.current(scope.pointer,scope.resource);
             if(nameProof!==undefined&&namePointer!==undefined)
                 migrateSchemaPropertyNames(context,scope,source,namePointer,owners,issue,capturedReferences,nameProof,to);
-            patternsFor(context).discardInactive(scope,source);
+            patternsFor(context).discardInactive(scope,source,owners,capturedReferences);
         }
     }
     for(const scope of scopes){
@@ -245,8 +288,6 @@ export async function migrateSchemas(graph:ReferenceGraph,sources:Map<string,Sou
         const context=owners.contextOf(scope);
         if(!context){issue(scope,'migration.schema.context','Schema conversion requires its captured entry, role and resource context','implementation');continue;}
         const field=(name:string)=>({...scope,pointer:scope.pointer+'/'+escape(name)});
-        if(from==='2.0'&&to!=='2.0'&&Array.isArray(value.type)&&value.type.includes('file'))
-            issue(field('type'),'migration.schema.file-union','Swagger permits file only as a scalar type in formData Parameters and response-root schemas; a type array containing file is not a valid source Schema Object','source-incomplete');
         const typeComposition=(types:string[])=>{
             const branches=types.map(type=>type==='null'?{type:'string',nullable:true,enum:[null]}:type==='array'?{type,items:{}}:{type});
             source.remove(pointer+'/type');
@@ -281,7 +322,7 @@ export async function migrateSchemas(graph:ReferenceGraph,sources:Map<string,Sou
             migrateDependentSchemas(context,scope,source,pointer,to,requirementsFor(context),issue,owners,capturedReferences,sources,projection=>projections.push(projection));
             migrateSchemaConditions(context,scope,source,pointer,to,owners,issue,capturedReferences,sources,projection=>projections.push(projection));
             migrateSchemaPropertyNames(context,scope,source,pointer,owners,issue,capturedReferences,nameProofs.get(JSON.stringify([scope.resource,scope.pointer])),to);
-            patternsFor(context).lower(scope,source,pointer,to);
+            patternsFor(context).lower(scope,source,pointer,to,owners,capturedReferences);
             migrateConstantContains(context,scope,source,pointer,owners,capturedReferences);
             migrateSchemaContains(context,scope,source,pointer,to,owners,boundsFor(context));
             migrateSchemaStringComplement(context,scope,source,pointer,owners,to);
@@ -291,29 +332,12 @@ export async function migrateSchemas(graph:ReferenceGraph,sources:Map<string,Sou
             if(!references.requiresDynamicAnchor(scope))source.remove(pointer+'/$dynamicAnchor');
             else issue(field('$dynamicAnchor'),'migration.schema.dynamic-anchor','A captured dynamic reference can select this anchor; older-family scope specialization remains required','implementation');
         }
-        const pending:Readonly<Record<string,string>>={
-            patternProperties:'No captured finite name domain, universal selector or equivalent uniform value proof establishes this pattern mapping; this is not a proof of target impossibility',
-            contains:'No exact structural match-count, supported existential/complement or exhaustive finite-language certificate establishes this containment mapping',
-            minContains:'No exact matching-item lower-count certificate is available; arbitrary array lengths cannot be truncated',
-            maxContains:'No exact matching-item upper-count certificate is available; arbitrary array lengths cannot be truncated',
-            unevaluatedItems:'The captured successful-applicator graph has no supported item-selection certificate (including positional or dynamic contributions)',
-            unevaluatedProperties:'The captured successful-applicator graph has no supported name-selection certificate; referenced, recursive or dynamically selected coverage cannot be guessed',
-            propertyNames:'No annotation-free string-domain, finite regex-language or closed-property-domain certificate preserves this name assertion and its applicable annotations',
-            contentSchema:'The older Schema Object vocabulary has no decoded-content-schema annotation; retaining an independent schema does not preserve its active decoded-content binding',
-            contentEncoding:'The captured encoding has no standard legacy annotation with the same string and wire representation (base64url and other encodings cannot be relabeled as base64)',
-            contentMediaType:'The decoded media annotation has no proved binding at every captured occurrence',
-        };
-        if(!modernFamily(to))for(const [name,message]of Object.entries(pending))
-            if(Object.hasOwn(value,name)&&source.doc.dataNode(pointer+'/'+name))issue(field(name),'migration.schema.'+name,message+' for '+to,
-                name==='contentSchema'||name==='contentEncoding'&&value.contentEncoding!=='base64'?'target-representation':
-                    name==='contentEncoding'||name==='contentMediaType'?'unavailable-proof':'implementation');
         if(!modernFamily(to)){
             migrateSchemaTuple(context,scope,source,pointer,to,owners,issue,boundsFor(context),unevaluatedTail);
         }
         migrateInactiveSchemaAnnotations(graph,scope,source,sources,to,owners);
-        if(to==='2.0'&&value.writeOnly===true&&!graph.referenceObject(value,scope)&&source.doc.dataNode(pointer+'/writeOnly'))
-            issue(field('writeOnly'),'migration.schema.write-only','Swagger 2.0 has no standard writeOnly annotation; directional required-list specialization cannot preserve this active annotation','target-representation');
-        if(to==='2.0')for(const name of ['oneOf','anyOf','not','deprecated'])if(Object.hasOwn(value,name)&&source.doc.dataNode(pointer+'/'+name))issue(field(name),'migration.schema.keyword','This Schema Object field requires an explicit faithful Swagger mapping','implementation');
+        for(const name of finishMigrationSchemaVocabulary(context,scope,to,issue,name=>source.doc.dataNode(pointer+'/'+escape(name))!==undefined))
+            source.remove(pointer+'/'+escape(name));
         if(!modernFamily(from)&&modernFamily(to)){
             if(from==='3.0'){
                 if(value.nullable===true&&typeof value.type==='string'&&source.doc.dataNode(pointer+'/type'))source.set(pointer+'/type',[value.type,'null']);
@@ -325,7 +349,6 @@ export async function migrateSchemas(graph:ReferenceGraph,sources:Map<string,Sou
             }
         }
         if(modernFamily(from)&&!modernFamily(to)){
-            if(Object.hasOwn(value,'nullable')&&issue(field('nullable'),'migration.schema.annotation-activation','The target would activate the nonstandard nullable annotation; explicitly discard it or revise the source','decision',['discard-unrecognized-schema-keyword']))source.remove(pointer+'/nullable');
             for(const change of primitiveSchemaBounds(context,scope,to).fields){
                 if(change.kind==='copy')source.exact(pointer+change.output.pointer.slice(scope.pointer.length),context.docs.get(change.source.resource)!.dataJson(change.source.pointer));
                 else if(change.kind==='value')source.set(pointer+change.source.pointer.slice(scope.pointer.length),change.value);

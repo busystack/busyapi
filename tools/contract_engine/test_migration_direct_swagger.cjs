@@ -4,6 +4,16 @@ const {analyse}=require('./dist/model.cjs');
 const {evaluateSchemas}=require('./dist/schema_evaluation.cjs');
 const {SourceDocument}=require('./dist/document.cjs');
 const versions=['3.1.0','3.1.1','3.1.2','3.2.0','3.2.1'];
+for(const targetVersion of ['3.0.4','3.1.2','3.2.1'])for(const missing of ['property','required'])
+test(`Swagger discriminator missing its local ${missing} is blocked before fallback planning for ${targetVersion}`,async()=>{
+ const root='file:///invalid-dispatch/api.json',base={type:'object',discriminator:'kind',properties:{kind:{type:'string'}},required:['kind']};
+ if(missing==='property')delete base.properties;else delete base.required;
+ const text=JSON.stringify({swagger:'2.0',info:{title:'Invalid dispatch',version:'1'},paths:{},definitions:{Base:base}});
+ const review=await planMigration({root,snapshot:'invalid-local-discriminator',resources:[{id:root,text,generation:1}],targetVersion,destination:'file:///invalid-dispatch-output/'});
+ assert.equal(review.complete,false);assert.deepEqual(review.outputs,[]);assert.deepEqual(review.changes,[]);
+ assert(review.problems.some(problem=>problem.pointer==='/definitions/Base/discriminator'&&problem.code.endsWith('discriminator.required')),JSON.stringify(review.problems));
+ assert.equal(review.problems.some(problem=>problem.code==='migration.discriminator.default'),false);
+});
 for(const targetVersion of ['3.0.4','3.1.2','3.2.1'])for(const format of ['yaml','json'])test(`R2 Swagger ${format} inherited mixed forms and reusable file responses -> ${targetVersion}`,async()=>{
  const root='file:///approved/api.'+format;
  const response={$ref:'#/responses/File'},value={swagger:'2.0',info:{title:'Mixed R2',version:'1'},host:'api.invalid',schemes:['https'],consumes:['multipart/form-data'],produces:['application/octet-stream','image/png'],paths:{'/items':{parameters:[{name:'file',in:'formData',type:'file',required:true,maxLength:0},{name:'name',in:'formData',type:'string',allowEmptyValue:true},{name:'numbers',in:'formData',type:'array',collectionFormat:'multi',allowEmptyValue:true,items:{type:'integer',minimum:0}}],post:{responses:{200:response}}},'/file':{get:{produces:['image/png'],responses:{200:response}}}},responses:{File:{description:'Shared file',schema:{type:'file',format:'byte'}}}};
@@ -93,6 +103,7 @@ for(const targetVersion of ['3.0.4','3.1.2','3.2.1'])for(const format of ['yaml'
 test(`Swagger ${format} unchanged Model has one native occurrence through review and moved cold reopen ${targetVersion}`,async()=>{
  const root='file:///original/api.'+format,value={swagger:'2.0',info:{title:'One Model',version:'1'},host:'api.invalid',schemes:['https'],basePath:'/v1',consumes:['application/json'],produces:['application/json'],paths:{},definitions:{Model:{type:'object',properties:{count:{type:'integer'}},required:['count']}}};
  value.paths['/p']={post:{parameters:[{name:'q',in:'query',type:'integer',minimum:0,exclusiveMinimum:true},{name:'body',in:'body',required:true,schema:{$ref:'#/definitions/Model'}}],responses:{200:{description:'Reply',schema:{$ref:'#/definitions/Model'}}}}};
+ value.securityDefinitions={Key:{type:'apiKey',in:'header',name:'X-Key'}};value.security=[{Key:[]}];
  const text=format==='json'?JSON.stringify(value):'# Captured Model 雪\r\n'+YAML.stringify(value).replaceAll('\n','\r\n');
  const input={root,snapshot:'one-model-'+format,resources:[{id:root,text,generation:4}],targetVersion,destination:'file:///published/native/'};
  const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
@@ -107,6 +118,14 @@ test(`Swagger ${format} unchanged Model has one native occurrence through review
  assert.equal(doc.dataNode('/paths/~1p/post/requestBody/required').value,true);
  assert.equal(doc.dataNode('/paths/~1p/post/requestBody/content/application~1json/schema/$ref').value,'#/components/schemas/Model');
  assert.equal(doc.dataNode('/paths/~1p/post/responses/200/content/application~1json/schema/$ref').value,'#/components/schemas/Model');
+ const {createGraph}=require('./dist/model.cjs'),{requestOperation}=require('./dist/execution.cjs');
+ for(const capture of [input,after]){
+  const {graph}=createGraph(capture),operation=graph.operations().find(operation=>operation.path==='/p');
+  const plan=requestOperation({...capture,resource:operation.source.resource,pointer:operation.source.pointer,occurrence:operation.occurrence});
+  assert.deepEqual(plan.security.requirements.map(requirement=>({schemes:requirement.schemes,scopes:requirement.scopes})),[{schemes:['Key'],scopes:{Key:[]}}]);assert.equal(plan.security.schemes.Key.parameterName,'X-Key');
+  const binding=graph.entryReferences().find(reference=>reference.connection==='security'&&reference.keyword==='Key');
+  assert.equal(binding.resolution,'resolved');assert.equal(graph.docs.get(binding.targetResource).dataNode(binding.targetPointer+'/name').value,'X-Key');
+ }
  const samples=['{"count":0}','{"count":"wrong"}','{}'],proof=await evaluateSchemas({...after,runtimeInstances:samples.map(text=>({subject:'response-body',location:'application/json',text,schema:{resource:after.root,pointer:'/components/schemas/Model'}}))});
  assert.equal(proof.complete,true,JSON.stringify(proof.findings));assert.deepEqual(proof.runtimeEvaluations.map(result=>result.valid),[true,false,false]);
  const parameter='/paths/~1p/post/parameters/0/schema';

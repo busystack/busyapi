@@ -10,6 +10,7 @@ import {SourcePlan,SourceLocation,sourceValueIdentity,sourceLocations} from './s
 import {emitMigrationDocument,emitMigrationFields} from './migration_emission';
 import {planMigrationRelocation,type RelocationField} from './migration_relocation';
 import {migrateSchemas,MigrationProblem,MigrationIssue,type MigrationChoose,type MigrationIssueLocation} from './migration_schema';
+import {migrationPayloads} from './migration_payloads';
 import {planSwaggerUpgrade} from './migration_swagger';
 import {compileMigrationOutput} from './migration_output';
 import {downgradeSwagger} from './migration_downgrade';
@@ -108,13 +109,13 @@ export async function planMigration(input:MigrationInput) {
     const createdResources=new Map<string,string>();
     const planningOrigins=new Map<string,{resource:string;pointer:string;range:number[]}>();
     let origins=new Map<string,SourceLocation[]>(),legacyCoordinates=false;
-    let swaggerOutput:Awaited<ReturnType<typeof compileMigrationOutput>>|undefined;
+    let occurrenceOutput:Awaited<ReturnType<typeof compileMigrationOutput>>|undefined;
     const sourceLocation=(resource:string,pointer:string)=>{
         const captured=relocatedResources.get(resource);
         if(captured){resource=captured;pointer=outputSourcePointer?.(resource,pointer)??pointer;}
         if(configurationDoc?.id===resource)return {resource,pointer,range:configurationDoc.dataNode(pointer)?.range??configurationDoc.root.range};
         if(!legacyCoordinates){
-            const location=original.has(resource)?{resource,pointer}:swaggerOutput?.sourceLocation({resource,pointer}),document=location&&original.get(location.resource);
+            const location=original.has(resource)?{resource,pointer}:occurrenceOutput?.sourceLocation({resource,pointer}),document=location&&original.get(location.resource);
             if(location&&document)return {...location,range:document.dataNode(location.pointer)?.range??document.root.range};
         }
         let at=pointer;
@@ -168,12 +169,12 @@ export async function planMigration(input:MigrationInput) {
     };
     const initialContexts=migrationDocumentContexts(input,initial,issue,true,'ordinary');
     let semanticOrigins:MigrationSemanticOrigins|undefined;
-    let directSwaggerPublication=false;
-    const swaggerNamespaces=new Set(target.family==='2.0'?[]:initialContexts.filter(context=>context.graph.family==='2.0').map(context=>context.graph.root));
+    let directOccurrencePublication=false;
+    const compiledNamespaces=new Set(target.family==='2.0'?[]:initialContexts.filter(context=>context.graph.family==='2.0'||modernFamily(context.graph.family)&&target.family==='3.2').map(context=>context.graph.root));
     await validate(resources,input.root,'source',input.exampleResources,initialContexts);
     if(!problems.length)try{checkReusableSwaggerTargets(initialContexts.map(context=>context.graph),target.family,issue);}
     catch(error){refused(error,{resource:input.root,pointer:''});}
-    if(!problems.length)try{const graphs=initialContexts.map(context=>context.graph).filter(graph=>!swaggerNamespaces.has(graph.root));if(graphs.length)semanticOrigins=new MigrationSemanticOrigins(graphs);}
+    if(!problems.length)try{const graphs=initialContexts.map(context=>context.graph).filter(graph=>!compiledNamespaces.has(graph.root));if(graphs.length)semanticOrigins=new MigrationSemanticOrigins(graphs);}
     catch(error){refused(error,{resource:input.root,pointer:''});}
     let externalExamples:MigrationExamples|undefined;
     if(!problems.length)try{externalExamples=new MigrationExamples(initialContexts.map(context=>context.graph),input.exampleResources);}
@@ -181,35 +182,44 @@ export async function planMigration(input:MigrationInput) {
     const markdownContexts=problems.length?[]:captureMigrationMarkdown(initial.graph,issue,initialContexts.map(context=>context.graph));
     if(!problems.length)for(const context of initialContexts){checkOperationTarget(context.graph,target.family,issue);checkRequestBodyTarget(context,resources,target.family,issue);}
     if(!problems.length)for(const context of initialContexts)checkSecurityRequirementTarget(context.graph,target.family,issue);
+    const capturedDefaults:MigrationDefaultMapping[]=[];
+    if(!problems.length&&target.family==='3.2')try{
+        for(const context of initialContexts)if(compiledNamespaces.has(context.graph.root))
+            capturedDefaults.push(...await planMigrationDiscriminatorDefaults(input,context,issue,choose,location=>{
+                const doc=original.get(location.resource)!,node=doc.dataNode(location.pointer)!,value=node.value;
+                return {...location,range:node.range,label:Array.from(typeof value?.title==='string'?value.title:segments(location.pointer).at(-1)??new URL(location.resource).pathname.split('/').at(-1)??'#').slice(0,240).join('')};
+            }));
+    }catch(error){refused(error,{resource:input.root,pointer:''});}
     let workingCapture=initial,workingContexts=initialContexts;
-    if(!problems.length&&swaggerNamespaces.size)try{
+    if(!problems.length&&compiledNamespaces.size)try{
         const graphs=initialContexts.map(context=>context.graph),native=planSwaggerUpgrade(initial.graph,issue,graphs,target.family);
         if(!problems.length){
-            swaggerOutput=await compileMigrationOutput(graphs,graphs.filter(graph=>swaggerNamespaces.has(graph.root)).map(context=>({context,scope:context.scopeAs(context.root,'','root')!})),native,planSwaggerDispatch(graphs),target.family,target.declaredVersion,issue,initialContexts.every(context=>swaggerNamespaces.has(context.graph.root))?input.destination:undefined);
-            directSwaggerPublication=initialContexts.every(context=>swaggerNamespaces.has(context.graph.root))&&!swaggerOutput.discriminatorWitness;
-            if(!directSwaggerPublication)resources=swaggerOutput.emit().map(document=>({...input.resources.find(resource=>resource.id===document.resource),
+            occurrenceOutput=await compileMigrationOutput(graphs,graphs.filter(graph=>compiledNamespaces.has(graph.root)).map(context=>({context,scope:context.scopeAs(context.root,'','root')!})),native,planSwaggerDispatch(graphs),target.family,target.declaredVersion,issue,initialContexts.every(context=>compiledNamespaces.has(context.graph.root))?input.destination:undefined,
+                {external:(location,namespace)=>externalExamples!.inlineCapture(location,namespace),resources:input.exampleResources??[],securityNames:capturedSecurityNames(),markdown:markdownContexts,defaultMappings:capturedDefaults});
+            directOccurrencePublication=initialContexts.every(context=>compiledNamespaces.has(context.graph.root));
+            if(!directOccurrencePublication)resources=occurrenceOutput.emit().map(document=>({...input.resources.find(resource=>resource.id===document.resource),
                 id:document.resource,text:document.text,generation:0,identity:digest(document.text)}));
-            for(const [resource,origin]of swaggerOutput.createdResources)createdResources.set(resource,origin);
-            for(const resource of swaggerOutput.schemaResources)schemaRegistryIds.add(resource);
-            for(const record of swaggerOutput.origins)if(record.document.id!==record.location.resource||record.pointer!==record.location.pointer)
+            for(const [resource,origin]of occurrenceOutput.createdResources)createdResources.set(resource,origin);
+            for(const resource of occurrenceOutput.schemaResources)schemaRegistryIds.add(resource);
+            for(const record of occurrenceOutput.origins)if(record.document.id!==record.location.resource||record.pointer!==record.location.pointer)
                 presentationChanges.push({resource:record.document.id,pointer:record.pointer});
-            stages.push({from:'2.0',to:target.family});
-            // This is the complete emitted Swagger output, not a planning
+            for(const from of new Set(graphs.filter(graph=>compiledNamespaces.has(graph.root)).map(graph=>graph.family)))if(from!==target.family)stages.push({from,to:target.family});
+            // This is the complete emitted output, not a planning
             // reseed. Reuse its immutable interpretation through remaining
             // independent families and the common publication proof boundary.
-            if(!directSwaggerPublication){workingCapture=createGraph({...input,resources});
+            if(!directOccurrencePublication){workingCapture=createGraph({...input,resources});
                 workingContexts=migrationDocumentContexts({...input,resources},workingCapture,issue);}
         }
     }catch(error){refused(error,{resource:input.root,pointer:''});}
-    const route=directSwaggerPublication?[]:migrationBatches(workingCapture.graph.specifications,target.family);
-    const onlyCompiledSwagger=swaggerOutput!==undefined&&initialContexts.every(context=>swaggerNamespaces.has(context.graph.root));
+    const route=directOccurrencePublication?[]:migrationBatches(workingCapture.graph.specifications,target.family);
+    const onlyCompiledOutput=occurrenceOutput!==undefined&&initialContexts.every(context=>compiledNamespaces.has(context.graph.root));
     // Same-family originals still need their existing ownership conversion.
     // A completed immutable Swagger route has already planned every final use.
-    const batches:readonly MigrationBatch[]=route.length?route:onlyCompiledSwagger?[]:[{sources:[],to:target.family}];
+    const batches:readonly MigrationBatch[]=route.length?route:onlyCompiledOutput?[]:[{sources:[],to:target.family}];
     if(batches.length){
         legacyCoordinates=true;
         for(const doc of original.values())for(const pointer of logicalSourcePointers(doc))origins.set(key(doc.id,pointer),
-            swaggerOutput?[...swaggerOutput.capturedLocations(undefined,{resource:doc.id,pointer})]:[{resource:doc.id,pointer}]);
+            occurrenceOutput?[...occurrenceOutput.capturedLocations(undefined,{resource:doc.id,pointer})]:[{resource:doc.id,pointer}]);
     }
     for(const [stageIndex,stage]of batches.entries()){
         if(problems.length)break;
@@ -627,28 +637,38 @@ export async function planMigration(input:MigrationInput) {
         affectedExampleResources:exampleOwnership,exampleOutputs:[],coverage:{source:'captured-native-graph',target:'native-structure-and-schema-evaluation',externalConsumers:'Only captured resources and their established connections are known'}});
     };
     if(problems.length)return {...common(),changes:[],outputs:[]};
-    try{if(!directSwaggerPublication)(onlyCompiledSwagger?workingCapture:createGraph({...input,resources})).graph.assertReferenceEditsSupported();}
+    try{if(!directOccurrencePublication)(onlyCompiledOutput?workingCapture:createGraph({...input,resources})).graph.assertReferenceEditsSupported();}
     catch(error){refused(error,{resource:input.root,pointer:''});}
     if(problems.length)return {...common(),changes:[],outputs:[]};
     // This capture is immutable throughout publication planning. Family
     // transformations have finished; every relocation field is emitted once.
-    let directFinal:Readonly<{capture:ReturnType<typeof createGraph>;contexts:readonly DocumentContext[];resources:Resource[];markdown:ReturnType<typeof planCapturedMigrationMarkdown>}>|undefined;
-    if(directSwaggerPublication&&swaggerOutput)try{
-        const targets=markdownContexts.flatMap(source=>swaggerOutput!.capturedBindings(source.namespace,source.original,source.scope).filter(binding=>binding.kind!==undefined).map(binding=>({
-            source,location:binding.location,kind:binding.kind!,namespace:swaggerOutput!.identifiers.get(source.namespace)!,bases:[binding.base],value:source.value,literal:false,
+    let directFinal:Readonly<{capture:ReturnType<typeof createGraph>;contexts:readonly DocumentContext[];resources:Resource[];markdown:ReturnType<typeof planCapturedMigrationMarkdown>;examples:ReturnType<MigrationExamples['plan']>}>|undefined;
+    if(directOccurrencePublication&&occurrenceOutput)try{
+        const targets=markdownContexts.flatMap(source=>occurrenceOutput!.capturedBindings(source.namespace,source.original,source.scope).filter(binding=>binding.kind!==undefined).map(binding=>({
+            source,location:binding.location,kind:binding.kind!,namespace:occurrenceOutput!.identifiers.get(source.namespace)!,bases:[binding.base],value:source.value,literal:binding.literal,
         })));
         const markdown=planCapturedMigrationMarkdown(markdownContexts,targets,issue),values=new Map(markdown.map(item=>[key(item.field.output.resource,item.field.output.pointer),item.field.value]));
+        const copied=externalExamples!.plan((location,namespace,scope)=>occurrenceOutput!.capturedBindings(namespace,location,scope),
+            input.destination,occurrenceOutput.paths.values(),retiredExampleLocators);
+        for(const field of copied.fields){
+            const at=key(field.output.resource,field.output.pointer);
+            if(values.has(at)&&values.get(at)!==field.value)throw new SourceError('migration.emission','Two features claim different values for one final occurrence');
+            values.set(at,field.value);
+        }
         if(!problems.length){
-            const emitted=swaggerOutput.emit(values).map(document=>({id:document.resource,text:document.text,generation:0,identity:digest(document.text),aliases:[document.resource]}));
-            const capture=createGraph({...input,root:swaggerOutput.identifiers.get(input.root)!,resources:emitted,exampleResources:[]});
-            const contexts=migrationDocumentContexts({...input,root:capture.graph.root,resources:emitted},capture,issue);
+            const emitted=occurrenceOutput.emit(values).map(document=>({id:document.resource,text:document.text,generation:0,identity:digest(document.text),aliases:[document.resource]}));
+            const capture=createGraph({...input,root:occurrenceOutput.identifiers.get(input.root)!,resources:emitted,exampleResources:copied.resources});
+            // Final occurrences already select their original interpretations.
+            // Contextual dynamic populations are proved per entry below;
+            // they do not require mutable physical-owner specialization.
+            const contexts=migrationDocumentContexts({...input,root:capture.graph.root,resources:emitted},capture,issue,true);
             for(const context of contexts)context.graph.assertReferenceEditsSupported();
-            directFinal={capture,contexts,resources:emitted,markdown};
+            directFinal={capture,contexts,resources:emitted,markdown,examples:copied};
         }
     }catch(error){refused(error,{resource:input.root,pointer:''});}
     if(problems.length)return {...common(),changes:[],outputs:[]};
-    const context=directFinal?.capture??(onlyCompiledSwagger?workingCapture:createGraph(capturedInput(resources)));
-    const sourceOwnerContexts=directFinal?.contexts??(onlyCompiledSwagger?workingContexts:migrationDocumentContexts(capturedInput(resources),context,issue)),sourceOwnerGraphs=sourceOwnerContexts.map(context=>context.graph);
+    const context=directFinal?.capture??(onlyCompiledOutput?workingCapture:createGraph(capturedInput(resources)));
+    const sourceOwnerContexts=directFinal?.contexts??(onlyCompiledOutput?workingContexts:migrationDocumentContexts(capturedInput(resources),context,issue)),sourceOwnerGraphs=sourceOwnerContexts.map(context=>context.graph);
     const defaultMappings:MigrationDefaultMapping[]=[];
     if(target.family==='3.2'&&!directFinal)try{for(const captured of sourceOwnerContexts)defaultMappings.push(...await planMigrationDiscriminatorDefaults(
         {...input,resources},captured,issue,choose,location=>{
@@ -659,9 +679,9 @@ export async function planMigration(input:MigrationInput) {
         }));}
     catch(error){refused(error,{resource:input.root,pointer:''});}
     if(problems.length)return {...common(),changes:[],outputs:[]};
-    const paths=directFinal?new Map(swaggerOutput!.paths):new Map(resources.map(resource=>[resource.id,(resource.id===input.root?'openapi':(context.graph.specifications.has(resource.id)?'openapi-':'resources/')+digest(resource.id).slice(0,24))+'.'+context.docs.get(resource.id)!.format]));
+    const paths=directFinal?new Map(occurrenceOutput!.paths):new Map(resources.map(resource=>[resource.id,(resource.id===input.root?'openapi':(context.graph.specifications.has(resource.id)?'openapi-':'resources/')+digest(resource.id).slice(0,24))+'.'+context.docs.get(resource.id)!.format]));
     if(new Set(paths.values()).size!==paths.size)throw new SourceError('migration.destination.collision','Migrated resources need distinct output names');
-    const identifiers=directFinal?new Map(swaggerOutput!.identifiers):new Map([...paths].map(([id,path])=>[id,new URL(path,input.destination).href]));
+    const identifiers=directFinal?new Map(occurrenceOutput!.identifiers):new Map([...paths].map(([id,path])=>[id,new URL(path,input.destination).href]));
     if(!directFinal)for(const [source,destination]of identifiers)relocatedResources.set(destination,source);
     if([...identifiers.values()].some(id=>initial.graph.identities.has(id)))throw new SourceError('migration.destination','The output would replace a captured source identity');
     const outputRoot=identifiers.get(input.root)!;
@@ -672,12 +692,13 @@ export async function planMigration(input:MigrationInput) {
     const mappings=new Map<string,string>();
     let copiedMappings:ReadonlyMap<string,string>=new Map();
     let copiedFields:readonly RelocationField[]=[];
-    const mappedCapturedLocations=(location:SourceLocation,namespace:string,scope:GraphScope|undefined)=>swaggerOutput&&swaggerNamespaces.has(namespace)?
-        swaggerOutput.capturedLocations(namespace,location,scope):semanticOrigins?.locations(namespace,location,scope)??[];
+    const mappedCapturedLocations=(location:SourceLocation,namespace:string,scope:GraphScope|undefined)=>occurrenceOutput&&compiledNamespaces.has(namespace)?
+        occurrenceOutput.capturedLocations(namespace,location,scope):semanticOrigins?.locations(namespace,location,scope)??[];
     try{
         if(directFinal){
             relocation={fields:[],coordinates:{location:location=>location,sourcePointer:(_resource,pointer)=>pointer,scope:(_graph,scope)=>scope,bases:(_graph,scope)=>[scope.base]}};
             plannedMarkdown=directFinal.markdown;outputResources=directFinal.resources;
+            const copied=directFinal.examples;exampleOutputs=copied.outputs;outputExampleResources=copied.resources;inlineExampleProofs=copied.inlined;copiedMappings=copied.mappings;
         }else{
         relocation=planMigrationRelocation(sourceOwnerGraphs,identifiers,target,schemaRegistryIds,defaultMappings,capturedSecurityNames());
         outputSourcePointer=relocation.coordinates.sourcePointer;
@@ -775,7 +796,7 @@ export async function planMigration(input:MigrationInput) {
             proveMigrationOperationMedia(context.graph,ownerGraph,mapped,issue);
             proveMigrationObjectMetadata(context.graph,ownerGraph,mapped,issue,parameterProfiles);
             serverContexts.push({source:context.graph,target:targetGraph,pairs:operationPairs,parameters:parameterProfiles,targetEntryName:root===input.root?'migrated':'resource_'+digest(root).slice(0,24)});
-            proveMigrationConnections(context.graph,ownerGraph,mapped,issue,swaggerNamespaces.has(root),swaggerOutput&&swaggerNamespaces.has(root)?{family:target.family,kind:reference=>swaggerOutput!.referenceKind(context.graph,reference)}:undefined);
+            proveMigrationConnections(context.graph,ownerGraph,mapped,issue,compiledNamespaces.has(root),occurrenceOutput&&compiledNamespaces.has(root)?{family:target.family,kind:reference=>occurrenceOutput!.referenceKind(context.graph,reference)}:undefined);
             if(modernFamily(target.family))proveMigrationSchemaResources(context.graph,targetGraph,mapped,issue);
             const alternatives=migrationSecurityAlternativeProjection(context.graph,targetGraph,input.resources,mapped);
             alternativeBounds.push(...alternatives.bounds);
@@ -802,20 +823,12 @@ export async function planMigration(input:MigrationInput) {
         if(!(error instanceof SourceError))throw error;
         issue({resource:input.root,pointer:''},error.code,'Request invariants could not be established for this migration','implementation');
     }
-    const exactPayloads=new Set<string>();
-    for(const scope of initial.graph.scopes.values()){
-        const doc=original.get(scope.resource)!,node=doc.dataNode(scope.pointer)!;
-        for(const name of Object.keys(node.value??{}))if(name.startsWith('x-'))exactPayloads.add(key(scope.resource,scope.pointer+'/'+escape(name)));
-        const fields=scope.kind==='example'?['value','dataValue','serializedValue']:scope.kind==='schema'?['example','default','enum']:['media','parameter','header'].includes(scope.kind)?['example']:[];
-        for(const name of fields)if(node.children.has(name))exactPayloads.add(key(scope.resource,scope.pointer+'/'+name));
-        if(scope.family==='2.0'&&scope.kind==='response')for(const name of doc.dataNode(scope.pointer+'/examples')?.children.keys()??[])exactPayloads.add(key(scope.resource,scope.pointer+'/examples/'+escape(name)));
-    }
-    for(const origin of exactPayloads){
-        const [resource,pointer]=JSON.parse(origin) as [string,string],expected=sourceValueIdentity(original.get(resource)!,pointer);
+    for(const {resource,pointer}of migrationPayloads(initial.graph)){
+        const expected=sourceValueIdentity(original.get(resource)!,pointer);
         // Typed interpretations of a payload have separate semantic owners.
         // Exact data belongs to surviving literal occurrences, including data
         // inside copied schemas, rather than native objects copied from it.
-        const locations=(onlyCompiledSwagger&&swaggerOutput?swaggerOutput.capturedLocations(undefined,{resource,pointer}):origins.get(origin)??[]).filter(location=>{
+        const locations=(onlyCompiledOutput&&occurrenceOutput?occurrenceOutput.capturedLocations(undefined,{resource,pointer}):origins.get(key(resource,pointer))??[]).filter(location=>{
             const output=relocation.coordinates.location(location),resource=output.resource;
             return finalContext.graph.literalContainer(resource,output.pointer)!==undefined||
                 !finalContext.graph.scopesAt(resource,output.pointer).some(scope=>finalContext.graph.isEntryUse(scope)&&

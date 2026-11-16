@@ -80,8 +80,24 @@ paths. It has not yet produced a jointly qualified release candidate. The
   field origin. Associating that same final member with its original typed field
   fixes the failures without changing output bytes or weakening connection proof.
   The failed logs remain alongside the passing source/runtime identity receipts.
-  Other source-family stages and current schema-composer work remain open; these
-  controls do not qualify them or native editing. The earlier work counts and
+  The later original-input route now also covers OpenAPI 3.1/3.2 to 3.2,
+  with independently discoverable final resource hosts, strict contextual
+  source associations and full static-anchor target behavior. A frozen current
+  cohort passes 1,493 engine controls: Binary 1,066, Schema roles 162,
+  discriminators 127, direct Swagger 64, native Swagger 29, modern defaults 23,
+  and resource contexts 22. Five additional syntax byte-bound groups pass.
+  Fresh official four-worker assets and CLI pass 16 Core controls, including
+  10 malformed capture/ownership packets and the positive derived-resource case.
+  Two actual CLI review/apply journeys move outputs, hide originals, then check
+  both with and without manifests. The Core decoder now validates every exact
+  affected capture instead of requiring an output file for every input file.
+  The initial sandbox/helper failures remain in the scoped diagnostic record;
+  successful runs use the original test cases and limits. These results exclude
+  the uncut older-family/target-2 routes, native input and release acceptance.
+  With their old writers still present, this runtime checkpoint is 5,496 lines
+  above `7cc6ab6` across desktop, Dart core and engine source. The production
+  deletion remains incomplete; no net source-reduction claim is made.
+  The earlier work counts and
   current publication scope are in
   [the measurement record](architecture-recovery-measurements.json).
   A focused old-route probe also found that common-field tuple factoring could
@@ -98,6 +114,14 @@ paths. It has not yet produced a jointly qualified release candidate. The
   cohort; all 40 private helper hashes and captured source hashes match after
   execution. The four production workers are a separate asset group. Direct
   native-consumer integration and deletion of the adapter remain open.
+  A later coherent working-tree capture also passes those same 189 controls
+  after the three parameter metadata class methods were removed and their old
+  callers moved to the shared original-input policies. This is repeat validation
+  of the same cases. Five direct Header/Parameter groups additionally emit and
+  cold-inspect native Swagger, checking nearest modern description overrides,
+  inactive 3.0 Reference siblings, content scalars, empty examples overrides and
+  the retained semantic refusals. The target-2 coordinator has not switched to
+  this path; the pending Body/Response port is excluded from that capture.
   External Example relocation now shares one copy/naming/URI routine between
   final planned fields and the temporary graph adapter. A frozen module-only
   overlay passes 150 of 152 existing Example controls; the two reusable-media
