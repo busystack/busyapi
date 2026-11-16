@@ -512,11 +512,11 @@ export function readDataValue(input:any) {
         pointer:node.pointer,range:node.range,representation:input.representation,value};
 }
 
-export function propose(input: any) {
+export function propose(input: any, source?: SourceDocument) {
     const resource: Resource = input.resources.find((r: Resource) => r.id === input.target.resource);
     if (!resource || resource.generation !== input.target.generation)
         throw new SourceError('edit.stale', 'Captured buffer generation is stale');
-    let doc = parseResource(resource);
+    let doc = source ?? parseResource(resource);
     doc.assertSafe(input.target.pointer);
     const captured = doc.node(input.target.pointer);
     if (input.target.range && JSON.stringify(captured.range) !== JSON.stringify(input.target.range))

@@ -25,13 +25,13 @@ export function planDiagnosticFix(input:any) {
         throw new SourceError('fix.stale','This captured diagnostic is no longer current or has no safe repair');
     if(JSON.stringify(node.range)!==JSON.stringify(target.range) || source.text.slice(...node.range)!==target.expected)
         throw new SourceError('fix.target','Choose the current, authored path Parameter definition');
-    const result=propose({...input,target,actions:[{kind:'set',pointer:target.pointer+'/required',value:true}]});
+    const result=propose({...input,target,actions:[{kind:'set',pointer:target.pointer+'/required',value:true}]},doc);
     let after=source.text;
     for(const edit of [...result.edits].sort((a,b)=>b.start-a.start))after=after.slice(0,edit.start)+edit.replacement+after.slice(edit.end);
     const usages=new Map<string,any>();
     for(const entry of input.contexts) {
-        const {graph}=createGraph({root:entry.root,resources:resources.filter(resource=>entry.resources.includes(resource.id))},'ordinary');
-        for(const ref of graph.references)if(ref.kind==='parameter' && ref.resolution==='resolved' && ref.targetResource===source.id && ref.targetPointer===target.pointer) {
+        const usagesGraph=entry===context?graph:createGraph({root:entry.root,resources:resources.filter(resource=>entry.resources.includes(resource.id))},'ordinary').graph;
+        for(const ref of usagesGraph.references)if(ref.kind==='parameter' && ref.resolution==='resolved' && ref.targetResource===source.id && ref.targetPointer===target.pointer) {
             const key=JSON.stringify([ref.resource,ref.pointer]),usage=usages.get(key)??{resource:ref.resource,pointer:ref.pointer,connection:'$ref',target:{resource:source.id,pointer:target.pointer},roots:[],effect:'definition-content-changes'};
             if(!usage.roots.includes(entry.root))usage.roots.push(entry.root);
             usages.set(key,usage);
