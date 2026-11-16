@@ -235,7 +235,7 @@ export function layoutMigrationOccurrences(roots:readonly MigrationOutputRoot[],
                     if(originalChild&&migrationSyntaxUnchanged(rendered))continue;
                     values.set(occurrence.pointer+'/'+escape(name),originalChild?migrationInPlaceSyntax(rendered):rendered);
                 }
-                for(const [before,after]of occurrence.names??[])names.set(occurrence.pointer+'/'+escape(before),nameOf(after,occurrence));
+                for(const [before,after]of occurrence.names??[])if(!occurrence.omitted?.has(before))names.set(occurrence.pointer+'/'+escape(before),nameOf(after,occurrence));
                 for(const name of occurrence.omitted??[])omitted.add(occurrence.pointer+'/'+escape(name));
                 const retained=[...node.children.keys()].filter(name=>!occurrence.omitted?.has(name));
                 const valueAt=(name:string)=>occurrence.fields?.has(name)?raw(render(occurrence.fields.get(name)!)):childOverrides.has(name)?raw(childOverrides.get(name)):doc.dataJson(occurrence.pointer+'/'+escape(name));

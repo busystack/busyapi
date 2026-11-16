@@ -1,15 +1,150 @@
-import {escape,segments,SourceError} from './document';
-import {pointerFragment,type ReferenceGraph,type GraphScope,type GraphReference} from './reference_graph';
+import {escape,SourceError} from './document';
+import {type ReferenceGraph,type GraphScope,type GraphReference} from './reference_graph';
 import type {MigrationIssue} from './migration_schema';
 import {modernFamily,type SpecificationFamily} from './specification';
 import {securityRequirementChain,securityRequirementDefinition,securityRequirementValuesAllowed} from './security_requirements';
-import {SourcePlan,type SourceLocation} from './source_plan';
-import type {MigrationSchemaOwners} from './migration_schema_owners';
-import {entryComponentContainer} from './migration_schema_uses';
-import {children} from './contexts';
+import type {SourceLocation} from './source_plan';
 import {referenceValue} from './reference_choices';
+import {capturedMigrationOccurrence,type MigrationOutputName,type MigrationOutputOccurrence} from './migration_occurrences';
 
-const keyOf=(location:SourceLocation)=>JSON.stringify([location.resource,location.pointer]);
+type SecurityDefinition=Readonly<{scope:GraphScope;annotation?:GraphScope;descriptions:readonly GraphScope[];chain:readonly GraphScope[];
+    edges:readonly Readonly<{reference:GraphReference;target:GraphScope;annotation?:GraphScope}>[]}>;
+type SecurityAlias=Readonly<{scope:GraphScope;definition:SecurityDefinition;ignored:boolean}>;
+type SecurityBinding=Readonly<{reference:GraphReference;captured:GraphScope;scope:GraphScope;definition:SecurityDefinition}>;
+type SecuritySelection=Readonly<{graph:ReferenceGraph;aliases:readonly SecurityAlias[];bindings:readonly SecurityBinding[]}>;
+
+/** Canonical definitions and annotation precedence belong to the captured
+ * native chain. Final occurrences use this original interpretation. */
+function securityBindingSelections(graphs:readonly ReferenceGraph[],families:readonly string[],target:SpecificationFamily):readonly SecuritySelection[] {
+    if(target==='3.2')return [];
+    const selections:SecuritySelection[]=[];let bindingCount=0;
+    for(const graph of [...graphs].sort((a,b)=>a.root.localeCompare(b.root))){
+        const definitions=new Map<GraphScope,SecurityDefinition>();
+        const definition=(entered:GraphScope):SecurityDefinition=>{
+            const known=definitions.get(entered);if(known)return known;
+            const chain=securityRequirementChain(graph,entered);
+            if(!chain)throw new SourceError('migration.security.target','A Security Scheme alias has no finite captured definition');
+            const scopes=chain.map(at=>graph.scopeAs(at.resource,at.pointer,'security')!),descriptions:GraphScope[]=[],
+                edges:{reference:GraphReference;target:GraphScope;annotation?:GraphScope}[]=[];
+            let annotation:GraphScope|undefined;
+            for(let index=scopes.length-1;index>=0;index--){
+                const owner=scopes[index];
+                if(index<scopes.length-1){
+                    const reference=graph.referenceAs(owner.resource,owner.pointer,'$ref','security');
+                    if(!reference)throw new SourceError('migration.security.target','A Security Scheme alias chain has no captured reference');
+                    edges.push(Object.freeze({reference,target:scopes[index+1],annotation}));
+                }
+                const value=graph.docs.get(owner.resource)!.dataNode(owner.pointer)!.value;
+                if(typeof value.description==='string'&&(!graph.referenceObject(value,owner)||modernFamily(owner.family))){
+                    annotation=owner;descriptions.push(owner);
+                }
+            }
+            const result=Object.freeze({scope:scopes.at(-1)!,annotation,descriptions:Object.freeze(descriptions.reverse()),
+                chain:Object.freeze(scopes),edges:Object.freeze(edges.reverse())});
+            definitions.set(entered,result);return result;
+        };
+        const aliases:SecurityAlias[]=[],bindings:SecurityBinding[]=[];
+        if(target==='2.0'||target==='3.0')for(const scope of graph.entryScopes()){
+            const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
+            if(scope.kind!=='security'||!families.includes(scope.family)||!graph.referenceObject(value,scope)||
+                target==='3.0'&&(!modernFamily(scope.family)||!Object.hasOwn(value,'description')))continue;
+            const ignored=Object.keys(value).some(field=>field!=='$ref'&&(!modernFamily(scope.family)||field!=='description'&&field!=='summary'));
+            aliases.push(Object.freeze({scope,definition:definition(scope),ignored}));
+        }
+        const references=graph.entryReferences().filter(reference=>reference.connection==='security'&&reference.targetUri!==undefined&&families.includes(reference.family))
+            .sort((a,b)=>JSON.stringify([a.resource,a.pointer,a.keyword]).localeCompare(JSON.stringify([b.resource,b.pointer,b.keyword])));
+        for(const reference of references){
+            if(++bindingCount>4096)throw new SourceError('limit.migration.security','Security binding conversion exceeds 4096 captured bindings');
+            if(reference.resolution!=='resolved')throw new SourceError('migration.security.target','A URI binding requires a resolved captured Security Scheme');
+            const captured=graph.scopeAs(reference.targetResource!,reference.targetPointer!,'security');
+            if(!captured)throw new SourceError('migration.security.target','A URI binding has no typed Security Scheme owner');
+            const selected=definition(captured);
+            bindings.push(Object.freeze({reference,captured,scope:target==='2.0'?selected.scope:captured,definition:selected}));
+        }
+        selections.push(Object.freeze({graph,aliases:Object.freeze(aliases),bindings:Object.freeze(bindings)}));
+    }
+    return Object.freeze(selections);
+}
+
+type CapturedSecurityOccurrence=Extract<MigrationOutputOccurrence,{kind:'captured'}>;
+export type MigrationSecurityBindingsOutput=Readonly<{
+    aliases:readonly Readonly<{context:ReferenceGraph;scope:GraphScope;definitionScope:GraphScope;occurrence:CapturedSecurityOccurrence;
+        replacement:Readonly<{context:ReferenceGraph;application:GraphScope;scope:GraphScope;
+            proof:Readonly<{kind:'security-definition';chain:readonly GraphScope[];annotation?:GraphScope}>}>;
+        inlinedReferences:readonly Readonly<{context:ReferenceGraph;reference:GraphReference;target:GraphScope;complete:boolean}>[]}>[];
+    definitions:readonly Readonly<{context:ReferenceGraph;name:string;sourceScope:GraphScope;occurrence:CapturedSecurityOccurrence}>[];
+    requirements:readonly Readonly<{context:ReferenceGraph;scope:GraphScope;occurrence:CapturedSecurityOccurrence}>[];
+    history:readonly Readonly<{context:ReferenceGraph;source:SourceLocation}>[];
+    documentation:readonly Readonly<{context:ReferenceGraph;scope:GraphScope;description:CapturedSecurityOccurrence}>[];
+}>;
+
+/** URI requirements become distinct final entry-local names. Inline children
+ * are copied only for those actual placements; references keep their intended
+ * targets and no new text, native interpretation or provenance map is made. */
+export function compileMigrationSecurityBindings(graphs:readonly ReferenceGraph[],families:readonly string[],target:SpecificationFamily,
+    callbacks:Readonly<{
+        reserveName:(context:ReferenceGraph,scope:GraphScope,label:string,identity:string,reserved:ReadonlySet<string>)=>string;
+        native:(context:ReferenceGraph,scope:GraphScope)=>CapturedSecurityOccurrence;
+        reservedNames?:ReadonlySet<string>;
+    }>):MigrationSecurityBindingsOutput {
+    const aliases:MigrationSecurityBindingsOutput['aliases'][number][]=[],definitions:MigrationSecurityBindingsOutput['definitions'][number][]=[],
+        requirements:MigrationSecurityBindingsOutput['requirements'][number][]=[],history:MigrationSecurityBindingsOutput['history'][number][]=[],
+        documentation:MigrationSecurityBindingsOutput['documentation'][number][]=[];
+    let work=0;
+    const copy=(occurrence:MigrationOutputOccurrence,depth=0):MigrationOutputOccurrence=>{
+        if(++work>200000||depth>128)throw new SourceError('limit.migration.security','Security material copying exceeds 200000 typed states or 128 levels');
+        const member=(item:MigrationOutputOccurrence)=>copy(item,depth+1);
+        if(occurrence.kind==='mapping')return {...occurrence,fields:new Map([...occurrence.fields].map(([name,item])=>[name,member(item)]))};
+        if(occurrence.kind==='array')return {...occurrence,members:occurrence.members.map(member)};
+        if(occurrence.kind==='captured')return {...occurrence,
+            ...(occurrence.fields?{fields:new Map([...occurrence.fields].map(([name,item])=>[name,member(item)]))}:{}),
+            ...(occurrence.members?{members:occurrence.members.map(member)}:{}),
+            ...(occurrence.names?{names:new Map([...occurrence.names].map(([name,item])=>[name,typeof item==='string'?item:member(item) as Exclude<MigrationOutputName,string>]))}:{})};
+        return {...occurrence};
+    };
+    if(target==='3.0'||target==='3.1'){
+        const reserved=new Set(callbacks.reservedNames);
+        for(const graph of graphs){
+            for(const reference of graph.entryReferences())if(reference.connection==='security')reserved.add(reference.value);
+            for(const name of graph.docs.get(graph.root)?.dataNode('/components/securitySchemes')?.children.keys()??[])reserved.add(name);
+        }
+        for(const {graph,aliases:selectedAliases,bindings}of securityBindingSelections(graphs,families,target)){
+            const materialized=new Map<GraphScope,CapturedSecurityOccurrence>(),descriptions=new Map<GraphScope,boolean>();
+            for(const {scope,definition,ignored}of selectedAliases){
+                const terminal=copy(callbacks.native(graph,definition.scope)) as CapturedSecurityOccurrence,
+                    fields=new Map(terminal.fields),annotation=definition.annotation;
+                if(annotation)fields.set('description',capturedMigrationOccurrence(graph.docs.get(annotation.resource)!,annotation.pointer+'/description',{context:graph,scope:annotation}));
+                const occurrence=Object.freeze({...terminal,fields,
+                    application:{identity:JSON.stringify(['security-reference-description',graph.root,scope.resource,scope.pointer]),omitted:['description']},
+                    origins:Object.freeze([...terminal.origins??[],{document:graph.docs.get(scope.resource)!,pointer:scope.pointer,context:graph,scope,complete:true}]),
+                });
+                const inlinedReferences=Object.freeze(definition.edges.map(edge=>Object.freeze({context:graph,reference:edge.reference,target:edge.target,
+                    complete:annotation===edge.annotation})));
+                materialized.set(scope,occurrence);aliases.push(Object.freeze({context:graph,scope,definitionScope:definition.scope,occurrence,
+                    replacement:Object.freeze({context:graph,application:scope,scope:definition.scope,
+                        proof:Object.freeze({kind:'security-definition',chain:definition.chain,annotation})}),inlinedReferences}));
+                if(ignored)history.push(Object.freeze({context:graph,source:Object.freeze({resource:scope.resource,pointer:scope.pointer})}));
+                for(const owner of definition.descriptions)descriptions.set(owner,descriptions.get(owner)===true||owner===annotation);
+            }
+            const renamed=new Map<GraphScope,Map<string,string>>();
+            for(const {reference,captured}of bindings){
+                const identity=JSON.stringify([graph.root,reference.resource,reference.pointer,reference.keyword,reference.targetResource,reference.targetPointer]);
+                const name=callbacks.reserveName(graph,captured,'security_binding',identity,reserved);reserved.add(name);
+                const occurrence=copy(materialized.get(captured)??callbacks.native(graph,captured)) as CapturedSecurityOccurrence;
+                definitions.push(Object.freeze({context:graph,name,sourceScope:captured,occurrence}));
+                const scope=graph.scopeAs(reference.resource,reference.pointer,'security-requirement');
+                if(!scope)throw new SourceError('migration.security.owner','A URI binding lost its independently owned requirement occurrence');
+                const names=renamed.get(scope)??new Map<string,string>();names.set(reference.keyword,name);renamed.set(scope,names);
+            }
+            for(const [scope,names]of renamed)requirements.push(Object.freeze({context:graph,scope,
+                occurrence:Object.freeze({...capturedMigrationOccurrence(graph.docs.get(scope.resource)!,scope.pointer,{context:graph,scope}),names}) as CapturedSecurityOccurrence}));
+            for(const [scope,rendered]of descriptions)if(!rendered)documentation.push(Object.freeze({context:graph,scope,
+                description:capturedMigrationOccurrence(graph.docs.get(scope.resource)!,scope.pointer+'/description',{context:graph,scope}) as CapturedSecurityOccurrence}));
+        }
+    }
+    return Object.freeze({aliases:Object.freeze(aliases),definitions:Object.freeze(definitions),requirements:Object.freeze(requirements),
+        history:Object.freeze(history),documentation:Object.freeze(documentation)});
+}
 
 /** URI publication must be injective over independently configured source
  * spellings, including different OR entries and different API roots. Reuse
@@ -31,143 +166,6 @@ export function migrationSecurityUriSpellings(graphs:readonly ReferenceGraph[],c
         if(value!==undefined)assigned.set(value,reference.value);
         return value;
     };
-}
-
-/** OAS 3.2.1 §4.30: resolution has already selected component-name
- * precedence or a URI target. Give each URI binding a distinct standard
- * component occurrence through the common allocator. Even equal arrays must
- * not collapse independently authored AND bindings or OR alternatives. */
-export function migrateSecurityBindings(graphs:readonly ReferenceGraph[],sources:ReadonlyMap<string,SourcePlan>,
-    families:readonly string[],target:SpecificationFamily,owners:MigrationSchemaOwners,excludedNames:ReadonlySet<string>=new Set()):ReadonlyMap<string,readonly SourceLocation[]> {
-    const provenance=new Map<string,SourceLocation[]>();
-    if(target==='3.2')return provenance;
-    const pristine=new Map([...sources].map(([id,source])=>[id,new SourcePlan(source.doc)]));
-    let work=0,bindingCount=0;
-    const retain=(scope:GraphScope,copied:ReturnType<MigrationSchemaOwners['separate']>)=>{
-        for(const [pointer,location]of copied.provenance){
-            const id=JSON.stringify([scope.resource,pointer]),values=provenance.get(id)??[];
-            values.push(location);provenance.set(id,values);
-        }
-    };
-    const remember=(graph:ReferenceGraph,scope:GraphScope,copied:ReturnType<MigrationSchemaOwners['separate']>,excludedFields:ReadonlySet<string>=new Set())=>{
-        retain(scope,copied);
-        const pending=[scope],seen=new Set<string>();
-        for(let index=0;index<pending.length;index++){
-            const child=pending[index],id=JSON.stringify([child.resource,child.pointer,child.kind]);
-            if(seen.has(id))continue;seen.add(id);
-            if(++work>200000)throw new SourceError('limit.migration.security','Security material copying exceeds 200000 typed states');
-            owners.rememberAdditionalUse(graph.root,child,{resource:copied.location.resource,
-                pointer:copied.location.pointer+child.pointer.slice(scope.pointer.length)},child===scope?excludedFields:undefined);
-            const value=graph.docs.get(child.resource)!.dataNode(child.pointer)?.value;
-            if(graph.referenceObject(value,child))continue;
-            for(const [name,,kind]of children(value,child.kind,child.family)){
-                const next=graph.scopeAs(child.resource,child.pointer+'/'+escape(name),kind);if(next)pending.push(next);
-            }
-        }
-    };
-    const description=(graph:ReferenceGraph,captured:GraphScope)=>securityRequirementChain(graph,captured)?.find(at=>{
-        const scope=graph.scopeAs(at.resource,at.pointer,'security')!,value=graph.docs.get(at.resource)!.dataNode(at.pointer)?.value;
-        return typeof value?.description==='string'&&(!graph.referenceObject(value,scope)||modernFamily(scope.family));
-    });
-    const annotate=(graph:ReferenceGraph,captured:GraphScope,scope:GraphScope,copied:ReturnType<MigrationSchemaOwners['separate']>)=>{
-        const annotation=description(graph,captured),overridden=annotation&&(annotation.resource!==scope.resource||annotation.pointer!==scope.pointer);
-        remember(graph,scope,copied,overridden?new Set(['description']):undefined);
-        if(!overridden)return;
-        const copy=sources.get(copied.location.resource)!,owner=graph.scopeAs(annotation.resource,annotation.pointer,'security')!;
-        copy.remove(copied.location.pointer+'/description');
-        copy.copy(pristine.get(annotation.resource)!,annotation.pointer+'/description',copied.location.pointer+'/description');
-        copy.origins.set(copied.location.pointer+'/description',new Set([copied.location.pointer+'/description']));
-        const destination={resource:copied.location.resource,pointer:copied.location.pointer+'/description'};
-        const inherited=keyOf({resource:scope.resource,pointer:scope.pointer+'/description'});
-        provenance.set(inherited,(provenance.get(inherited)??[]).filter(at=>at.resource!==destination.resource||at.pointer!==destination.pointer));
-        const original=keyOf({resource:annotation.resource,pointer:annotation.pointer+'/description'});
-        provenance.set(original,[...provenance.get(original)??[],destination]);
-        // The overriding Reference Object owns this annotation's URI base.
-        owners.rememberAdditionalUse(graph.root,owner,copied.location);
-    };
-    const materialized=new Set<string>();
-    for(const graph of [...graphs].sort((a,b)=>a.root.localeCompare(b.root))){
-        const names=new Set([...excludedNames,...graph.entryReferences().filter(reference=>reference.connection==='security').map(reference=>reference.value)]);
-        if(target==='2.0'||target==='3.0')for(const alias of graph.entryScopes()){
-            const value=graph.docs.get(alias.resource)!.dataNode(alias.pointer)?.value;
-            if(alias.kind!=='security'||!families.includes(alias.family)||!graph.referenceObject(value,alias)||
-                target==='3.0'&&(!modernFamily(alias.family)||!Object.hasOwn(value,'description')))continue;
-            const definition=securityRequirementDefinition(graph,alias),scope=definition&&graph.scopeAs(definition.resource,definition.pointer,'security');
-            if(!scope)throw new SourceError('migration.security.target','A Security Scheme alias has no finite captured definition');
-            const id=JSON.stringify([alias.resource,alias.pointer]);
-            if(materialized.has(id))continue;materialized.add(id);
-            const ignored=Object.keys(value).filter(field=>field!=='$ref'&&
-                (!modernFamily(alias.family)||field!=='description'&&field!=='summary'));
-            if(ignored.length){
-                // Reference Object extras have no contract meaning. Preserve
-                // the complete authored occurrence as literal data in the
-                // common anonymous registry before materializing its native
-                // scheme. It acquires no native owner/reference repair: an
-                // ignored $id, URI-looking string or description stays data.
-                retain(alias,owners.separate(alias,'ignored_reference',{captured:pristine.get(alias.resource),
-                    identity:JSON.stringify([graph.root,alias.resource,alias.pointer,'ignored-fields'])}));
-            }
-            const container=entryComponentContainer(graph,{...scope,family:graph.family},graph.root,owners);
-            if(!container)throw new SourceError('migration.security.container','The captured entry has no Security Scheme component container');
-            const copied=owners.separate(scope,'security_definition',{container,captured:pristine.get(scope.resource),identity:id});
-            annotate(graph,alias,scope,copied);
-            const source=sources.get(alias.resource)!,copy=sources.get(copied.location.resource)!;
-            owners.admit(source,8);
-            // Root fragments and named components use the same field/CST
-            // ownership. The material copy owns annotations and exact values;
-            // the alias occurrence keeps its original root coordinate.
-            for(const field of [...source.doc.dataNode(alias.pointer)!.children.keys()])
-                source.remove(alias.pointer+'/'+escape(field),true,field==='$ref');
-            for(const field of [...copy.doc.dataNode(copied.location.pointer)!.children.keys()])
-                source.copy(copy,copied.location.pointer+'/'+escape(field),alias.pointer+'/'+escape(field),true);
-            source.associate(copy,copied.location.pointer,alias.pointer);
-            copy.remove(copied.location.pointer);
-            // The alias occurrence is still the same named target. Its old
-            // Reference Object locator retires; copied material fields keep
-            // their terminal-definition provenance and documentation base.
-            source.origins.set(alias.pointer,new Set([alias.pointer]));
-            const overridden=description(graph,alias);
-            owners.rememberAdditionalUse(graph.root,scope,{resource:alias.resource,pointer:alias.pointer},
-                overridden&&(overridden.resource!==scope.resource||overridden.pointer!==scope.pointer)?new Set(['description']):undefined);
-            provenance.set(id,[...provenance.get(id)??[],{resource:alias.resource,pointer:alias.pointer}]);
-        }
-        const references=graph.entryReferences().filter(reference=>reference.connection==='security'&&reference.targetUri!==undefined&&families.includes(reference.family))
-            .sort((a,b)=>JSON.stringify([a.resource,a.pointer,a.keyword]).localeCompare(JSON.stringify([b.resource,b.pointer,b.keyword])));
-        for(const reference of references){
-            if(++bindingCount>4096)throw new SourceError('limit.migration.security','Security binding conversion exceeds 4096 captured bindings');
-            if(reference.resolution!=='resolved')throw new SourceError('migration.security.target','A URI binding requires a resolved captured Security Scheme');
-            const captured=graph.scopeAs(reference.targetResource!,reference.targetPointer!,'security');
-            if(!captured)throw new SourceError('migration.security.target','A URI binding has no typed Security Scheme owner');
-            // Swagger has no Security Scheme Reference Object. Resolve that
-            // permitted chain before copying; other targets retain aliases
-            // and their authored Reference Object annotations.
-            const definition=target==='2.0'?securityRequirementDefinition(graph,captured):captured;
-            const scope=definition&&graph.scopeAs(definition.resource,definition.pointer,'security');
-            if(!scope)throw new SourceError('migration.security.target','A URI binding has no finite Security Scheme definition');
-            const container=entryComponentContainer(graph,{...scope,family:graph.family},graph.root,owners);
-            if(!container)throw new SourceError('migration.security.container','The captured entry has no native Security Scheme component container');
-            const copied=owners.separate(scope,'security_binding',{container,captured:pristine.get(scope.resource),
-                excludedNames:names,
-                identity:JSON.stringify([graph.root,reference.resource,reference.pointer,reference.keyword,reference.targetResource,reference.targetPointer])});
-            if(target==='2.0')annotate(graph,captured,scope,copied);else remember(graph,scope,copied);
-            if(scope.resource!==captured.resource||scope.pointer!==captured.pointer)
-                owners.rememberAdditionalUse(graph.root,captured,copied.location);
-            const copy=sources.get(copied.location.resource)!;
-            // A copied Reference Object retains the exact captured target,
-            // independently of $self removal and output retrieval identities.
-            const edge=graph.referenceAs(scope.resource,scope.pointer,'$ref','security');
-            if(edge?.resolution==='resolved')copy.set(copied.location.pointer+'/$ref',edge.targetResource!+pointerFragment(edge.targetPointer!));
-            const source=sources.get(reference.resource)!,field=reference.pointer+'/'+escape(reference.keyword);
-            // Ownership preparation can already have renamed this captured
-            // URI key. Its recaptured graph coordinate is current; older CST
-            // coordinates still carry the original binding's provenance.
-            const at=source.doc.dataNode(field)?field:source.current(field);
-            if(at===undefined)throw new SourceError('migration.security.owner','A URI binding lost its independently owned requirement occurrence');
-            const name=segments(copied.location.pointer).at(-1)!;
-            owners.admit(source);source.rename(at,name);
-        }
-    }
-    return provenance;
 }
 
 /** Roles are standard in 3.1/3.2 but have no in-band representation in older

@@ -453,7 +453,7 @@ export class NamedMultipartEquivalence {
   type Output=MigrationOutputOccurrence;
   const c=certificate,clauses:Output[]=[],v=migrationValueOccurrence;
   const object=(...fields:readonly (readonly [string,Output])[]):Output=>Object.freeze({kind:'mapping',fields:new Map(fields)});
-  const array=(members:readonly Output[]):Output=>Object.freeze({kind:'array',members:Object.freeze([...members])});
+  const array=(members:readonly Output[]):Output=>Object.freeze({kind:'array',members:[...members]});
   const raw=(text:string)=>v(new RawJsonValue(text));
   const part=(part:Part,literal=false)=>literal&&part.literalType
    ?target==='3.0'&&part.literalType==='null'

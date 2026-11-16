@@ -1,5 +1,5 @@
 import {emitMigrationSequence} from './migration_emission';
-import {escape,SourceDocument,SourceError} from './document';
+import {escape,SourceDocument,SourceError,RawJsonValue} from './document';
 import type {ExternalExampleResourcePacket} from './external_examples';
 import {pointerFragment,type GraphScope,type ReferenceGraph} from './reference_graph';
 import {ParameterSemantics,parameterStyle,type ParameterOccurrence} from './parameter_semantics';
@@ -21,9 +21,10 @@ import {schemaExampleCandidates} from './schema_examples';
 import {decodeRuntimeForm} from './runtime_form';
 import {mediaTypes} from './media_types';
 import {validatePlainText} from './text_encoding';
-import {migrationParameterExampleProjection,retainMigrationParameterExampleOwners,installMigrationParameterExamples,sameMigrationParameterExamples,type ParameterExampleProjection} from './migration_parameter_examples';
+import {migrationParameterExampleProjection,retainMigrationParameterExampleOwners,installMigrationParameterExamples,compileMigrationParameterExamples,sameMigrationParameterExamples,type ParameterExampleProjection,type MigrationParameterExampleOutput} from './migration_parameter_examples';
 import {parameterSerializationEvaluator} from './serialized_parameter_examples';
 import {decodeRuntimeMedia} from './runtime_media';
+import {capturedMigrationOccurrence,migrationValueOccurrence,migrationReferenceOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
 
 const key=(at:SourceLocation)=>JSON.stringify([at.resource,at.pointer]);
 type Pair=readonly [string,string];
@@ -603,7 +604,7 @@ export type MigrationParameterSchema=Readonly<
 >;
 export type MigrationParameterMember=Readonly<{
  name:string;location:'query'|'cookie';required:boolean;schema:MigrationParameterSchema;
- media?:string;allowReserved?:true;allowEmptyValue?:true;
+ media?:string;allowReserved?:true;allowEmptyValue?:true;collectionFormat?:string;
 }>;
 export type MigrationParameterOutput=Readonly<{
  context:ReferenceGraph;scope:GraphScope;schema?:GraphScope;media?:SourceLocation;
@@ -632,7 +633,7 @@ async function parameterOutput(graph:ReferenceGraph,scope:GraphScope,target:stri
  const member=(owner:Declaration,schema:MigrationParameterSchema,allowEmptyValue=false):MigrationParameterMember=>Object.freeze({
   name:owner.value.name,location:owner.value.in as 'query'|'cookie',required:owner.value.required===true,schema,
   ...(owner.media?{media:owner.media}:{}),...(owner.value.in==='query'&&owner.value.allowReserved===true?{allowReserved:true}:{}),
-  ...(allowEmptyValue?{allowEmptyValue:true}:{})});
+  ...(allowEmptyValue?{allowEmptyValue:true}:{}),...(owner.scope.family==='2.0'&&typeof owner.value.collectionFormat==='string'?{collectionFormat:owner.value.collectionFormat}:{})});
  const result=(kind:MigrationParameterOutput['kind'],members:readonly MigrationParameterMember[],projection?:ParameterExampleProjection,
   options:Readonly<{retired?:readonly string[];history?:readonly string[];preserveSchema?:boolean;retainExamples?:boolean}>={}):MigrationParameterOutput=>{
   const retainedExamples:GraphScope[]=[];
@@ -651,7 +652,7 @@ async function parameterOutput(graph:ReferenceGraph,scope:GraphScope,target:stri
    const after:Declaration={...before,scope:{...before.scope,family:'2.0'},value:{...before.value,allowReserved:undefined,type,
     collectionFormat:type==='array'?'multi':undefined}};
    if(equalWire(before,after,values)&&await wireLanguage(graph,before,values,examples,budget))
-    return result('retire-reserved',[],undefined,{retired:['allowReserved']});
+    return result('retire-reserved',[member(after,{kind:'captured',scope:before.schema!})],undefined,{retired:['allowReserved']});
   }
   return;
  }
@@ -821,6 +822,87 @@ export async function planMigrationParameterOutput(originalGraphs:readonly Refer
   }
  }
  return Object.freeze({definitions:Object.freeze(definitions),operations:Object.freeze(operations)});
+}
+
+export type MigrationParameterMembersOutput=Readonly<{
+ members:readonly MigrationOutputOccurrence[];
+ history:readonly SourceLocation[];retired:readonly SourceLocation[];
+ preservedSchemas:readonly GraphScope[];retainedExamples:readonly GraphScope[];
+ external:readonly MigrationParameterExampleOutput['external'][number][];
+ replacement:Readonly<{context:ReferenceGraph;scope:GraphScope;
+  proof:Readonly<{kind:'parameter-serialization';fact:MigrationParameterOutput}>}>;
+}>;
+
+/** Lay out the already-proved Parameter members without materializing any
+ * source text. Each factor keeps a partial source view; the original fact and
+ * final wire proof establish their collective one-to-many relationship. */
+export function compileMigrationParameterMembers(fact:MigrationParameterOutput,target:string,callbacks:Readonly<{
+ schema:(scope:GraphScope)=>MigrationOutputOccurrence;
+ flat?:(schema:MigrationOutputOccurrence,member:MigrationParameterMember,parameter:MigrationOutputOccurrence)=>MigrationOutputOccurrence|undefined;
+ media?:Extract<MigrationOutputOccurrence,{kind:'captured'|'mapping'}>;
+}>):MigrationParameterMembersOutput|undefined {
+ const {context,scope}=fact,document=context.docs.get(scope.resource)!;
+ const v=migrationValueOccurrence;
+ const mapping=(fields:Iterable<readonly [string,MigrationOutputOccurrence]>):MigrationOutputOccurrence=>({kind:'mapping',fields:new Map(fields)});
+ const array=(members:readonly MigrationOutputOccurrence[]):MigrationOutputOccurrence=>({kind:'array',members});
+ const exact=(raw:string)=>v(new RawJsonValue(raw));
+ const literal=(name:string,value:unknown):MigrationOutputOccurrence=>document.dataNode(scope.pointer+'/'+escape(name))?.value===value?
+  capturedMigrationOccurrence(document,scope.pointer+'/'+escape(name),{context,scope}):v(value);
+ const schema=(plan:MigrationParameterSchema):MigrationOutputOccurrence=>{
+  if(plan.kind==='captured')return callbacks.schema(plan.scope);
+  if(plan.kind==='empty-language')return {...mapping([['type',v('integer')],['enum',v([0])],['minimum',v(1)]]),nativeKind:'schema'};
+  if(plan.kind==='empty-text')return {...mapping([['type',v('array')],['maxItems',v(0)],['items',mapping([['type',v('string')]])],['enum',v([[]])]]),nativeKind:'schema'};
+  const fields=new Map<string,MigrationOutputOccurrence>();
+  if(plan.type==='null'&&target==='3.0')fields.set('anyOf',array([mapping([['type',v('string')],['nullable',v(true)],['enum',v([null])]])]));
+  else if(plan.type)fields.set('type',v(plan.type));
+  fields.set('enum',exact('['+plan.values.join(',')+']'));
+  if(plan.conjuncts.length)fields.set('allOf',array(plan.conjuncts.map(scope=>migrationReferenceOccurrence(callbacks.schema(scope)))));
+  if(plan.items)fields.set('items',mapping(Object.entries(plan.items).map(([name,value])=>[name,v(value)] as const)));
+  else if(plan.type==='array'&&target==='3.0')fields.set('items',mapping([]));
+  return {...mapping(fields),nativeKind:'schema'};
+ };
+ const addMedia=(planned:Extract<MigrationOutputOccurrence,{kind:'captured'|'mapping'}>,fields:ReadonlyMap<string,MigrationOutputOccurrence>,overrideExamples:boolean):MigrationOutputOccurrence=>{
+  const members=new Map([...planned.fields??[],...fields]);
+  if(planned.kind==='mapping'){
+   if(overrideExamples)for(const name of ['example','examples'])if(!fields.has(name))members.delete(name);
+   return {...planned,fields:members};
+  }
+  const omitted=new Set(planned.omitted);
+  if(overrideExamples)for(const name of ['example','examples'])if(!fields.has(name))omitted.add(name);
+  for(const name of fields.keys())omitted.delete(name);
+  return {...planned,fields:members,omitted};
+ };
+ const members:MigrationOutputOccurrence[]=[],external:MigrationParameterMembersOutput['external'][number][]=[];
+ for(const [index,member]of fact.members.entries()){
+  const assertion=schema(member.schema),fields=new Map<string,MigrationOutputOccurrence>([
+   ['name',literal('name',member.name)],['in',literal('in',member.location)],['required',literal('required',member.required)],
+  ]);
+  const omitted=new Set([...fact.history,...fact.retired].filter(source=>source.resource===scope.resource&&source.pointer.startsWith(scope.pointer+'/'))
+   .map(source=>source.pointer.slice(scope.pointer.length+1)));
+  const examples=fact.examples?compileMigrationParameterExamples(context,fact.examples,index):undefined;
+  if(examples)external.push(...examples.external);
+  if(member.media){
+   omitted.add('schema');omitted.add('style');omitted.add('explode');
+   if(examples){omitted.add('example');omitted.add('examples');}
+   const mediaFields=new Map<string,MigrationOutputOccurrence>([['schema',assertion],...examples?.fields??[]]);
+   const source=fact.kind==='empty-language'&&fact.media?callbacks.media??capturedMigrationOccurrence(context.docs.get(fact.media.resource)!,fact.media.pointer,
+    {context,scope:context.scopeAs(fact.media.resource,fact.media.pointer,'media')!}) as Extract<MigrationOutputOccurrence,{kind:'captured'}>:undefined;
+   fields.set('content',mapping([[member.media,source?addMedia(source,mediaFields,examples!==undefined):mapping(mediaFields)]]));
+  }else{
+   omitted.add('content');fields.set('schema',assertion);
+   fields.set('style',literal('style','form'));fields.set('explode',literal('explode',true));
+   for(const [name,value]of examples?.fields??[])fields.set(name,value);
+  }
+  if(member.allowReserved)fields.set('allowReserved',literal('allowReserved',true));else omitted.add('allowReserved');
+  if(member.allowEmptyValue)fields.set('allowEmptyValue',literal('allowEmptyValue',true));
+  if(member.collectionFormat)fields.set('collectionFormat',literal('collectionFormat',member.collectionFormat));
+  for(const name of fields.keys())omitted.delete(name);
+  const intended:MigrationOutputOccurrence={...capturedMigrationOccurrence(document,scope.pointer,{context,scope}) as Extract<MigrationOutputOccurrence,{kind:'captured'}>,
+   fields,omitted,nativeKind:'parameter',application:{identity:JSON.stringify(['parameter-member',context.root,scope.resource,scope.pointer,index,member.name])}};
+  const output=target==='2.0'?callbacks.flat!(assertion,member,intended):intended;if(!output)return;members.push(output);
+ }
+ return Object.freeze({members:Object.freeze(members),history:fact.history,retired:fact.retired,preservedSchemas:fact.preservedSchemas,retainedExamples:fact.retainedExamples,
+  external:Object.freeze(external),replacement:Object.freeze({context,scope,proof:Object.freeze({kind:'parameter-serialization',fact})})});
 }
 
 /** Transitional stage admission only. The representation above is shared with

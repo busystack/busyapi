@@ -256,7 +256,7 @@ export async function compileMigrationFiniteDomainOutput(graph:ReferenceGraph,sc
     const proof=await finiteDomainProof(graph,scope,target,exampleResources,flatItems,new Set(node.children.keys()));if(!proof)return;
     const fields=new Map<string,MigrationOutputOccurrence>(),omitted=new Set(proof.fields),preserved=new Set<GraphScope>(),replaced=new Set<GraphScope>(),retained:string[]=[];
     const mapping=(fields:Iterable<readonly [string,MigrationOutputOccurrence]>):MigrationOutputOccurrence=>Object.freeze({kind:'mapping',fields:new Map(fields)});
-    const array=(members:readonly MigrationOutputOccurrence[]):MigrationOutputOccurrence=>Object.freeze({kind:'array',members:Object.freeze(members)});
+    const array=(members:readonly MigrationOutputOccurrence[]):MigrationOutputOccurrence=>Object.freeze({kind:'array',members:[...members]});
     const exact=(raw:string)=>migrationValueOccurrence(new RawJsonValue(raw));
     const assertion=proof.accepted.length?mapping([['enum',exact('['+proof.accepted.join(',')+']')]]):migrationValueOccurrence(restrictedBooleanSchema(false,target));
     for(const name of proof.fields){

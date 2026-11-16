@@ -1,4 +1,4 @@
-import {SourceDocument,SourceError,escape} from './document';
+import {SourceDocument,SourceError,RawJsonValue,escape} from './document';
 import {CapturedExampleResources,externalExampleRequest,type ExternalExampleResourcePacket} from './external_examples';
 import {exampleRepresentation} from './example_representation';
 import {externalParameterText} from './serialized_parameter_examples';
@@ -10,6 +10,7 @@ import {migrationExactValueIdentity} from './migration_schema_proofs';
 import {documentUriBase,pointerFragment} from './reference_graph';
 import {relocateMarkdownLinks} from './markdown_relocation';
 import {capturedRuntimeMedia} from './runtime_media_owner';
+import {capturedMigrationOccurrence,migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
 
 type Metadata=Readonly<{name:string;location:SourceLocation}>;
 type Choice=Readonly<{name?:string;authoredName:boolean;data:string;wire:string;metadata:readonly Metadata[];external?:Readonly<{location:SourceLocation;base64:string;uri:string}>}>;
@@ -178,44 +179,64 @@ export async function migrationParameterExampleProjection(graph:ReferenceGraph,c
  return {fields,explicit,order:order??fields.map((_,index)=>index)};
 }
 
-/** Original literals and native external/resource owners remain with the
- * common allocator. Generated projected values deliberately acquire fresh
- * provenance rather than pretending to be unchanged source payloads. */
+export type MigrationParameterExampleOutput=Readonly<{
+ fields:ReadonlyMap<string,MigrationOutputOccurrence>;
+ external:readonly Readonly<{source:SourceLocation;namespace:string;occurrence:MigrationOutputOccurrence;uri:string;base64:string}>[];
+}>;
+
+/** Projected values have already passed the complete codec/product proof.
+ * Retain metadata from its actual defining Example; approved external values
+ * remain native locators, with their original typed source binding. */
+export function compileMigrationParameterExamples(graph:ReferenceGraph,projection:ParameterExampleProjection,index:number):MigrationParameterExampleOutput {
+ const values=projection.fields[index],fields=new Map<string,MigrationOutputOccurrence>(),external:MigrationParameterExampleOutput['external'][number][]=[];
+ if(!values.length){fields.set('examples',Object.freeze({kind:'mapping',fields:new Map()}));return Object.freeze({fields,external:Object.freeze(external)});}
+ if(values.length===1&&values[0].name===undefined&&!values[0].external){
+  fields.set('example',migrationValueOccurrence(new RawJsonValue(values[0].raw)));return Object.freeze({fields,external:Object.freeze(external)});
+ }
+ const named=new Map<string,MigrationOutputOccurrence>();
+ for(const value of values){
+  const members=new Map<string,MigrationOutputOccurrence>();
+  for(const metadata of value.metadata){
+   const scope=graph.scopeAs(metadata.location.resource,metadata.location.pointer.slice(0,metadata.location.pointer.lastIndexOf('/')),'example')!;
+   members.set(metadata.name,capturedMigrationOccurrence(graph.docs.get(metadata.location.resource)!,metadata.location.pointer,{context:graph,scope}));
+  }
+  if(value.external){
+   const source=value.external.location,scope=graph.scopeAs(source.resource,source.pointer.slice(0,source.pointer.lastIndexOf('/')),'example')!;
+   const locator:MigrationOutputOccurrence=Object.freeze({...migrationValueOccurrence(value.external.uri),origin:{document:graph.docs.get(source.resource)!,pointer:source.pointer,context:graph,scope}});
+   members.set('externalValue',locator);external.push(Object.freeze({source,namespace:graph.root,occurrence:locator,uri:value.external.uri,base64:value.external.base64}));
+  }else members.set('value',migrationValueOccurrence(new RawJsonValue(value.raw)));
+  named.set(value.name??'example',Object.freeze({kind:'mapping',fields:members,nativeKind:'example'}));
+ }
+ fields.set('examples',Object.freeze({kind:'mapping',fields:named}));
+ return Object.freeze({fields,external:Object.freeze(external)});
+}
+
+/** Only the temporary adapter acquires material coordinates. Selection,
+ * field membership and literal/external representation come from the same
+ * intended occurrences consumed by the final compiler. */
 export function installMigrationParameterExamples(graph:ReferenceGraph,projection:ParameterExampleProjection,index:number,
  output:SourcePlan,pointer:string,owners:MigrationSchemaOwners):void {
- const values=projection.fields[index];
  for(const field of ['example','examples'])if(output.doc.dataNode(pointer+'/'+field))
   owners.retainNativeHistory({resource:output.doc.id,pointer:pointer+'/'+field},output,pointer+'/'+field,'parameter_examples',graph);
- // A content Parameter delegates examples to its one selected Media Type.
- // One explicit layer also suppresses the original schema example fallback.
  const media=output.doc.dataNode(pointer+'/in')?.value==='cookie'?output.doc.dataNode(pointer+'/content'):undefined;
  if(media){
   if(media.children.size!==1)throw new SourceError('migration.parameter.example-target','Projected examples require one selected Parameter media owner');
   pointer+='/content/'+escape(media.children.keys().next().value!);
  }
- if(!values.length){output.set(pointer+'/examples',{});return;}
- if(values.length===1&&values[0].name===undefined&&!values[0].external){output.exact(pointer+'/example',values[0].raw);return;}
- output.set(pointer+'/examples',{});
- for(const value of values){
-  const at=pointer+'/examples/'+escape(value.name??'example');output.set(at,{});
-  for(const metadata of value.metadata){
-   const captured=materialExampleField(graph,metadata.location,owners);
-   output.copy(captured.source,captured.pointer,at+'/'+metadata.name,true);
-   if(metadata.name==='description'){
-    const owner=graph.scopeAs(metadata.location.resource,metadata.location.pointer.slice(0,metadata.location.pointer.lastIndexOf('/')),'example')!;
-    owners.rememberFieldUse(graph.root,owner,metadata.location,{resource:captured.source.doc.id,pointer:captured.pointer});
-    owners.rememberFieldUse(graph.root,owner,metadata.location,{resource:output.doc.id,pointer:at+'/description'});
+ const write=(value:MigrationOutputOccurrence,at:string):void=>{
+  const origin=value.kind==='captured'?{document:value.document,pointer:value.pointer,context:value.context,scope:value.scope}:value.origin;
+  if(origin){
+   const source={resource:origin.document.id,pointer:origin.pointer},captured=materialExampleField(graph,source,owners);
+   output.copy(captured.source,captured.pointer,at,true);
+   if(source.pointer.endsWith('/description')||source.pointer.endsWith('/externalValue')){
+    owners.rememberFieldUse(graph.root,origin.scope!,source,{resource:captured.source.doc.id,pointer:captured.pointer});
+    owners.rememberFieldUse(graph.root,origin.scope!,source,{resource:output.doc.id,pointer:at});
    }
   }
-  if(value.external){
-   const captured=materialExampleField(graph,value.external.location,owners);
-   output.copy(captured.source,captured.pointer,at+'/externalValue',true);
-   output.set(at+'/externalValue',value.external.uri);
-   const owner=graph.scopeAs(value.external.location.resource,value.external.location.pointer.slice(0,value.external.location.pointer.lastIndexOf('/')),'example')!;
-   owners.rememberFieldUse(graph.root,owner,value.external.location,{resource:captured.source.doc.id,pointer:captured.pointer});
-   owners.rememberFieldUse(graph.root,owner,value.external.location,{resource:output.doc.id,pointer:at+'/externalValue'});
-  }else output.exact(at+'/value',value.raw);
- }
+  if(value.kind==='mapping'){output.set(at,{});for(const [name,child]of value.fields)write(child,at+'/'+escape(name));}
+  else if(value.kind==='value'){if(value.value instanceof RawJsonValue)output.exact(at,value.value.text);else output.set(at,value.value);}
+ };
+ for(const [name,value]of compileMigrationParameterExamples(graph,projection,index).fields)write(value,pointer+'/'+name);
 }
 
 /** Publication re-derives the complete authored choice relation from the

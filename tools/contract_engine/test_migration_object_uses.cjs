@@ -23,6 +23,37 @@ function linkDestination(text){
  assert.fail('The retained description owns a rendered Markdown link');
 }
 
+for(const format of ['json','yaml'])for(const targetVersion of ['3.0.4','3.1.2'])
+test(`${format} unused Media declaration aliases retain native values in ${targetVersion} without routes`,async()=>{
+ const {analyse,createGraph}=require('./dist/model.cjs'),{evaluateSchemas}=require('./dist/schema_evaluation.cjs'),{SourceDocument}=require('./dist/document.cjs');
+ const root='file:///unused-media/aliases.'+format,value={openapi:'3.2.1',info:{title:'Unused Media alias',version:'1'},paths:{},
+  components:{mediaTypes:{Alias:{$ref:'#/components/mediaTypes/Terminal'},Terminal:{schema:{type:'boolean'}}}},
+  'x-literal':{$ref:'#/components/mediaTypes/Terminal',number:'EXACT'}};
+ const text=(format==='yaml'?'# Retain unused declarations\r\n'+YAML.stringify(value).replaceAll('\n','\r\n'):JSON.stringify(value))
+  .replaceAll('"EXACT"','9007199254740993.00').replaceAll('EXACT','9007199254740993.00');
+ const input={root,snapshot:'unused-media-alias',resources:[{id:root,text,generation:4}],targetVersion,destination:'file:///unused-media-output/'};
+ assert.equal(analyse(input).status,'complete');
+ const samples=['true','false','0','"data"'],before=await evaluateSchemas({...input,runtimeInstances:samples.map(text=>({
+  subject:'response-body',location:'neutral-schema',text,schema:{resource:root,pointer:'/components/mediaTypes/Terminal/schema'}
+ }))});
+ assert.equal(before.complete,true);assert.deepEqual(before.runtimeEvaluations.map(value=>value.valid),[true,true,false,false]);
+ const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
+ const moved='file:///independent/moved/',cold={root:new URL(review.entry,moved).href,snapshot:'unused-media-cold',resources:review.outputs.map(output=>({
+  id:new URL(output.path,moved).href,text:output.text,generation:0
+ }))};
+ assert.equal(analyse(cold).status,'complete');const graph=createGraph(cold).graph;
+ assert.equal(graph.operations().length,0);assert(graph.entryReferences().every(reference=>reference.resolution==='resolved'));
+ const media=[...graph.entryScopes()].filter(scope=>scope.kind==='media');assert(media.length,'The native catalog retains its Media definition');
+ for(const scope of media){
+  const checked=await evaluateSchemas({...cold,runtimeInstances:samples.map(text=>({subject:'response-body',location:'neutral-schema',text,
+   schema:{resource:scope.resource,pointer:scope.pointer+'/schema'}}))});
+  assert.equal(checked.complete,true);assert(checked.runtimeEvaluations.every(value=>value.complete));
+  assert.deepEqual(checked.runtimeEvaluations.map(value=>value.valid),before.runtimeEvaluations.map(value=>value.valid));
+ }
+ assert.equal(graph.docs.get(cold.root).dataJson('/x-literal'),new SourceDocument(text,root).dataJson('/x-literal'));
+ assert.equal(input.resources[0].text,text);
+});
+
 for(const format of ['yaml','json'])test(`R3c-3 ${format} independent Example references and distinct Parameter/media layers survive`,async()=>{
  const input=require('./migration_b05_r3c_fixture.cjs')('3.2.1',format),whole=input.value.components.parameters.Whole;
  whole.examples={ParameterChoice:{dataValue:{q:'%20'},summary:'Parameter metadata'}};

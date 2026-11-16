@@ -13,7 +13,7 @@ import {capturedMigrationOccurrence,migrationAddressOccurrence,migrationValueOcc
 
 type Schema=(context:ReferenceGraph,scope:GraphScope,projection?:MigrationSchemaProjection)=>MigrationOutputOccurrence;
 const mapping=(fields:Iterable<readonly [string,MigrationOutputOccurrence]>):MigrationOutputOccurrence=>Object.freeze({kind:'mapping',fields:new Map(fields)});
-const array=(members:readonly MigrationOutputOccurrence[]):MigrationOutputOccurrence=>Object.freeze({kind:'array',members:Object.freeze(members)});
+const array=(members:readonly MigrationOutputOccurrence[]):MigrationOutputOccurrence=>Object.freeze({kind:'array',members:[...members]});
 const literalValue=migrationValueOccurrence;
 const identity=(scope:GraphScope)=>[scope.resource,scope.pointer,scope.kind,schemaResourceContextIdentity(scope),scope.baseOrigin,scope.schemaParent,scope.sourceKind];
 

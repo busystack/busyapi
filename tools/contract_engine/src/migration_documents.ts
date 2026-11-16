@@ -12,6 +12,11 @@ import {migrationServerSignature} from './migration_servers';
 import {swaggerServers} from './swagger_servers';
 import type {MigrationOperationBodyOutput} from './migration_operation';
 import type {MigrationEncodingOutput} from './migration_encoding';
+import type {MigrationMediaOccurrence} from './migration_media_objects';
+import type {MigrationParameterOutput} from './migration_parameter_serialization';
+import type {MigrationContentOutput} from './migration_schema_content';
+import type {MigrationBinaryOutput} from './migration_binary';
+import {ParameterSemantics} from './parameter_semantics';
 
 type Context=ReturnType<typeof createGraph>;
 export type DocumentContext=Context;
@@ -203,11 +208,25 @@ export function migrationContextDifferences(contexts:readonly Pick<DocumentConte
         .map(scope=>[JSON.stringify([scope.resource,scope.pointer,scope.kind]),scope]))]));
 }
 
+export type MigrationConnectionSubstitution=Readonly<{
+    context:ReferenceGraph;reference:GraphReference;outputs:readonly SourceLocation[];
+}&(
+    {kind:'security-definition';target:GraphScope;complete:boolean}|
+    {kind:'media-envelope';occurrence:MigrationMediaOccurrence}|
+    {kind:'media-declaration';declaration:GraphScope;chain:readonly GraphScope[]}|
+    {kind:'parameter-serialization';fact:MigrationParameterOutput}|
+    {kind:'parameter-application';fact:MigrationParameterOutput;occurrence?:MigrationMediaOccurrence}
+)>;
+export type MigrationInactiveContent=Readonly<{
+    context:ReferenceGraph;application:GraphScope;scope:GraphScope;
+    proof:MigrationContentOutput['unapplied'][number]['proof']|MigrationBinaryOutput['unapplied'][number]['proof'];
+}>;
+
 /** Native target validity alone cannot establish that an implicit name still
  * selects the original definition. Prove its relocated physical owner for
  * every source entry, including names that intentionally vary by entry. Before
  * a family conversion/omission, ownership separation also proves static edges. */
-export function proveMigrationConnections(source:ReferenceGraph,target:ReferenceGraph,mapped:(location:SourceLocation,scope:GraphScope|undefined)=>readonly SourceLocation[],issue:MigrationIssue,includeStatic=false,conversion?:Readonly<{family:string;kind:(reference:GraphReference)=>string;ignoredBodies?:readonly MigrationOperationBodyOutput['proof'][];inactiveEncodings?:readonly NonNullable<MigrationEncodingOutput['inactiveResponse']>[]} >):void {
+export function proveMigrationConnections(source:ReferenceGraph,target:ReferenceGraph,mapped:(location:SourceLocation,scope:GraphScope|undefined)=>readonly SourceLocation[],issue:MigrationIssue,includeStatic=false,conversion?:Readonly<{family:string;kind:(reference:GraphReference)=>string;ignoredBodies?:readonly MigrationOperationBodyOutput['proof'][];inactiveEncodings?:readonly NonNullable<MigrationEncodingOutput['inactiveResponse']>[];substitutions?:readonly MigrationConnectionSubstitution[];inactiveContent?:readonly MigrationInactiveContent[]} >):void {
     let work=0;
     const inspect=()=>{if(++work>2000000)throw new SourceError('limit.migration.owners','Connection ownership proof exceeds 2000000 captured states');};
     const identity=(field:SourceLocation,kind:string,connection:string|undefined)=>JSON.stringify([
@@ -228,6 +247,84 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
         ['3.0','3.1'].includes(proof.occurrence.use.family)&&proof.occurrence.context.kind==='response'&&
         proof.encoding.resource===proof.occurrence.definition.resource&&proof.encoding.pointer===proof.occurrence.definition.pointer+'/encoding')
         for(const scope of source.containedScopes(proof.encoding)){inspect();ignoredScopes.add(scope);}
+    const inactiveContent=new Set<GraphScope>();
+    for(const fact of conversion?.inactiveContent??[]){
+        inspect();const {application,scope,proof}=fact;
+        if(fact.context!==source||!['2.0','3.0'].includes(conversion!.family)||
+            application.kind!=='schema'||source.scopeAs(application.resource,application.pointer,'schema')!==application||
+            scope.resource!==application.resource||scope.pointer!==application.pointer+'/contentSchema'||
+            source.scopeAs(scope.resource,scope.pointer,'schema')!==scope)continue;
+        const value=source.docs.get(application.resource)!.dataNode(application.pointer)!.value;
+        const unapplied=proof.kind==='inactive-content'?!proof.domains.has('string')||proof.mediaTypeAbsent&&!Object.hasOwn(value,'contentMediaType'):
+            proof.representation.context===source&&proof.representation.scope===application&&proof.representation.originalRaw&&proof.representation.rawCompatible===true;
+        if(unapplied)for(const child of source.containedScopes(scope)){inspect();if(child.kind==='schema')inactiveContent.add(child);}
+    }
+    const substitutions=new Map<GraphReference,MigrationConnectionSubstitution[]>();
+    for(const substitution of conversion?.substitutions??[]){
+        inspect();if(substitution.context!==source)continue;
+        const values=substitutions.get(substitution.reference)??[];values.push(substitution);substitutions.set(substitution.reference,values);
+    }
+    let parameters:ParameterSemantics|undefined;
+    const declarationChains=new WeakSet<readonly GraphScope[]>();
+    // These native consumers already prove the transformation. Here the
+    // original edge and actual final native membership remain independent of
+    // that semantic proof; no generated text is interpreted as source input.
+    const substituted=(reference:GraphReference,captured:GraphScope|undefined):boolean=>{
+        const selected=substitutions.get(reference),owner=source.referenceOwner(reference);
+        if(!selected?.length||!owner||reference.keyword!=='$ref'||reference.connection||
+            source.referenceAs(reference.resource,reference.pointer,'$ref',reference.kind)!==reference)return false;
+        const mediaEdge=(occurrence:MigrationMediaOccurrence):boolean=>{
+            const index=occurrence.chain.indexOf(owner);
+            return occurrence.entry===source.root&&occurrence.chain[0]===occurrence.use&&occurrence.chain.at(-1)===occurrence.definition&&
+                source.scopeAs(occurrence.use.resource,occurrence.use.pointer,'media')===occurrence.use&&index>=0&&occurrence.chain[index+1]===captured;
+        };
+        return selected.every(substitution=>{
+            inspect();
+            if(!substitution.outputs.length||new Set(substitution.outputs.map(at=>JSON.stringify([at.resource,at.pointer]))).size!==substitution.outputs.length)return false;
+            const kind=substitution.kind==='security-definition'?'security':substitution.kind==='media-envelope'||substitution.kind==='media-declaration'?'media':'parameter';
+            if((substitution.kind==='parameter-application'?!['schema','media'].includes(reference.kind):reference.kind!==kind)||!substitution.outputs.every(at=>{
+                inspect();const scope=target.scopeAs(at.resource,at.pointer,kind);
+                return scope!==undefined&&target.isEntryUse(scope)&&scope.family===conversion!.family;
+            }))return false;
+            if(substitution.kind==='security-definition'){
+                if(substitution.target!==captured)return false;
+                const complete=substitution.complete?mapped(captured!,captured):undefined;
+                return complete===undefined||substitution.outputs.every(at=>complete.some(expected=>expected.resource===at.resource&&expected.pointer===at.pointer));
+            }
+            if(substitution.kind==='media-envelope'){
+                return mediaEdge(substitution.occurrence);
+            }
+            if(substitution.kind==='media-declaration'){
+                const {declaration,chain}=substitution,index=chain.indexOf(owner);
+                if(declaration.family!=='3.2'||!/^\/components\/mediaTypes\/[^/]+$/.test(declaration.pointer)||
+                    source.scopeAs(declaration.resource,declaration.pointer,'media')!==declaration||!source.isEntryUse(declaration)||
+                    chain.length<2||chain.length>128||chain[0]!==declaration||index<0||chain[index+1]!==captured)return false;
+                if(declarationChains.has(chain))return true;
+                const valid=chain.every((scope,index)=>{
+                    inspect();if(source.scopeAs(scope.resource,scope.pointer,'media')!==scope)return false;
+                    const edge=source.referenceAs(scope.resource,scope.pointer,'$ref','media'),next=chain[index+1];
+                    return next?edge?.resolution==='resolved'&&source.scopeAs(edge.targetResource!,edge.targetPointer!,'media')===next:edge===undefined;
+                });
+                if(valid)declarationChains.add(chain);return valid;
+            }
+            const fact=substitution.fact;
+            let applied:boolean;
+            if(substitution.kind==='parameter-serialization'){
+                const definition=(parameters??=new ParameterSemantics(source)).occurrence(owner).definition;
+                applied=definition!==undefined&&source.scopeAs(definition.resource,definition.pointer,'parameter')===fact.scope;
+            }else{
+                const occurrence=substitution.occurrence;
+                applied=reference.kind==='schema'?owner===fact.schema:occurrence!==undefined&&occurrence.context===fact.scope&&
+                    occurrence.definition.resource===fact.media?.resource&&occurrence.definition.pointer===fact.media?.pointer&&
+                    occurrence.schema===fact.schema&&mediaEdge(occurrence);
+            }
+            return fact.context===source&&source.scopeAs(fact.scope.resource,fact.scope.pointer,'parameter')===fact.scope&&source.isEntryUse(fact.scope)&&applied&&
+                substitution.outputs.length===fact.members.length&&substitution.outputs.every((at,index)=>{
+                    inspect();const value=target.docs.get(at.resource)!.dataNode(at.pointer)!.value,member=fact.members[index];
+                    return value?.name===member.name&&value.in===member.location&&(value.required===true)===member.required;
+                });
+        });
+    };
     for(const reference of source.entryReferences()){
         inspect();
         if((!reference.connection&&reference.keyword!=='$dynamicRef'&&!(includeStatic&&reference.keyword==='$ref'))||reference.resolution!=='resolved')continue;
@@ -238,7 +335,7 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
         const canonical=(at:SourceLocation)=>reference.connection==='security'?securityConnectionTarget(target,at,inspect):at;
         const original=reference.connection==='security'&&captured?securityConnectionTarget(source,captured,inspect):captured;
         const expected=original&&source.scopeAs(original.resource,original.pointer,reference.kind);
-        const fields=mapped(field,source.referenceOwner(reference)).filter(field=>connectionAt(field)!==undefined),targets=mapped({resource:reference.targetResource!,pointer:reference.targetPointer!},captured)
+        const originalFields=mapped(field,source.referenceOwner(reference)),fields=originalFields.filter(field=>connectionAt(field)!==undefined),targets=mapped({resource:reference.targetResource!,pointer:reference.targetPointer!},captured)
             .map(canonical)
             .filter(location=>{
                 if(!includeStatic)return true;
@@ -252,6 +349,9 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
         // The accepted omission retires only this original native application.
         // An independently delivered field still proves its actual endpoint.
         if(!fields.length&&ignoredScopes.has(source.referenceOwner(reference)!))continue;
+        if(reference.keyword==='$ref'&&!reference.connection&&inactiveContent.has(source.referenceOwner(reference)!)&&
+            !originalFields.some(at=>target.docs.get(at.resource)?.dataNode(at.pointer)))continue;
+        if(!originalFields.some(at=>target.docs.get(at.resource)?.dataNode(at.pointer))&&substituted(reference,captured))continue;
         if(!fields.length||fields.some(field=>{
             const connection=connectionAt(field);
             if(!connection||connection.resolution!=='resolved')return true;

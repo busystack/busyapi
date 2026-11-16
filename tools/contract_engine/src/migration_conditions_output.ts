@@ -4,6 +4,7 @@ import type {MigrationIssue} from './migration_schema';
 import {conditionalSourceContext,conditionalMappingFailure} from './migration_schema_conditions';
 import {capturedConditionalPlan,conditionalPlan,type GuardProjection} from './migration_guard_projection';
 import {migrationReferenceOccurrence,migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
+import type {MigrationBinaryRepresentation} from './migration_binary';
 
 export type MigrationConditionsOutput=Readonly<{
     omitted:ReadonlySet<string>;conjunctions:readonly MigrationOutputOccurrence[];
@@ -19,6 +20,7 @@ export function compileMigrationConditionsOutput(context:ReferenceGraph,scope:Gr
         independent:(scope:GraphScope)=>boolean;
         schema:(context:ReferenceGraph,scope:GraphScope)=>MigrationOutputOccurrence;
         project:(context:ReferenceGraph,projection:GuardProjection)=>MigrationOutputOccurrence;
+        raw?:MigrationBinaryRepresentation;
     }>):MigrationConditionsOutput|undefined {
     if(target!=='2.0'&&target!=='3.0')return;
     const document=context.docs.get(scope.resource)!,value=document.dataNode(scope.pointer)?.value;
@@ -29,16 +31,20 @@ export function compileMigrationConditionsOutput(context:ReferenceGraph,scope:Gr
         const child=context.scopeAs(scope.resource,scope.pointer+'/'+name,'schema');return child?[[name,child] as const]:[];
     }));
     const mapping=(fields:Iterable<readonly [string,MigrationOutputOccurrence]>):MigrationOutputOccurrence=>Object.freeze({kind:'mapping',fields:new Map(fields)});
-    const array=(members:readonly MigrationOutputOccurrence[]):MigrationOutputOccurrence=>Object.freeze({kind:'array',members:Object.freeze(members)});
+    const array=(members:readonly MigrationOutputOccurrence[]):MigrationOutputOccurrence=>Object.freeze({kind:'array',members:[...members]});
     const result=():MigrationConditionsOutput=>Object.freeze({omitted,conjunctions:Object.freeze(conjunctions),
         preserved:Object.freeze([...captured].filter(([name])=>!used.has(name)).map(([,scope])=>scope))});
     if(!Object.hasOwn(value,'if'))return result();
-    const source=conditionalSourceContext(context,scope,callbacks.independent);
-    const plan=capturedConditionalPlan(context,scope,target,new Set(),source.assumptions,source.guard);
+    // Legacy raw bytes use a string carrier. Original JSON type guards do
+    // not describe that carrier; retain the general conditional and compile
+    // its actual predicate/branches under the captured raw representation.
+    const raw=callbacks.raw,source=target==='3.0'&&raw?.context===context&&raw.scope===scope&&raw.originalRaw?
+        undefined:conditionalSourceContext(context,scope,callbacks.independent);
+    const plan=source?capturedConditionalPlan(context,scope,target,new Set(),source.assumptions,source.guard):undefined;
     // The restricted native-domain certificate can remove a never-applied
     // child even when 3.0 keeps the general condition. Apply it only to that
     // branch occurrence; a full independent entry keeps its original body.
-    const preparation=target==='3.0'&&!plan?conditionalPlan(context,scope,'2.0',new Set(),source.assumptions,source.guard):plan;
+    const preparation=target==='3.0'&&!plan&&source?conditionalPlan(context,scope,'2.0',new Set(),source.assumptions,source.guard):plan;
     if(preparation?.erase)return result();
     if(plan){
         for(const name of ['if','then','else']){

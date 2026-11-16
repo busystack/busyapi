@@ -6,14 +6,15 @@ import {implicitNameReference,schemaResourceContextIdentity,sameSchemaDialect,ty
 import {migrationPrimitiveSchema,finishMigrationSchemaVocabulary,type MigrationPrimitiveSchema,type MigrationIssue} from './migration_schema';
 import type {MigrationSwaggerUpgradePlan,MigrationSwaggerFlat} from './migration_swagger';
 import type {SwaggerDispatch,SwaggerDispatchState} from './migration_discriminator';
-import {BinaryUses,compileMigrationBinaryOutput,compileMigrationBinaryProgramKeys,binaryApplicationPath as binaryPath,type MigrationBinaryOutput,type BinaryUse,type BinaryStep} from './migration_binary';
+import {BinaryUses,compileMigrationBinaryOutput,compileMigrationBinaryProgramKeys,binaryUseRepresentation,binaryApplicationPath as binaryPath,type MigrationBinaryOutput,type BinaryUse,type BinaryStep} from './migration_binary';
 import {migrationReferenceAddress} from './migration_relocation';
 import {runtimeMediaKind} from './runtime_media';
 import {migrationDirectionRequirements} from './migration_direction';
-import {migrationContextDifferences} from './migration_documents';
+import {migrationContextDifferences,type MigrationConnectionSubstitution,type MigrationInactiveContent} from './migration_documents';
+import {migrationObjectMetadataScopes} from './migration_invariants';
 import {planNewerObjects} from './migration_newer_objects';
 import {compileMigrationNewerOutput,type MigrationNewerOutputEffect} from './migration_newer_output';
-import {migrationMediaOccurrences,type MigrationMediaOccurrence} from './migration_media_objects';
+import {migrationMediaOccurrences,compileMigrationMediaEnvelope,type MigrationMediaEnvelopeOutput,type MigrationMediaOccurrence} from './migration_media_objects';
 import {MigrationArrayBounds,migrationConstantContainsOutput,migrationArrayAlternativesOutput} from './migration_schema_arrays';
 import {migrationSchemaTuple,migrationComposedUnevaluatedTupleOutput} from './migration_schema_tuples';
 import {compileMigrationTupleOutput} from './migration_tuple_output';
@@ -51,6 +52,8 @@ import {serverTemplate} from './derived_bundle';
 import {migrationServerVariableDefaults} from './migration_servers';
 import {compileMigrationTerms} from './migration_terms';
 import {compileMigrationEncodings,type MigrationEncodingOutput} from './migration_encoding';
+import {planMigrationParameterOutput,compileMigrationParameterMembers,type MigrationParameterOutput,type MigrationParameterMembersOutput} from './migration_parameter_serialization';
+import {compileMigrationSecurityBindings} from './migration_security';
 import type {MigrationFieldPlan} from './migration_emission';
 import {capturedMigrationOccurrence,layoutMigrationOccurrences,migrationAddressOccurrence,migrationReferenceOccurrence,migrationValueOccurrence,
     type MigrationOutputName,type MigrationOutputOccurrence,type MigrationOutputRoot,type MigrationOutputSource,type MigrationOccurrenceLayout,type MigrationSchemaProjection,migrationOccurrenceSources,migrationOccurrenceSourceTail} from './migration_occurrences';
@@ -73,7 +76,7 @@ const value=(value:unknown,origin?:MigrationOutputSource):MigrationOutputOccurre
  * renderer derives source associations from those same occurrences. */
 export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],sourceRoots:readonly Readonly<{context:ReferenceGraph;scope:GraphScope}>[],plan:MigrationSwaggerUpgradePlan,dispatch:SwaggerDispatch,target:string,declaredVersion:string,
     issue:MigrationIssue,destination?:string,captured?:Readonly<{external:Parameters<typeof compileMigrationExampleOutput>[3];resources:readonly ExternalExampleResourcePacket[];securityNames?:ReadonlySet<string>;markdown?:readonly CapturedMarkdown[];defaultMappings?:readonly MigrationDefaultMapping[];
-        directionDefaults?:(context:ReferenceGraph,views:MigrationDiscriminatorViews)=>Promise<readonly MigrationDefaultMapping[]>}>):Promise<MigrationOccurrenceLayout&Readonly<{paths:ReadonlyMap<string,string>;identifiers:ReadonlyMap<string,string>;roots:readonly MigrationOutputRoot[];schemaResources:readonly string[];createdResources:ReadonlyMap<string,string>;ignoredBodies:readonly MigrationOperationBodyOutput[];inactiveEncodings:readonly NonNullable<MigrationEncodingOutput['inactiveResponse']>[];referenceKind:(context:ReferenceGraph,reference:GraphReference)=>string}>> {
+        directionDefaults?:(context:ReferenceGraph,views:MigrationDiscriminatorViews)=>Promise<readonly MigrationDefaultMapping[]>}>):Promise<MigrationOccurrenceLayout&Readonly<{paths:ReadonlyMap<string,string>;identifiers:ReadonlyMap<string,string>;roots:readonly MigrationOutputRoot[];schemaResources:readonly string[];createdResources:ReadonlyMap<string,string>;ignoredBodies:readonly MigrationOperationBodyOutput[];inactiveEncodings:readonly NonNullable<MigrationEncodingOutput['inactiveResponse']>[];connectionSubstitutions:readonly MigrationConnectionSubstitution[];inactiveContent:readonly MigrationInactiveContent[];parameterGroups:readonly Readonly<{context:ReferenceGraph;scope:GraphScope;outputs:readonly {resource:string;pointer:string}[]}>[];referenceKind:(context:ReferenceGraph,reference:GraphReference)=>string}>> {
     const primary=contexts[0];
     const nativeRoots=sourceRoots.map(root=>({...root,servers:plan.roots.find(fact=>fact.context===root.context&&fact.root===root.scope)?.servers}));
     if(!contexts.length||target==='2.0')
@@ -206,9 +209,19 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
         for(const [name,member]of effect.fields){node.omitted.delete(name);node.fields.set(name,member);}
     }};
     const mediaByUse=new Map([...inventory.values()].flatMap(occurrences=>occurrences.map(occurrence=>[occurrence.use,occurrence] as const)));
+    const mediaByOwner=new Map<string,MigrationMediaOccurrence[]>();
+    for(const [context,occurrences]of inventory)for(const occurrence of occurrences){const id=key(context,occurrence.context),values=mediaByOwner.get(id)??[];values.push(occurrence);mediaByOwner.set(id,values);}
     const exampleOutputs=await compileMigrationExampleOutput(contexts,target,issue,captured?.external??(()=>undefined),captured?.resources);
     const examplesByScope=new Map(exampleOutputs.map(output=>[key(output.context,output.scope),output]));
+    const parameterPlan=await planMigrationParameterOutput(contexts,target,issue,captured?.resources);
+    const parameterFacts=new Map(parameterPlan.definitions.map(fact=>[key(fact.context,fact.scope),fact]));
     const newerFacts=planNewerObjects(contexts,[...new Set(contexts.flatMap(context=>[...context.entryScopes()].map(scope=>scope.family)))],target,inventory,issue);
+    const mediaRecipes=new Map<GraphScope,string[]>();
+    const mediaRecipe=(use:GraphScope,recipe:unknown)=>{const values=mediaRecipes.get(use)??[];values.push(JSON.stringify(recipe));mediaRecipes.set(use,values);};
+    for(const fact of newerFacts.media)if(fact.occurrence)mediaRecipe(fact.occurrence.use,[scopeIdentity(fact.scope),fact.item?.mode,fact.named?.certificate!==undefined,fact.encoding.map(rule=>rule.source.pointer.slice(fact.scope.pointer.length))]);
+    for(const effect of encodingOutputs)mediaRecipe(effect.occurrence.use,[scopeIdentity(effect.scope),[...effect.fields],effect.omitted]);
+    const mediaPrograms=new Map([...mediaRecipes].map(([use,recipes])=>[use,JSON.stringify(recipes.sort())]));
+
     const varying=new Set<string>(),incoming=new Map<string,Set<string>>();let variationWork=0;
     const connect=(parent:GraphScope,child:GraphScope)=>{
         if(++variationWork>2000000)throw new SourceError('limit.migration.uses','Original representation qualification exceeds 2000000 typed edges');
@@ -227,9 +240,13 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
         const id=useIdentity(parent),program=programIdentity(fallback.graph,fallback.target),previous=fallbackPrograms.get(id);
         if(previous!==undefined&&previous!==program)varying.add(id);else fallbackPrograms.set(id,program);
     }
-    const independentSchemas=new WeakSet<GraphScope>(),nativeReferences=new Map<string,GraphReference[]>();
+    const independentSchemas=new WeakSet<GraphScope>(),nativeReferences=new Map<string,GraphReference[]>(),schemaChildren=new Map<string,GraphScope[]>();
     for(const context of contexts){
-        for(const scope of context.entryScopes())if(scope.kind==='schema')for(const parent of context.schemaParentsOf(scope))connect(parent,scope);
+        for(const scope of selectedScopes.get(context)!)if(scope.kind==='schema')for(const parent of context.schemaParentsOf(scope)){
+            connect(parent,scope);
+            if(!selectedScopes.get(context)!.has(parent)||context.referenceObject(context.docs.get(parent.resource)!.dataNode(parent.pointer)?.value,parent))continue;
+            const id=key(context,parent),children=schemaChildren.get(id)??[];children.push(scope);schemaChildren.set(id,children);
+        }
         for(const reference of context.references){
             const owner=context.referenceOwner(reference);if(!owner||!selectedScopes.get(context)!.has(owner))continue;
             if(owner){const id=key(context,owner),references=nativeReferences.get(id)??[];references.push(reference);nativeReferences.set(id,references);}
@@ -317,17 +334,17 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
             const parents=incomingStates.get(child)??new Set<SwaggerDispatchState>();parents.add(state);incomingStates.set(child,parents);}}
     const changedStates=[...sensitive];for(let index=0;index<changedStates.length;index++)for(const parent of incomingStates.get(changedStates[index])??[])if(!sensitive.has(parent)){sensitive.add(parent);changedStates.push(parent);}
     let specialized=0;
-    const schemaJobs:(()=>Promise<void>)[]=[];let schemaJob=0;
+    const schemaJobs:(()=>Promise<void>)[]=[],inactiveContent:MigrationInactiveContent[]=[];let schemaJob=0;
     const completeSchemas=async()=>{while(schemaJob<schemaJobs.length)await schemaJobs[schemaJob++]();};
     const binaries=new Map<ReferenceGraph,BinaryUses>();
     for(const context of contexts){
-        if(![...selectedScopes.get(context)!].some(scope=>scope.kind==='schema'&&(scope.family==='2.0'||scope.family==='3.0')&&(modernFamily(target)||scope.family==='2.0'&&target==='3.0')))continue;
+        if(![...selectedScopes.get(context)!].some(scope=>scope.kind==='schema'&&((scope.family==='2.0'||scope.family==='3.0')&&(modernFamily(target)||scope.family==='2.0'&&target==='3.0')||modernFamily(scope.family)&&target==='3.0')))continue;
         const rawMedia=[...plan.media.bodies,...plan.media.responses].filter(fact=>fact.context===context).some(fact=>fact.media.some(media=>runtimeMediaKind(media)==='opaque'))||
             inventory.get(context)!.some(media=>runtimeMediaKind(media.mediaType)==='opaque'||/^multipart\//i.test(media.mediaType));
         const annotated=[...context.entryScopes()].some(scope=>scope.kind==='schema'&&['file','binary','byte'].some(keyword=>{
-            const raw=context.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;return keyword==='file'?raw?.type==='file':raw?.format===keyword;}));
+            const raw=context.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;return keyword==='file'?raw?.type==='file':raw?.format===keyword;})||scope.kind==='schema'&&modernFamily(scope.family)&&['contentEncoding','contentMediaType','contentSchema'].some(name=>context.docs.get(scope.resource)!.dataNode(scope.pointer+'/'+name)));
         if(!rawMedia&&!annotated)continue;
-        const analysis=new BinaryUses(context,[context],inventory);await analysis.prepare([...selectedScopes.get(context)!].filter(scope=>scope.kind==='schema'&&(scope.family==='2.0'||scope.family==='3.0')));binaries.set(context,analysis);
+        const analysis=new BinaryUses(context,[context],inventory);await analysis.prepare([...selectedScopes.get(context)!].filter(scope=>scope.kind==='schema'&&(scope.family==='2.0'||scope.family==='3.0'||modernFamily(scope.family)&&target==='3.0')));binaries.set(context,analysis);
     }
     const binaryScope=(context:ReferenceGraph,scope:GraphScope)=>JSON.stringify([programIdentity(context,scope),varying.has(useIdentity(scope))?context.root:null]);
     const binaryApplication=(context:ReferenceGraph,scope:GraphScope,path?:readonly BinaryStep[])=>binaryScope(context,scope)+'\0'+(path===undefined?'ordinary':JSON.stringify(binaryPath(path)));
@@ -353,12 +370,14 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
     for(const [context,analysis]of binaries){
         // Swagger's operation/MIME facts have their own original selection.
         // OpenAPI 3.0 Media uses select a concrete raw/data program here.
-        if(context.family==='2.0'||!modernFamily(target))continue;
+        if(context.family==='2.0')continue;
         const base=new Map<string,MigrationBinaryOutput>(),uses=new Map<GraphScope,readonly BinaryUse[]>();
         for(const scope of selectedScopes.get(context)!){
-            if(scope.kind!=='schema'||scope.family!=='3.0')continue;binaryInspect();
+            if(scope.kind!=='schema'||!(scope.family==='3.0'&&modernFamily(target)||modernFamily(scope.family)&&target==='3.0'))continue;binaryInspect();
             const capturedUses=analysis.inspect(scope);uses.set(scope,capturedUses);
-            const output=compileMigrationBinaryOutput(analysis,context,scope,target,issue,capturedUses.length?[{kind:'data',source:scope,schema:scope,path:[]}]:[]);
+            const data=capturedUses.filter(use=>binaryUseRepresentation(use)==='data');
+            const ordinary=modernFamily(scope.family)?data.length?data:capturedUses:capturedUses.length?[{kind:'data' as const,source:scope,schema:scope,path:[]}]:[];
+            const output=compileMigrationBinaryOutput(analysis,context,scope,target,issue,ordinary,modernFamily(scope.family)&&data.length?['nested']:undefined);
             if(output)base.set(binaryApplication(context,scope),output);
         }
         neutralBinary.set(context,selection(base));
@@ -374,7 +393,7 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
                 if((output?.program??'')!==(baseline?.program??''))deltas.set(id,output?.program??'');
                 const add=(child:GraphScope,next:readonly BinaryStep[]|undefined)=>{dependent(id,binaryApplication(context,child,next));pending.push({scope:child,path:next});};
                 const requirement=requirementsByScope.get(key(context,scope));
-                for(const child of requirement?.children??[])add(child.scope,childApplication(scope,child.scope,path));
+                for(const child of schemaChildren.get(key(context,scope))??[])add(child,childApplication(scope,child,path));
                 for(const [,model]of requirement?.bindings??[])add(model,path);
                 const fallback=requirement?.defaultMapping;
                 if(fallback?.resolution==='resolved'){const target=context.scopeAs(fallback.targetResource!,fallback.targetPointer!,'schema');if(target)add(target,path);}
@@ -386,9 +405,12 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
     const binaryKeys=compileMigrationBinaryProgramKeys(dependencies,directPrograms,id=>id.slice(0,id.indexOf('\0')));
     for(const [index,selected]of binarySelections.entries())selected.keys=binaryKeys[index];
     const binarySelection=(context:ReferenceGraph,use?:MigrationMediaOccurrence)=>use&&mediaBinary.get(use.use)||neutralBinary.get(context);
-    const binaryEffects=(node:MutableCaptured,context:ReferenceGraph,scope:GraphScope,use?:MigrationMediaOccurrence,path:readonly BinaryStep[]=[])=>{
+    const binaryOutput=(context:ReferenceGraph,scope:GraphScope,use?:MigrationMediaOccurrence,path:readonly BinaryStep[]=[])=>{
         const analysis=binaries.get(context);if(!analysis)return;
-        const selected=binarySelection(context,use),output=selected?selected.effects.get(binaryApplication(context,scope,use?path:undefined)):compileMigrationBinaryOutput(analysis,context,scope,target,issue);if(!output)return;
+        const selected=binarySelection(context,use);return selected?selected.effects.get(binaryApplication(context,scope,use?path:undefined)):compileMigrationBinaryOutput(analysis,context,scope,target,issue);
+    };
+    const binaryEffects=(node:MutableCaptured,context:ReferenceGraph,scope:GraphScope,output:MigrationBinaryOutput|undefined)=>{
+        if(!output)return;
         for(const name of output.omitted){node.omitted.add(name);node.fields.delete(name);}
         for(const [name,member]of output.fields){node.omitted.delete(name);node.fields.set(name,member);}
         for(const location of output.history)retain(context,scope,location.pointer);
@@ -487,6 +509,9 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
         Object.assign(result,{namespaces:new Set([context.root]),nativeKind:'schema'});schemas.set(identity,result);
         if(!projection&&!subject)bindFrame(context,scope,result);
         schemaJobs.push(async()=>{
+        const binary=binaryOutput(context,scope,use,path);
+        if(binary?.omitted.has('contentSchema'))node.omitted.add('contentSchema');
+        for(const fact of binary?.unapplied??[])inactiveContent.push({context,application:scope,...fact});
         if(modernFamily(scope.family)&&typeof raw?.$id==='string')node.fields.set('$id',value(scope.base,source(context,scope,scope.pointer+'/$id')));
         if(subject&&scope.family==='2.0'){
             wrapperFields.set('allOf',array([migrationReferenceOccurrence(schema(context,scope,undefined,false,dispatchByScope.get(key(context,scope)),projection)),node]));
@@ -517,7 +542,8 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
         if(referenceOutput.retain)retain(context,scope);
         if(!referenceObject&&!modernFamily(target)){
             application(compileMigrationInactiveAnnotationsOutput(context,scope,target));
-            application(compileMigrationContentOutput(context,scope,target));
+            const content=compileMigrationContentOutput(context,scope,target);application(content);
+            if(!projection)inactiveContent.push(...content?.unapplied??[]);
             const constant=compileMigrationConstantApplicatorsOutput(context,scope,target,{independent:scope=>independent(context,scope),projected:projection!==undefined,selected,schema:projectedSchema});
             application(constant);
             if(!projection&&!subject&&constant?.replacement?.context!=='whole')application(await compileMigrationFiniteDomainOutput(context,scope,target,captured?.resources??[],{schema:projectedSchema}));
@@ -528,7 +554,7 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
             if(selected('propertyNames')&&!node.omitted.has('propertyNames')&&original.children.has('propertyNames'))application(migrationPropertyNamesOutput(context,scope,target,issue,await domains(context).restriction(scope,captured?.resources??[])));
             if(selected('patternProperties')&&!node.omitted.has('patternProperties'))application(pattern(context).output(scope,target,reached=>projectedSchema(context,reached)));
             if(['if','then','else'].some(name=>selected(name)&&original.children.has(name)))application(compileMigrationConditionsOutput(context,scope,target,issue,{
-                independent:scope=>independent(context,scope),schema:projectedSchema,project,
+                independent:scope=>independent(context,scope),schema:projectedSchema,project,raw:binary?.representation,
             }));
             if(['dependentRequired','dependentSchemas'].some(name=>selected(name)&&original.children.has(name))){
                 const output=compileMigrationDependenciesOutput(context,scope,target,issue,{requirements:presence(context),schema:projectedSchema,project,selected});
@@ -629,7 +655,7 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
                 members:required.map(index=>capturedField(context,scope,scope.pointer+'/required/'+index))});
             else node.omitted.add('required');
         }
-        binaryEffects(node,context,scope,use,path);
+        binaryEffects(node,context,scope,binary);
         uriEffects(node,context,scope);
         const dispatcher=state?.dispatcher;
         if(dispatcher?.suppressed)node.omitted.add('discriminator');
@@ -732,9 +758,62 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
         const origins=chain.edges.map(edge=>source(context,context.scopeAs(edge.resource,edge.pointer,'parameter')!,edge.pointer+'/$ref'));
         return {...mapping([['$ref',{...migrationAddressOccurrence(target),origins}]],source(context,scope)),nativeKind:'request-body'};
     };
+    const parameterMembers=new Map<MigrationParameterOutput,MigrationParameterMembersOutput>();
+    const parameterReplacements:{context:ReferenceGraph;reference:GraphReference;fact:MigrationParameterOutput;members:readonly MigrationOutputOccurrence[]}[]=[];
+    const securityAliases=new Map<string,Captured>(),securityRequirements=new Map<string,Captured>();
+    const renderedParameter=(fact:MigrationParameterOutput):MigrationParameterMembersOutput=>{
+        const known=parameterMembers.get(fact);if(known)return known;
+        const media=fact.media&&fact.context.scopeAs(fact.media.resource,fact.media.pointer,'media');
+        const planned=media?native(fact.context,media):undefined;
+        const output=compileMigrationParameterMembers(fact,target,{schema:scope=>schemaUse(fact.context,scope,'request'),
+            ...(planned?.kind==='captured'||planned?.kind==='mapping'?{media:planned}:{})});
+        if(!output)throw new SourceError('migration.output.parameter','An original Parameter proof has no final member representation');
+        parameterMembers.set(fact,output);
+        for(const member of output.members){nativeCreated.set(member,{context:fact.context,scope:fact.scope,subject:'request'});if(member.kind==='captured'){applyNativeEffects(member as MutableCaptured);uriEffects(member as MutableCaptured,fact.context,fact.scope);}}
+        for(const field of [...output.history,...output.retired])retain(fact.context,fact.scope,field.pointer);
+        return output;
+    };
+    const parameterFact=(context:ReferenceGraph,scope:GraphScope):Readonly<{fact:MigrationParameterOutput;edges:readonly GraphReference[]}>|undefined=>{
+        const edges:GraphReference[]=[],seen=new Set<GraphScope>();let at=scope;
+        for(let depth=0;depth<128;depth++){
+            const fact=parameterFacts.get(key(context,at));if(fact)return {fact,edges};
+            if(seen.has(at))return;seen.add(at);
+            const edge=context.referenceAs(at.resource,at.pointer,'$ref','parameter');if(edge?.resolution!=='resolved')return;
+            edges.push(edge);const target=context.scopeAs(edge.targetResource!,edge.targetPointer!,'parameter');if(!target)return;at=target;
+        }
+    };
+    const parameterUses=(context:ReferenceGraph,scope:GraphScope):readonly MigrationOutputOccurrence[]=>{
+        const selected=parameterFact(context,scope);if(!selected)return [native(context,scope)];
+        const members=renderedParameter(selected.fact).members;
+        if(!selected.edges.length)return members;
+        for(const reference of selected.edges){
+            if(!parameterReplacements.some(record=>record.context===context&&record.reference===reference))parameterReplacements.push({context,reference,fact:selected.fact,members});
+            const owner=context.scopeAs(reference.resource,reference.pointer,'parameter')!,raw=context.docs.get(owner.resource)!.dataNode(owner.pointer)!;
+            const annotations=modernFamily(owner.family)?['summary','description'].filter(name=>raw.children.has(name)):[];
+            if(target==='3.0'&&annotations.length)issue(owner,'migration.reference.annotations','The target cannot retain these Reference Object annotation overrides','target-representation');
+            if(raw.children.size>1)retain(context,owner);
+        }
+        return members.map((member,index)=>({...mapping([['$ref',migrationAddressOccurrence(member)]],source(context,scope)),nativeKind:'parameter',
+            application:{identity:JSON.stringify(['parameter-reference-members',context.root,scope.resource,scope.pointer,index])}}));
+    };
+    const mediaEnvelopes=new Map<GraphScope,MigrationMediaEnvelopeOutput>(),mediaDeclarations:MigrationMediaEnvelopeOutput[]=[];
     const native=(context:ReferenceGraph,scope:GraphScope,responseMedia?:readonly string[],subject?:Subject,use?:MigrationMediaOccurrence,applicationPath:readonly BinaryStep[]=[]):MigrationOutputOccurrence=>{
+        const actual=use?.chain.includes(scope)?use:mediaByUse.get(scope);
+        if(scope.kind==='media'&&target!=='3.2'&&actual&&actual.chain.length>1){
+            const known=mediaEnvelopes.get(actual.use);if(known)return known.occurrence;
+            const output=compileMigrationMediaEnvelope(context,actual,{native:(terminal,use)=>nativeCaptured(context,terminal,responseMedia,subject,use,applicationPath) as Extract<MigrationOutputOccurrence,{kind:'captured'|'mapping'}>});
+            mediaEnvelopes.set(actual.use,output);nativeCreated.set(output.occurrence,{context,scope:actual.definition,subject,use:actual,path:applicationPath});
+            for(const field of output.history)retain(context,context.scopeAs(field.source.resource,field.source.pointer,'media')!,field.source.pointer);
+            return output.occurrence;
+        }
+        return nativeCaptured(context,scope,responseMedia,subject,use,applicationPath);
+    };
+    const nativeCaptured=(context:ReferenceGraph,scope:GraphScope,responseMedia?:readonly string[],subject?:Subject,use?:MigrationMediaOccurrence,applicationPath:readonly BinaryStep[]=[]):MigrationOutputOccurrence=>{
         if(!use?.chain.includes(scope)){const selected=mediaByUse.get(scope);if(selected){use=selected;applicationPath=[];}}
         if(scope.kind==='schema')return schemaUse(context,scope,subject,use,applicationPath);
+        if(scope.kind==='security'){const selected=securityAliases.get(key(context,scope));if(selected)return selected;}
+        if(scope.kind==='security-requirement'){const selected=securityRequirements.get(key(context,scope));if(selected)return selected;}
+        if(scope.kind==='parameter'&&parameterFact(context,scope))return parameterUses(context,scope)[0];
         if(['request-body','parameter'].includes(scope.kind))subject='request';
         else if(scope.kind==='response')subject='response';
         else if(scope.kind==='header'&&subject===undefined)subject='response';
@@ -744,12 +823,18 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
         const directedNative=['discriminator','discriminator-map'].includes(scope.kind)||subject!==undefined&&directionalHeaders[subject].has(key(context,scope))||['schema','itemSchema'].some(name=>{
             const child=context.scopeAs(scope.resource,scope.pointer+'/'+name,'schema');return child&&subject!==undefined&&directedSubjects[subject].has(key(context,child));
         });
-        const mediaPrograms=scope.kind==='media'&&use?[use.schema&&binarySelection(context,use)?.keys.get(binaryApplication(context,use.schema,[])),use.itemSchema&&binarySelection(context,use)?.keys.get(binaryApplication(context,use.itemSchema,['item']))]:[];
-        const mediaProgram=mediaPrograms.some(Boolean)?JSON.stringify(mediaPrograms):undefined;
+        const schemaPrograms=use?[...['schema','itemSchema'].map(name=>{
+            const child=context.scopeAs(scope.resource,scope.pointer+'/'+name,'schema');return child&&binarySelection(context,use)?.keys.get(binaryApplication(context,child,name==='itemSchema'?['item']:[]));
+        }),...(scope.kind==='media'?[mediaPrograms.get(use.use)]:[])]:[];
+        const mediaProgram=schemaPrograms.some(Boolean)?JSON.stringify(schemaPrograms):undefined;
         const identity=memberKey(context,scope,media)+(subject&&directedNative?'|'+subject:'')+(mediaProgram?'|'+mediaProgram:''),reusable=referenceKinds.has(scope.kind)||['root','operation'].includes(scope.kind),known=reusable?nodes.get(identity):undefined;if(known)return known;
         const node=mutable(context,scope);if(reusable)nodes.set(identity,node);nativeCreated.set(node,{context,scope,subject,use,path:applicationPath});
         const doc=context.docs.get(scope.resource)!,original=doc.dataNode(scope.pointer)!,raw=original.value,referenceObject=context.referenceObject(raw,scope);
         applyNativeEffects(node);
+        if(scope.kind==='components'){
+            if(target!=='3.2')node.omitted.add('mediaTypes');
+            if(target==='3.0')node.omitted.add('pathItems');
+        }
         const bodyOutput=migrationOperationBodyOutput(context,scope,target,bodyApplicability.get(key(context,scope))??[],issue);
         if(bodyOutput){node.omitted.add(bodyOutput.omitted);retain(context,scope,bodyOutput.history.pointer);ignoredBodies.push(bodyOutput);}
         const example=examplesByScope.get(key(context,scope));
@@ -793,6 +878,14 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
                 at.fields.set(name,member);nativeChildren.add(member);
             }
         };
+        if(scope.kind==='parameter-array'&&scope.family!=='2.0'){
+            const members=[...original.children.keys()].flatMap(name=>{
+                const member=context.scopeAs(scope.resource,scope.pointer+'/'+escape(name),'parameter');
+                if(!member)throw new SourceError('migration.output.parameter','An original Parameter array member has no captured native scope');
+                return parameterUses(context,member);
+            });
+            (node as {members?:readonly MigrationOutputOccurrence[]}).members=members;return node;
+        }
         const arrayFact=parameterArrays.get(key(context,scope));
         if(arrayFact){
             const members=arrayFact.members.filter(parameter=>!['body','formData'].includes(parameter.location??'')).map(parameter=>{
@@ -887,8 +980,17 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
         uriEffects(node,context,scope);
         return node;
     };
-    const newer=compileMigrationNewerOutput(newerFacts,{schema:(context,scope)=>schema(context,scope),native:(context,scope)=>native(context,scope)});
+    const newer=compileMigrationNewerOutput({...newerFacts,pathItems:[]},{schema:(context,scope,use)=>schemaUse(context,scope,use?.context.kind==='response'?'response':use?'request':undefined,use),native:(context,scope,use)=>native(context,scope,undefined,undefined,use)});
     for(const effect of newer.effects){const id=key(effect.context,effect.scope),effects=nativeEffects.get(id)??[];effects.push(effect);nativeEffects.set(id,effects);}
+    const securityBindings=compileMigrationSecurityBindings(contexts,[...new Set(contexts.flatMap(context=>[...context.entryScopes()].map(scope=>scope.family)))],target as '3.0'|'3.1'|'3.2',{
+        reservedNames:captured?.securityNames,
+        reserveName:(context,scope,label,identity,reserved)=>{const stem='_migrated_'+label+'_'+digest(identity);let name=stem,index=0;while(reserved.has(name))name=stem+'_'+(++index);return name;},
+        native:(context,scope)=>native(context,scope) as Captured,
+    });
+    for(const alias of securityBindings.aliases){securityAliases.set(key(alias.context,alias.scope),alias.occurrence);nativeCreated.set(alias.occurrence,{context:alias.context,scope:alias.scope});}
+    for(const requirement of securityBindings.requirements)securityRequirements.set(key(requirement.context,requirement.scope),requirement.occurrence);
+    for(const item of securityBindings.history)retain(item.context,item.context.scope(item.source.resource,item.source.pointer),item.source.pointer);
+    const newerPathItems=compileMigrationNewerOutput({...newerFacts,native:[],xml:[],discriminators:[],media:[]},{schema:(context,scope,use)=>schemaUse(context,scope,use?.context.kind==='response'?'response':use?'request':undefined,use),native:(context,scope,use)=>native(context,scope,undefined,undefined,use)}).pathItems;
     for(const fact of nativeRoots){
         const {context,scope}=fact,node=native(context,scope) as MutableCaptured;
         if(scope.family!=='2.0'){
@@ -923,6 +1025,8 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
         node.fields.set('servers',value(fact.servers!));node.fields.set('openapi',value(declaredVersion));
         roots.push({source:context.docs.get(scope.resource)!,occurrence:node});physical.set(scope.resource,node);
     }
+    const independentHeaders:MigrationOutputOccurrence[]=[];
+    for(const context of contexts)for(const scope of migrationObjectMetadataScopes(context))if(scope.kind==='header')independentHeaders.push(native(context,scope));
     for(const node of new Set([...nativeCreated.keys()].filter((node):node is MutableCaptured=>node.kind==='captured'&&node.context!==undefined&&node.scope!==undefined)))applyNativeEffects(node);
     for(const item of newer.history){const owner=item.context.scope(item.source.resource,item.source.pointer);retain(item.context,owner,item.source.pointer);}
     for(const output of encodingOutputs)for(const location of output.history)retain(output.context,output.scope,location.pointer);
@@ -987,6 +1091,22 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
         if(!fields)throw new SourceError('migration.output.container','A native reusable namespace is not a mapping');
         return fields;
     };
+    for(const definition of securityBindings.definitions){
+        const fields=nativeNamespace(definition.context,'securitySchemes');if(!fields)throw new SourceError('migration.output.security','A captured security binding has no final entry namespace');
+        fields.set(definition.name,definition.occurrence);
+    }
+    if(target!=='3.2')for(const context of contexts)for(const scope of context.entryScopes())if(scope.kind==='media'&&/^\/components\/mediaTypes\/[^/]+$/.test(scope.pointer)&&!inventory.get(context)!.some(use=>use.chain.includes(scope))){
+        const output=compileMigrationMediaEnvelope(context,{inactive:true,definition:scope},{native:terminal=>nativeCaptured(context,terminal) as Extract<MigrationOutputOccurrence,{kind:'captured'|'mapping'}>});
+        mediaDeclarations.push(output);
+        for(const field of output.history)retain(context,context.scopeAs(field.source.resource,field.source.pointer,'media')!,field.source.pointer);
+        const fields=nativeNamespace(context,'responses');if(!fields)throw new SourceError('migration.output.media','A reusable Media Type has no final Response content namespace');
+        const stem='_migrated_media_'+digest(scopeIdentity(scope));let name=stem,index=0;while(fields.has(name))name=stem+'_'+(++index);
+        fields.set(name,mapping([['description',value('')],['content',mapping([['application/octet-stream',output.occurrence]])]]));
+    }
+    for(const holder of newerPathItems){
+        const fields=nativeNamespace(holder.context,'callbacks');if(!fields)throw new SourceError('migration.output.path-item','A reusable Path Item has no final Callback namespace');
+        const stem='_migrated_path_item_'+digest(scopeIdentity(holder.scope));let name=stem,index=0;while(fields.has(name))name=stem+'_'+(++index);fields.set(name,holder.callback);
+    }
     const contained=new Set<MigrationOutputOccurrence>();
     const collect=(node:MigrationOutputOccurrence)=>{
         const fields=node.kind==='captured'?node.members??[...node.fields??[]].filter(([name])=>!node.omitted?.has(name)).map(([,child])=>child):node.kind==='mapping'?[...node.fields.values()]:node.kind==='array'?node.members:[];
@@ -1023,7 +1143,7 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
     for(const [resource,doc]of resources)if(!physical.has(resource))roots.push({source:doc,occurrence:capturedMigrationOccurrence(doc,'',{opaque:true})});
     const references=new Map<MigrationOutputOccurrence,MigrationOutputOccurrence>();
     const referenceUse=(target:MigrationOutputOccurrence)=>{let use=references.get(target);if(!use){use=migrationReferenceOccurrence(target);references.set(target,use);}return {...use};};
-    const placements=new Map<MigrationOutputOccurrence,{parent:MigrationOutputOccurrence;name:string;path:string}>();
+    const placements=new Set<MigrationOutputOccurrence>();
     const replaceMember=(parent:MigrationOutputOccurrence,name:string,member:MigrationOutputOccurrence)=>{
         if(parent.kind==='mapping')(parent.fields as Map<string,MigrationOutputOccurrence>).set(name,member);
         else if(parent.kind==='array')(parent.members as MigrationOutputOccurrence[])[Number(name)]=member;
@@ -1041,11 +1161,12 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
         // equivalent inline use. This order changes no output source order.
         fields.sort(([a],[b])=>Number(b==='components')-Number(a==='components'));
         for(const [name,member]of fields){
-            const at=path+'/'+escape(name),old=placements.get(member);
-            if(old){replaceMember(parent,name,referenceUse(member));continue;}
-            placements.set(member,{parent,name,path:at});selectMembers(member,at);
+            const at=path+'/'+escape(name);
+            if(placements.has(member)){replaceMember(parent,name,referenceUse(member));continue;}
+            placements.add(member);selectMembers(member,at);
         }
     };
+    for(const root of roots)placements.add(root.occurrence);
     for(const root of [...frameRoots,...roots.filter(root=>!frameRoots.includes(root))])selectMembers(root.occurrence,'');
     const inline=new Set<MigrationOutputOccurrence>(),pending:MigrationOutputOccurrence[]=[],seen=new Set<MigrationOutputOccurrence>();
     const walk=(occurrence:MigrationOutputOccurrence)=>{
@@ -1060,8 +1181,26 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
         }
     };
     for(const root of roots)walk(root.occurrence);
+    for(const output of parameterMembers.values())pending.push(...output.members);
+    pending.push(...independentHeaders);
+    // An addressed native child keeps its real containing declaration. For
+    // example an operationRef cannot turn a Path Item method into a $ref.
+    // Discover the existing reference closure before choosing detached roots.
+    const referencedMembers=new Set<MigrationOutputOccurrence>(),discovered=new Set<MigrationOutputOccurrence>();
     for(let index=0;index<pending.length;index++){
-        const target=pending[index];if(inline.has(target)||seen.has(target))continue;seen.add(target);
+        const work=[pending[index]];
+        while(work.length){
+            const node=work.pop()!;if(discovered.has(node))continue;discovered.add(node);
+            if(discovered.size>400000)throw new SourceError('limit.migration.output','Final conversion placement exceeds its bounded work');
+            if(node.kind==='reference'||node.kind==='address'){pending.push(node.target);continue;}
+            if(node.kind==='captured')for(const name of node.names?.values()??[])if(typeof name!=='string')pending.push(name.target);
+            const members=node.kind==='mapping'?[...node.fields.values()]:node.kind==='array'?node.members:
+                node.kind==='captured'?node.members??[...node.fields??[]].filter(([name])=>!node.omitted?.has(name)).map(([,member])=>member):[];
+            for(const member of members){referencedMembers.add(member);work.push(member);}
+        }
+    }
+    for(let index=0;index<pending.length;index++){
+        const target=pending[index];if(inline.has(target)||seen.has(target)||referencedMembers.has(target))continue;seen.add(target);placements.add(target);
         if(target.nativeKind==='schema'){
             // An assertion variant is addressable without inventing another
             // implicit discriminator model in the authored component table.
@@ -1154,7 +1293,31 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
             return scope&&selectedScopes.get(context)!.has(scope)&&programIdentity(context,scope)===program?[{...view,context,scope}]:[];
         });
     });
-    return Object.freeze({...emitted,paths,identifiers,roots:Object.freeze(roots),schemaResources:Object.freeze(schemaResources),createdResources:generated,ignoredBodies:Object.freeze(ignoredBodies),inactiveEncodings:Object.freeze(encodingOutputs.flatMap(output=>output.inactiveResponse?[output.inactiveResponse]:[])),
+    const parameterGroups=[...parameterMembers].map(([fact,output])=>({context:fact.context,scope:fact.scope,outputs:output.members.map(member=>emitted.location(member))}));
+    for(const record of parameterReplacements){
+        const scope=record.context.referenceOwner(record.reference)!;
+        if(!parameterGroups.some(group=>group.context===record.context&&group.scope===scope))parameterGroups.push({context:record.context,scope,outputs:record.members.map(member=>emitted.location(member))});
+    }
+    const connectionSubstitutions:MigrationConnectionSubstitution[]=[
+        ...[...mediaEnvelopes.values()].flatMap(output=>output.inlinedReferences.map(record=>({kind:'media-envelope' as const,context:record.context,reference:record.reference,occurrence:record.occurrence,outputs:[emitted.location(output.occurrence)]}))),
+        ...mediaDeclarations.flatMap(output=>output.declarationReferences.map(record=>({kind:'media-declaration' as const,context:record.context,reference:record.reference,declaration:record.declaration,chain:record.chain,outputs:[emitted.location(output.occurrence)]}))),
+        ...parameterReplacements.map(record=>({kind:'parameter-serialization' as const,context:record.context,reference:record.reference,fact:record.fact,outputs:record.members.map(member=>emitted.location(member))})),
+        ...[...parameterMembers].flatMap(([fact,output])=>{
+            const outputs=output.members.map(member=>emitted.location(member)),records:MigrationConnectionSubstitution[]=[];
+            const reference=fact.schema&&fact.context.referenceAs(fact.schema.resource,fact.schema.pointer,'$ref','schema');
+            if(reference?.resolution==='resolved')records.push({kind:'parameter-application',context:fact.context,reference,fact,outputs});
+            for(const media of mediaByOwner.get(key(fact.context,fact.scope))??[])for(const scope of media.chain.slice(0,-1)){
+                const reference=fact.context.referenceAs(scope.resource,scope.pointer,'$ref','media');
+                if(reference?.resolution==='resolved')records.push({kind:'parameter-application',context:fact.context,reference,fact,occurrence:media,outputs});
+            }
+            return records;
+        }),
+        ...securityBindings.aliases.flatMap(alias=>{
+            const delivered=[...(inline.has(alias.occurrence)?[alias.occurrence]:[]),...securityBindings.definitions.filter(definition=>definition.context===alias.context&&definition.sourceScope===alias.scope).map(definition=>definition.occurrence)];
+            return delivered.length?alias.inlinedReferences.map(record=>({kind:'security-definition' as const,...record,outputs:delivered.map(occurrence=>emitted.location(occurrence))})):[];
+        }),
+    ];
+    return Object.freeze({...emitted,paths,identifiers,roots:Object.freeze(roots),schemaResources:Object.freeze(schemaResources),createdResources:generated,ignoredBodies:Object.freeze(ignoredBodies),inactiveEncodings:Object.freeze(encodingOutputs.flatMap(output=>output.inactiveResponse?[output.inactiveResponse]:[])),connectionSubstitutions:Object.freeze(connectionSubstitutions),inactiveContent:Object.freeze(inactiveContent),parameterGroups:Object.freeze(parameterGroups),
         referenceKind:(context:ReferenceGraph,reference:GraphReference)=>{
             if(reference.kind!=='parameter'||reference.resolution!=='resolved')return reference.kind;
             const target=context.scopeAs(reference.targetResource!,reference.targetPointer!,'parameter');

@@ -189,12 +189,32 @@ test('environment alias reservation avoids adopting unrelated settings',async()=
 test('component allocation also reserves unchanged security bindings in other captured entries',async()=>{
  const input=fixture('json','3.1.2'),value=JSON.parse(input.resources[0].text);
  const stem=Object.keys(value.components.securitySchemes).find(name=>name.startsWith('_migrated_security_binding_'));
- const name=stem+'_1',other='file:///captured/other.json';
+ const first=await planMigration(input);assert.equal(first.complete,true,JSON.stringify(first.problems));
+ const proposed=first.configurationBindings.find(binding=>binding.root===input.root&&binding.before==='./security.json#/Alias');
+ assert(proposed);assert.notEqual(proposed.after,stem);
+ const name=proposed.after,other='file:///captured/other.json';
  input.resources.push({id:other,generation:0,text:JSON.stringify({openapi:'3.2.1',info:{title:'Other',version:'1'},paths:{},
   components:{securitySchemes:{[name]:{type:'apiKey',in:'header',name:'X-Other'}}},security:[{[name]:[]}]})});
+ const before=input.resources.map(source=>source.text),configuration=input.configuration.text;
  const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
- assert(review.configurationBindings.some(binding=>binding.before==='./security.json#/Alias'&&binding.after===stem+'_2'));
- assert.equal(new SourceDocument(review.manifestText,'file:///cold/busyapi.yaml').dataNode('/environments/manual/authentication/schemes/'+escaped(name)),undefined);
+ const binding=review.configurationBindings.find(binding=>binding.root===input.root&&binding.before==='./security.json#/Alias');
+ assert(binding);assert.notEqual(binding.after,stem);assert.notEqual(binding.after,name);
+ const cold=reopen(review),after=security(cold),source=new SourceDocument(before[0],input.root);
+ assert.equal(analyse(cold).status,'complete');
+ assert.equal(after.graph.docs.get(cold.root).dataJson('/components/securitySchemes/'+escaped(stem)),source.dataJson('/components/securitySchemes/'+escaped(stem)));
+ assert.equal(after.plan.schemes[binding.after].type,'oauth2');
+ assert.equal(after.plan.schemes[binding.after].flows.clientCredentials.tokenUrl,'https://auth.invalid/token');
+ const delivered=review.outputs.find(output=>output.id===review.changes.find(change=>change.resource===other).destination);
+ const otherRoot=new URL(delivered.path,'file:///cold/security/').href,selected={...cold,root:otherRoot},graph=createGraph(selected).graph;
+ assert.equal(analyse(selected).status,'complete');
+ const reference=graph.entryReferences().find(reference=>reference.connection==='security'&&reference.resource===otherRoot&&reference.pointer==='/security/0'&&reference.keyword===name);
+ assert.equal(reference.resolution,'resolved');
+ const otherSource=new SourceDocument(input.resources.find(source=>source.id===other).text,other);
+ assert.equal(graph.docs.get(reference.targetResource).dataJson(reference.targetPointer),otherSource.dataJson('/components/securitySchemes/'+escaped(name)));
+ const config=new SourceDocument(review.manifestText,'file:///cold/busyapi.yaml'),schemes='/environments/manual/authentication/schemes/';
+ assert.equal(config.dataNode(schemes+escaped(name)),undefined);assert.equal(config.dataNode(schemes+escaped(stem)),undefined);
+ assert.equal(config.dataNode(schemes+escaped(binding.after)+'/secretRef').value,secret);
+ assert.deepEqual(input.resources.map(source=>source.text),before);assert.equal(input.configuration.text,configuration);
 });
 for(const target of ['3.1.2','3.0.4','2.0'])test(`${target} a generated component cannot hijack another URI key`,async()=>{
  const input=fixture('json',target),value=JSON.parse(input.resources[0].text);

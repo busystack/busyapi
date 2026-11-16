@@ -51,6 +51,10 @@ export function planNewerObjects(graphs:readonly ReferenceGraph[],families:reado
  let work=0;
  for(const graph of graphs){
   const scopes=[...graph.entryScopes()];
+  const defaultMappings=new Map<GraphScope,GraphReference>();
+  for(const reference of graph.entryReferences())if(reference.connection==='discriminator'&&reference.keyword==='defaultMapping'){
+   const owner=graph.referenceOwner(reference);if(owner)defaultMappings.set(owner,reference);
+  }
   for(const scope of scopes){
    if(!families.includes(scope.family))continue;
    if(target==='3.0'&&scope.kind==='path-item'&&/^\/components\/pathItems\/[^/]+$/.test(scope.pointer))
@@ -119,7 +123,7 @@ export function planNewerObjects(graphs:readonly ReferenceGraph[],families:reado
       }
      }
      if(names){
-      const reference=graph.referenceAs(scope.resource,scope.pointer,'defaultMapping','schema');
+      const reference=defaultMappings.get(scope);
       const explicitNames=names.filter(name=>!Object.hasOwn(value.mapping??{},name)&&!graph.docs.get(graph.root)!.dataNode('/components/schemas/'+escape(name)));
       discriminators.push(Object.freeze({context:graph,scope,fallback:field(scope,'defaultMapping'),reference,
        target:reference?.resolution==='resolved'?graph.scopeAs(reference.targetResource!,reference.targetPointer!,'schema'):undefined,names,explicitNames:Object.freeze(explicitNames)}));
@@ -401,21 +405,4 @@ export function migrateNewerObjects(graphs:readonly ReferenceGraph[],sources:Map
    }
   }
  }
-}
-
-/** 3.0 has referenceable Path Items but no components.pathItems map. An
- * unused standard Callback holder keeps each Path Item typed and addressable;
- * no callback is added to an Operation and no route is synthesized. */
-export function relocatePathItemComponents(graphs:readonly ReferenceGraph[],sources:Map<string,SourcePlan>,
- families:readonly string[],target:string,owners:MigrationSchemaOwners):void {
- if(target!=='3.0')return;
- for(const scope of migrationScopes(graphs))if(scope.kind==='path-item'&&families.includes(scope.family)&&
-  /^\/components\/pathItems\/[^/]+$/.test(scope.pointer)){
-  const source=sources.get(scope.resource)!,pointer=source.current(scope.pointer);if(pointer===undefined||!source.doc.dataNode(pointer))continue;
-  const destination=owners.allocate(source,'/components/callbacks','path_item',JSON.stringify([scope.resource,scope.pointer]));
-  owners.admit(source,4);source.set(destination.pointer,{});source.move(pointer,destination.pointer+'/{$url}');
-  source.presentationChanges.push(destination.pointer);
- }
- for(const [resource,source]of sources)if(graphs.some(graph=>families.includes(graph.specifications.get(resource)?.family??''))&&
-  source.doc.dataNode('/components/pathItems')?.children.size===0)source.remove('/components/pathItems');
 }

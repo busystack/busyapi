@@ -251,7 +251,7 @@ export function compileMigrationConstantApplicatorsOutput(context:ReferenceGraph
             proof:Object.freeze({kind:plan.constant===undefined?'logical-choice':'constant-applicator',keyword:application.keyword,
                 constant:plan.constant,whole:plan.whole,selected:application.selected,equivalent:application.equivalent,truth:application.truth,contextual:plan.contextual})}));
         if(application.selected.length)conjunctions.push(Object.freeze({kind:'mapping',fields:new Map([['allOf',Object.freeze({kind:'array',
-            members:Object.freeze(application.selected.map(child=>callbacks.schema(context,child)))}) as MigrationOutputOccurrence]])}));
+            members:application.selected.map(child=>callbacks.schema(context,child))}) as MigrationOutputOccurrence]])}));
     }
     if(plan.constant===false)for(const [name,assertion]of Object.entries(restrictedBooleanSchema(false,target))){
         fields.set(name,migrationValueOccurrence(assertion));omitted.delete(name);

@@ -317,7 +317,7 @@ export type MigrationMediaExamplesOutput=Readonly<{
 }>;
 
 export function compileMigrationMediaExamples(context:ReferenceGraph,owners:readonly MigrationMediaExampleOwner[],issue:MigrationIssue,
-    callbacks:Omit<MediaProofCallbacks,'capture'|'example'>&Readonly<{example:(context:ReferenceGraph,scope:GraphScope)=>MigrationOutputOccurrence;schema:(context:ReferenceGraph,scope:GraphScope,projection?:SchemaExampleOverride)=>MigrationOutputOccurrence}>):readonly MigrationMediaExamplesOutput[] {
+    callbacks:Omit<MediaProofCallbacks,'capture'|'example'>&Readonly<{example:(context:ReferenceGraph,scope:GraphScope)=>MigrationOutputOccurrence;schema:(context:ReferenceGraph,scope:GraphScope,projection?:SchemaExampleOverride,use?:MigrationMediaOccurrence)=>MigrationOutputOccurrence}>):readonly MigrationMediaExamplesOutput[] {
     let work=0,bytes=0;
     const charge=(size=0)=>{if(++work>50000||(bytes+=size)>128*1024*1024)throw new SourceError('limit.migration.examples','Example equivalence exceeds 50000 states or 128 MiB of literal proof work');};
     const input=owners.map(owner=>({scope:owner.scope,media:owner.media.map(({occurrence,planned})=>({scope:occurrence.definition,mediaType:occurrence.mediaType,planned,schema:occurrence.schema,occurrence}))}));
@@ -327,7 +327,7 @@ export function compileMigrationMediaExamples(context:ReferenceGraph,owners:read
         let common:MigrationOutputOccurrence|undefined;
         for(const selection of plan.media){
             const original=selection.input.schema,override=selection.override&&original?Object.freeze({identity:JSON.stringify(['body-example-override',context.root,original.resource,original.pointer]),omitBodyExamples:true as const}):undefined;
-            let schema=original?callbacks.schema(context,original,override):undefined,example:MigrationOutputOccurrence|undefined;
+            let schema=original?callbacks.schema(context,original,override,selection.input.occurrence):undefined,example:MigrationOutputOccurrence|undefined;
             if(plan.valid&&selection.rendered){
                 const value=selection.rendered;
                 example=plan.scope.kind==='request-body'&&common?common:Object.freeze({...value.occurrence});

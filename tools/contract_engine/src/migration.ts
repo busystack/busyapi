@@ -14,8 +14,8 @@ import {migrationPayloads} from './migration_payloads';
 import {planSwaggerUpgrade} from './migration_swagger';
 import {compileMigrationOutput} from './migration_output';
 import {downgradeSwagger} from './migration_downgrade';
-import {migrateNewerObjects,relocatePathItemComponents} from './migration_newer_objects';
-import {materializeMediaReferences,relocateMediaComponents,migrationMediaTypes} from './migration_media_objects';
+import {migrateNewerObjects} from './migration_newer_objects';
+import {materializeMediaReferences} from './migration_media_objects';
 import {checkReusableSwaggerTargets} from './migration_reusable_targets';
 import {planMigrationExampleVersions} from './migration_example_versions';
 import {inactiveMigrationHeader} from './migration_media_schema';
@@ -31,7 +31,7 @@ import {migrateBinarySchemas} from './migration_binary';
 import {specializeBinarySchemaUses} from './migration_binary_uses';
 import {checkOperationTarget,checkRequestBodyTarget,migrateOperationBodies} from './migration_operation';
 import {migrationBodyApplicability} from './migration_operation_contexts';
-import {checkSecurityRequirementTarget,migrateSecurityBindings,migrationSecurityUriSpellings} from './migration_security';
+import {checkSecurityRequirementTarget,migrationSecurityUriSpellings} from './migration_security';
 import {migrationDocumentContexts,migrationScopes,migrationReferences,migrationReferenceUses,proveMigrationConnections,type DocumentContext} from './migration_documents';
 import {migrationBatches,entryMigrationRoutes,type MigrationBatch} from './migration_routes';
 import {MigrationAccess} from './migration_access';
@@ -169,7 +169,7 @@ export async function planMigration(input:MigrationInput) {
     const initialContexts=migrationDocumentContexts(input,initial,issue,true,'ordinary');
     let semanticOrigins:MigrationSemanticOrigins|undefined;
     let directOccurrencePublication=false;
-    const compiledNamespaces=new Set(target.family==='2.0'?[]:initialContexts.filter(context=>context.graph.family==='2.0'||context.graph.family==='3.0'&&modernFamily(target.family)||modernFamily(context.graph.family)&&target.family==='3.2').map(context=>context.graph.root));
+    const compiledNamespaces=new Set(target.family==='2.0'?[]:initialContexts.map(context=>context.graph.root));
     await validate(resources,input.root,'source',input.exampleResources,initialContexts);
     if(!problems.length)try{checkReusableSwaggerTargets(initialContexts.map(context=>context.graph),target.family,issue);}
     catch(error){refused(error,{resource:input.root,pointer:''});}
@@ -390,11 +390,10 @@ export async function planMigration(input:MigrationInput) {
             // in another entry, even when that name has no settings yet.
             for(const context of contexts)for(const reference of context.graph.entryReferences())
                 if(reference.connection==='security')configuredNames.add(reference.value);
-            if(after!=='2.0')retainNativeCopies(migrateSecurityBindings(contexts.map(context=>context.graph),sources,stage.sources,after,owners,configuredNames));
             if(problems.length)break;
             const securityPlan=after==='2.0'?planSwaggerSecurity(contexts.map(context=>context.graph),sources,stage.sources,owners,issue,configuredNames):undefined;
             if(problems.length)break;
-            const capturedMediaContexts=contexts.map(context=>context.graph),capturedMediaTypes=['3.0','3.1'].includes(after)?migrationMediaTypes(capturedMediaContexts):new Map<string,ReadonlySet<string>>();
+            const capturedMediaContexts=contexts.map(context=>context.graph);
             if(materializeMediaReferences(capturedMediaContexts,sources,stage.sources,after,owners,issue)){
                 const mediaInput=preparationInput(),mediaGraph=createGraph(mediaInput);
                 contexts=migrationDocumentContexts(mediaInput,mediaGraph,issue);graph=mediaGraph.graph;
@@ -518,7 +517,6 @@ export async function planMigration(input:MigrationInput) {
                 }
                 emitMigrationFields(fields,sources,owners,securityPlan.sequences);
             }
-            relocatePathItemComponents(contexts.map(context=>context.graph),sources,stage.sources,after,owners);
             // Named projections and neutral envelopes can introduce static
             // schema/Header/Example edges before their reusable parents move.
             // Capture those graph edges while the old targets still resolve,
@@ -528,7 +526,6 @@ export async function planMigration(input:MigrationInput) {
                 return migrationDocumentContexts(capture,prepared,issue,true);
             })():undefined;
             if(mediaReferences)captureMigrationOwnerReferences(mediaReferences,sources);
-            relocateMediaComponents(contexts.map(context=>context.graph),sources,stage.sources,after,owners,capturedMediaContexts,capturedMediaTypes);
             if(mediaReferences){
                 const capture=preparationInput(),prepared=createGraph(capture);
                 const delivered=migrationDocumentContexts(capture,prepared,issue,true);
@@ -781,8 +778,10 @@ export async function planMigration(input:MigrationInput) {
             }
             const ownerGraph=independentOwners.size?createGraph({...input,root:output,resources:outputResources,
                 occurrences:[...independentOwners.values()]}).graph:targetGraph;
+            const representedParameters=new Map(occurrenceOutput?.parameterGroups.filter(group=>group.context===context.graph).map(group=>[group.scope,group.outputs]));
+            const mappedParameter=(location:SourceLocation,scope:GraphScope)=>scope.kind==='parameter'&&location.resource===scope.resource&&location.pointer===scope.pointer&&representedParameters.has(scope)?representedParameters.get(scope)!:mapped(location,scope);
             const operationPairs=migrationOperationPairs(context.graph,targetGraph,mapped,issue);
-            const parameterProfiles=await proveMigrationParameterSerialization(context.graph,ownerGraph,mapped,issue,input.exampleResources,outputExampleResources);
+            const parameterProfiles=await proveMigrationParameterSerialization(context.graph,ownerGraph,mappedParameter,issue,input.exampleResources,outputExampleResources);
             for(const change of parameterProfiles.changes){
                 if(parameterChanges.size>=4096)throw new SourceError('limit.migration.parameters','Parameter review exceeds 4096 captured occurrences');
                 parameterChanges.set(JSON.stringify(change),change);
@@ -795,9 +794,9 @@ export async function planMigration(input:MigrationInput) {
                 issue(before.source,'migration.invariant.request','The captured operation changed effective URLs, serialization, authentication, request media or responses','implementation');
             proveMigrationPositionalEncoding(context.graph,ownerGraph,mapped,issue);
             proveMigrationOperationMedia(context.graph,ownerGraph,mapped,issue);
-            proveMigrationObjectMetadata(context.graph,ownerGraph,mapped,issue,parameterProfiles);
+            proveMigrationObjectMetadata(context.graph,ownerGraph,mappedParameter,issue,parameterProfiles);
             serverContexts.push({source:context.graph,target:targetGraph,pairs:operationPairs,parameters:parameterProfiles,targetEntryName:root===input.root?'migrated':'resource_'+digest(root).slice(0,24)});
-            proveMigrationConnections(context.graph,ownerGraph,mapped,issue,compiledNamespaces.has(root),occurrenceOutput&&compiledNamespaces.has(root)?{family:target.family,kind:reference=>occurrenceOutput!.referenceKind(context.graph,reference),ignoredBodies:occurrenceOutput.ignoredBodies.map(output=>output.proof),inactiveEncodings:occurrenceOutput.inactiveEncodings}:undefined);
+            proveMigrationConnections(context.graph,ownerGraph,mapped,issue,compiledNamespaces.has(root),occurrenceOutput&&compiledNamespaces.has(root)?{family:target.family,kind:reference=>occurrenceOutput!.referenceKind(context.graph,reference),ignoredBodies:occurrenceOutput.ignoredBodies.map(output=>output.proof),inactiveEncodings:occurrenceOutput.inactiveEncodings,substitutions:occurrenceOutput.connectionSubstitutions,inactiveContent:occurrenceOutput.inactiveContent}:undefined);
             if(modernFamily(target.family))proveMigrationSchemaResources(context.graph,targetGraph,mapped,issue);
             const alternatives=migrationSecurityAlternativeProjection(context.graph,targetGraph,input.resources,mapped);
             alternativeBounds.push(...alternatives.bounds);

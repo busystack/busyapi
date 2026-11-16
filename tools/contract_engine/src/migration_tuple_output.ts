@@ -21,7 +21,7 @@ export function compileMigrationTupleOutput(fact:MigrationTuple,
     const origin=(pointer:string)=>({document,pointer,context,scope});
     const mapping=(fields:Iterable<readonly [string,MigrationOutputOccurrence]>):MigrationOutputOccurrence=>Object.freeze({kind:'mapping',fields:new Map(fields)});
     const members=(values:readonly MigrationOutputOccurrence[]):MigrationOutputOccurrence=>Object.freeze({
-        ...capturedMigrationOccurrence(document,scope.pointer+'/'+fact.keyword,{context,scope}) as Captured,members:Object.freeze(values)});
+        ...capturedMigrationOccurrence(document,scope.pointer+'/'+fact.keyword,{context,scope}) as Captured,members:[...values]});
     const maximum=(upper:number|undefined)=>{
         if(upper===undefined||fact.maximum&&compare(decimal(fact.maximum.raw),decimal(String(upper)))<=0)return;
         fields.set('maxItems',Object.freeze({...migrationValueOccurrence(new RawJsonValue(String(upper))),

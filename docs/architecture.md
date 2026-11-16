@@ -419,9 +419,10 @@ former executable Path Item. Reference annotation overrides and ignored siblings
 retain their original interpretation; a separate Schema role at the same
 physical pointer remains distinct.
 
-This boundary is implemented for the qualified Swagger forward and modern-to-3.2
-routes. Original 3.0 forward conversion and the remaining native consumers are
-being qualified and bound. Older routes still use `SourcePlan` mutation,
+This boundary now runs for all modern targets, including unchanged 3.0/3.1
+families. Scoped publication and cold-reopen checks pass; retained shared-entry
+failures still prevent complete conversion qualification. Target-2 still uses
+`SourcePlan` mutation,
 `MigrationSchemaOwners`, context reseeding and provenance composition. Those are
 superseded stage adapters to remove with their actual consumer cutovers, not a
 second permanent converter. A pure helper or final emitter alone does not

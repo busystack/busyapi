@@ -1231,5 +1231,329 @@
       "fail": 0,
       "log": "tooling-cmake-current.log"
     }
+  },
+  "modernTargetCutover": {
+    "scope": "Frozen modern-target conversion cutover, actual reviewed publication and moved cold reopening; not full conversion, native or release qualification. Later target2 source edits are excluded.",
+    "sourceIdentity": "2b4042f823d1fc8961f7758e8694664fee8e554e082db40894b8314a531aaeed",
+    "engineSourceIdentity": "f341f6573568e763b3eb0bfefaebe9044efb127b9e71db5216cc40801619bc11",
+    "sourceFiles": 1478,
+    "corePublication": {
+      "tests": 6,
+      "pass": 6,
+      "fail": 0,
+      "actualHttpMultipartBothDirections": true
+    },
+    "coreActualWorkerAdmission": {
+      "tests": 4,
+      "pass": 4,
+      "fail": 0,
+      "priorSetupError": "Initial wrong test filename failed to load before any cases; retained core-admission-load-error.log. Correct unchanged file passes."
+    },
+    "cliJourneys": {
+      "pass": 7,
+      "steps": 29,
+      "originalInputsHidden": true,
+      "withAndWithoutManifest": true
+    },
+    "matchedEngineGates": {
+      "identity": "f341f6573568e763b3eb0bfefaebe9044efb127b9e71db5216cc40801619bc11",
+      "sources": 490,
+      "helpers": 40,
+      "sourceGuards": true,
+      "helperGuards": true,
+      "sourceMismatches": [],
+      "helperMismatches": [],
+      "groups": {
+        "media-contexts": {
+          "tests": 18,
+          "pass": 16,
+          "fail": 2
+        },
+        "binary-all": {
+          "tests": 1070,
+          "pass": 1070,
+          "fail": 0
+        },
+        "security-all": {
+          "tests": 72,
+          "pass": 71,
+          "fail": 1
+        },
+        "parameters": {
+          "tests": 187,
+          "pass": 187,
+          "fail": 0
+        },
+        "native-owner-contexts": {
+          "tests": 6,
+          "pass": 0,
+          "fail": 6
+        },
+        "server-contexts": {
+          "tests": 20,
+          "pass": 20,
+          "fail": 0
+        }
+      }
+    },
+    "retainedBehaviorFailures": {
+      "securityTarget2YamlComment": 1,
+      "mixedTarget2ContextCases": 2,
+      "sharedSwaggerInheritedMediaModernTargets": 6,
+      "sharedSwaggerCounterfactual": "Same six problem packets reproduce against prior frozen fl02 source. They remain unresolved, not waived."
+    },
+    "postGuards": {
+      "source": true,
+      "frozenEngineSource": true,
+      "privateHelpers": true,
+      "productionRuntime": true,
+      "cli": true,
+      "packageConfig": true
+    },
+    "completeCurrentConversionQualified": false,
+    "nativeOrReleaseQualified": false,
+    "runtimeLedger": {
+      "baseline": "7cc6ab6",
+      "scope": "Four committed runtime source areas, including Core CLI. Candidate is the staged non2 cutover; pending target2 adapters remain, so this does not establish net architectural recovery.",
+      "rows": {
+        "lib/": {
+          "before": 41825,
+          "after": 42100,
+          "net": 275
+        },
+        "packages/busyapi_core/lib/": {
+          "before": 34656,
+          "after": 34817,
+          "net": 161
+        },
+        "tools/contract_engine/src/": {
+          "before": 40705,
+          "after": 46507,
+          "net": 5802
+        },
+        "packages/busyapi_core/bin/": {
+          "before": 1583,
+          "after": 1615,
+          "net": 32
+        }
+      },
+      "total": {
+        "before": 118769,
+        "after": 125039,
+        "net": 6270
+      }
+    }
+  },
+  "native32OlderWork": {
+    "scope": "Private copied instrumentation: original3.2 to3.0 conversion before/after final occurrence binding. No qualified helper/source/limit changed; original and moved cold predicates checked independently.",
+    "engineSourceIdentity": "f341f6573568e763b3eb0bfefaebe9044efb127b9e71db5216cc40801619bc11",
+    "helpers": {
+      "before": {
+        "original": "/tmp/busyapi-final-occurrence-review-do93dq7n/tools/contract_engine/dist/migration.cjs",
+        "originalSha256": "4ba87c53b918fe6c72b09554af42a66db9e5a573eb78e63040f22e9019272f11",
+        "measured": "/tmp/busyapi-older-target-work-duwd_b19/before.cjs",
+        "measuredSha256": "48b9c3ea6b88b7f1c9e43369e827447f0718b7019d99c76d91bfa52002fb4630",
+        "instrumentationMatches": {
+          "documents": 1,
+          "graphs": 1,
+          "sourcePlans": 1,
+          "sourceUpdates": 1
+        }
+      },
+      "after": {
+        "original": "/tmp/busyapi-final-occurrence-review-uo27a2w8/tools/contract_engine/dist/migration.cjs",
+        "originalSha256": "8736fa4f25cf20eecbaa792abc93c34e01fce9fccdd505261b78715bb24ad403",
+        "measured": "/tmp/busyapi-older-target-work-duwd_b19/after.cjs",
+        "measuredSha256": "aaa9b7773e8b559addc5d77660744d3117e321a6c8b14c9b5c8f02a8b1e4c9cf",
+        "instrumentationMatches": {
+          "documents": 1,
+          "graphs": 1,
+          "sourcePlans": 1,
+          "sourceUpdates": 1
+        }
+      }
+    },
+    "coldProcesses": 8,
+    "allPassed": true,
+    "originalHelpersUnchanged": true,
+    "measuredHelpersUnchanged": true,
+    "rows64": [
+      {
+        "variant": "before",
+        "scale": 64,
+        "format": "json",
+        "exitCode": 0,
+        "inputUtf8Bytes": 30313,
+        "inputSha256": "eb5ede9216be6170b0ce1c24dbe2c709f0c44297a9f6f03de4c31d6e5c9c2bcb",
+        "reviewComplete": true,
+        "outputFiles": 1,
+        "outputUtf8Bytes": 31401,
+        "durationMs": 1538.642324,
+        "counts": {
+          "documents": 134,
+          "documentUtf16Bytes": 8273772,
+          "graphs": 11,
+          "sourcePlans": 6,
+          "sourcePlanCopies": 2,
+          "sourceUpdates": 130,
+          "updatedUtf16Bytes": 8026916,
+          "dataJsonCalls": 960,
+          "dataJsonOutputUtf16Bytes": 20352,
+          "byDocument": {
+            "file:///measure/source/api.json": 133,
+            "file:///measure/published/openapi.json": 1
+          },
+          "compiler": []
+        },
+        "independentMovedColdWithoutAliases": true,
+        "bodyBeforeAfter": [
+          true,
+          true,
+          false,
+          false,
+          false
+        ],
+        "originalInputUnchanged": true,
+        "peakRssKiB": 514004
+      },
+      {
+        "variant": "after",
+        "scale": 64,
+        "format": "json",
+        "exitCode": 0,
+        "inputUtf8Bytes": 30313,
+        "inputSha256": "eb5ede9216be6170b0ce1c24dbe2c709f0c44297a9f6f03de4c31d6e5c9c2bcb",
+        "reviewComplete": true,
+        "outputFiles": 1,
+        "outputUtf8Bytes": 32809,
+        "durationMs": 841.300783,
+        "counts": {
+          "documents": 2,
+          "documentUtf16Bytes": 126244,
+          "graphs": 3,
+          "sourcePlans": 0,
+          "sourcePlanCopies": 0,
+          "sourceUpdates": 0,
+          "updatedUtf16Bytes": 0,
+          "dataJsonCalls": 2182,
+          "dataJsonOutputUtf16Bytes": 369040,
+          "byDocument": {
+            "file:///measure/source/api.json": 1,
+            "file:///measure/published/openapi.json": 1
+          },
+          "compiler": [
+            {
+              "documents": 0,
+              "graphs": 0,
+              "sourcePlans": 0,
+              "sourcePlanCopies": 0,
+              "sourceUpdates": 0,
+              "updatedUtf16Bytes": 0,
+              "dataJsonCalls": 128,
+              "dataJsonOutputUtf16Bytes": 2560
+            }
+          ]
+        },
+        "independentMovedColdWithoutAliases": true,
+        "bodyBeforeAfter": [
+          true,
+          true,
+          false,
+          false,
+          false
+        ],
+        "originalInputUnchanged": true,
+        "peakRssKiB": 301764
+      },
+      {
+        "variant": "before",
+        "scale": 64,
+        "format": "yaml",
+        "exitCode": 0,
+        "inputUtf8Bytes": 36010,
+        "inputSha256": "f6f371301095cd51675330629f7d4e63099cafba309d92d2778e9fcb614a9aad",
+        "reviewComplete": true,
+        "outputFiles": 1,
+        "outputUtf8Bytes": 38570,
+        "durationMs": 4271.234128,
+        "counts": {
+          "documents": 134,
+          "documentUtf16Bytes": 10000760,
+          "graphs": 11,
+          "sourcePlans": 6,
+          "sourcePlanCopies": 2,
+          "sourceUpdates": 130,
+          "updatedUtf16Bytes": 9702440,
+          "dataJsonCalls": 965,
+          "dataJsonOutputUtf16Bytes": 323482,
+          "byDocument": {
+            "file:///measure/source/api.yaml": 133,
+            "file:///measure/published/openapi.yaml": 1
+          },
+          "compiler": []
+        },
+        "independentMovedColdWithoutAliases": true,
+        "bodyBeforeAfter": [
+          true,
+          true,
+          false,
+          false,
+          false
+        ],
+        "originalInputUnchanged": true,
+        "peakRssKiB": 573184
+      },
+      {
+        "variant": "after",
+        "scale": 64,
+        "format": "yaml",
+        "exitCode": 0,
+        "inputUtf8Bytes": 36010,
+        "inputSha256": "f6f371301095cd51675330629f7d4e63099cafba309d92d2778e9fcb614a9aad",
+        "reviewComplete": true,
+        "outputFiles": 1,
+        "outputUtf8Bytes": 43689,
+        "durationMs": 1850.785468,
+        "counts": {
+          "documents": 2,
+          "documentUtf16Bytes": 159398,
+          "graphs": 3,
+          "sourcePlans": 0,
+          "sourcePlanCopies": 0,
+          "sourceUpdates": 0,
+          "updatedUtf16Bytes": 0,
+          "dataJsonCalls": 2502,
+          "dataJsonOutputUtf16Bytes": 388140,
+          "byDocument": {
+            "file:///measure/source/api.yaml": 1,
+            "file:///measure/published/openapi.yaml": 1
+          },
+          "compiler": [
+            {
+              "documents": 0,
+              "graphs": 0,
+              "sourcePlans": 0,
+              "sourcePlanCopies": 0,
+              "sourceUpdates": 0,
+              "updatedUtf16Bytes": 0,
+              "dataJsonCalls": 128,
+              "dataJsonOutputUtf16Bytes": 2560
+            }
+          ]
+        },
+        "independentMovedColdWithoutAliases": true,
+        "bodyBeforeAfter": [
+          true,
+          true,
+          false,
+          false,
+          false
+        ],
+        "originalInputUnchanged": true,
+        "peakRssKiB": 326188
+      }
+    ],
+    "method": "One cold process per 1/64-operation JSON/YAML before/after fixture. Returned dataJson UTF-16 bytes are projection counts, not physical-copy or IPC claims. One time/RSS sample per row is an observation, not a statistical latency result.",
+    "fullReceipt": "build/diagnostics/architecture-20261115/native-older-work/result.json"
   }
 }

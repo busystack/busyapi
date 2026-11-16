@@ -64,11 +64,16 @@ export {proveMigrationParameterSerialization} from './migration_parameter_serial
 
 /** Independently reusable Parameters and Headers need the same metadata proof
  * as executable occurrences. Literal history is not an active target owner. */
+export function* migrationObjectMetadataScopes(source:ReferenceGraph):IterableIterator<GraphScope> {
+    const headerTargets=new Set(source.entryReferences().filter(edge=>edge.kind==='header'&&edge.resolution==='resolved')
+        .map(edge=>JSON.stringify([edge.targetResource,edge.targetPointer])));
+    for(const scope of source.entryScopes())if(scope.kind==='parameter'||scope.kind==='header'&&
+        (!inactiveMigrationHeader(source,scope)||headerTargets.has(JSON.stringify([scope.resource,scope.pointer]))))yield scope;
+}
+
 export function proveMigrationObjectMetadata(source:ReferenceGraph,target:ReferenceGraph,
     mapped:(location:SourceLocation,scope:GraphScope)=>readonly SourceLocation[],issue:MigrationIssue,
     wire?:Readonly<{before:ParameterWireProfiles;after:ParameterWireProfiles}>):void {
-    const headerTargets=new Set(source.entryReferences().filter(edge=>edge.kind==='header'&&edge.resolution==='resolved')
-        .map(edge=>JSON.stringify([edge.targetResource,edge.targetPointer])));
     const parameters=new ParameterSemantics(source);
     const profile=(graph:ReferenceGraph,scope:GraphScope):string=>{
         const proved=(graph===source?wire?.before:wire?.after)?.get(JSON.stringify([scope.resource,scope.pointer]));
@@ -95,12 +100,11 @@ export function proveMigrationObjectMetadata(source:ReferenceGraph,target:Refere
             style:serialization.style,explode:serialization.style!=='simple'&&(domains.has('array')||domains.has('object'))&&serialization.explode,
             allowReserved:scope.kind==='parameter'&&value.in==='query'&&!value.content&&value.allowReserved===true&&!inactiveReservedExpansion(graph,scope)});
     };
-    for(const scope of source.entryScopes())if(scope.kind==='parameter'||scope.kind==='header'){
+    for(const scope of migrationObjectMetadataScopes(source)){
         // Body/form Parameter identity changes belong to the existing operation
         // applicability and media proof, including occurrence-specific forms.
         const value=source.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
         if(scope.kind==='parameter'&&scope.family==='2.0'&&['body','formData'].includes(parameters.occurrence(scope).location??value?.in))continue;
-        if(scope.kind==='header'&&inactiveMigrationHeader(source,scope)&&!headerTargets.has(JSON.stringify([scope.resource,scope.pointer])))continue;
         const actual=mapped(scope,scope).map(at=>target.scopeAs(at.resource,at.pointer,scope.kind)).filter((scope):scope is GraphScope=>scope!==undefined&&target.isEntryUse(scope));
         if(!actual.length||actual.some(at=>profile(source,scope)!==profile(target,at)))
             issue(scope,'migration.invariant.object-metadata','A Parameter or Header changed its location, requiredness, deprecation or serialization instructions','implementation');

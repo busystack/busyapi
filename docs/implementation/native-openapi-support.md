@@ -62,22 +62,43 @@ record. Eight serial cold processes preserve before/after body predicates and
 independently reopen moved output. Single-sample time/RSS values are observations,
 not general performance or native-input qualification.
 
-The remaining older-family and target-2 routes still use staged source mutation,
-temporary owners, context reseeding and provenance composition. Their original
-native Parameter, Header, Body, Response, Form, Security and Server-route
-consumers are being bound to the common compiler. Focused consumer results are
-recorded separately; an unbound consumer does not complete its replacement.
+The next checkpoint routes all modern targets, including unchanged 3.0/3.1
+families, through the same original-input compiler. It deletes the old Security
+binding writer, Media component relocator and Path Item relocator. The frozen
+cohort passes 1,070 Binary cases, 187 Parameter cases, 20 server-context cases,
+and 16 Media/operation/security cases. Its broader selected groups retain two
+mixed target-2 failures, one target-2 YAML comment failure, and six shared Swagger
+operation-context failures for modern targets. Those six reproduce the same
+problem packets against the prior source; they remain unresolved.
+
+Fresh official four-worker assets pass six Core publication/HTTP cases and four
+worker-admission cases. Seven installed CLI journeys, comprising 29 steps,
+review and publish exact reviewed bytes, hide original inputs, move output and
+reopen with and without manifests. These include original 3.2 to 3.0/3.1 and
+unchanged 3.0/3.1 families. The initial wrong admission-test filename failed to
+load before any cases; its log remains beside the corrected passing run.
+All source, helper, runtime, CLI and package-configuration guards pass.
+
+For a private 64-operation 3.2-to-3.0 fixture, JSON and YAML source rewrites fall
+from 130 to zero, document constructions from 134 to two and graph constructions
+from eleven to three. The compiler constructs no document or graph and performs
+no source rewrite. Eight serial cold processes preserve body predicates and
+independently reopen moved output. Returned JSON projection bytes increase;
+the full counts and single-sample RSS/time observations remain in the measurement
+record. Evidence is retained under `native-older-publication/` and
+`native-older-work/` in the diagnostics directory.
+
+Target-2 still uses staged source mutation, temporary owners, context reseeding
+and provenance composition. Its original Parameter, Header, Body, Response,
+Form, Security and Server-route consumers are being bound to the common compiler.
 Delete each superseded writer with its production cutover. Preserve actual
 language, resource, dynamic-reference, exact-number and annotation obligations.
-Do not replace equivalent-behavior evidence with target validity alone.
+Target validity alone does not establish equivalent behavior.
 
-At `4811acc`, desktop, Dart core and engine runtime source total 5,496 more lines
-than `7cc6ab6`. This excludes documentation and generated/vendored files. The
-pending writers remain in that total; architectural recovery and net source
-reduction have not been established. The ledger and scoped construction/copy
-measurements remain in the measurement record. For the qualified 64-operation
-Swagger fixture, source rewrites fell from 1,935/1,869 to zero for JSON/YAML;
-this is a fixture work count, not native input latency.
+The staged checkpoint contains 6270 more lines across the four runtime source
+areas than `7cc6ab6`, including the Core CLI. Earlier three-area totals excluded
+the CLI. Superseded target-2 writers remain in this count; architectural recovery
+and net source reduction have not been established.
 
 ## Acceptance still required
 

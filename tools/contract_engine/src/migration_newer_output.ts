@@ -28,7 +28,7 @@ export function compileMigrationNewerOutput(plan:MigrationNewerObjectsPlan,callb
 }>):MigrationNewerOutput {
     const effects:MigrationNewerOutputEffect[]=[],history:MigrationNewerOutput['history'][number][]=[],preserved:MigrationNewerOutput['preserved'][number][]=[],pathItems:MigrationNewerOutput['pathItems'][number][]=[];
     const mapping=(fields:Iterable<readonly [string,MigrationOutputOccurrence]>):MigrationOutputOccurrence=>Object.freeze({kind:'mapping',fields:new Map(fields)});
-    const array=(members:readonly MigrationOutputOccurrence[]):MigrationOutputOccurrence=>Object.freeze({kind:'array',members:Object.freeze(members)});
+    const array=(members:readonly MigrationOutputOccurrence[]):MigrationOutputOccurrence=>Object.freeze({kind:'array',members:[...members]});
     const effect=(context:ReferenceGraph,scope:GraphScope,occurrence?:MigrationMediaOccurrence)=>{
         const fields=new Map<string,MigrationOutputOccurrence>(),omitted=new Set<string>();
         effects.push(Object.freeze({context,scope,...(occurrence?{occurrence}:{}),fields,omitted}));return {fields,omitted};
