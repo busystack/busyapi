@@ -31,10 +31,19 @@ for(const openapi of ['3.1.2','3.2.1'])for(const json of [false,true])test(`sour
  const missingPlan=planDiagnosticFix({...planInput,...missingInput,diagnostic:missingDiagnostic,target:{...planInput.target,range:missingNode.range,expected:missing.slice(...missingNode.range)}});
  assert.equal(new SourceDocument(missingPlan.changes[0].after,part).node('/Parameter/required').value,true);
  assert(missingPlan.changes[0].after.includes('9007199254740993.00'));
+ const detached=structuredClone(api);detached.paths['/p/{id}'].parameters=[];
+ const detachedResources=resources.map(resource=>resource.id===root?{...resource,text:json?JSON.stringify(detached):YAML.stringify(detached)}:resource);
+ assert.throws(()=>planDiagnosticFix({...planInput,resources:detachedResources}),error=>error.code==='fix.stale');
+ assert.equal(resources[1].text,fragment);
+ assert.throws(()=>planDiagnosticFix({...planInput,contexts:[{root,resources:[root]}]}),error=>error.code==='fix.stale');
 });
 test('aliased path definitions do not advertise a repair that expands shared syntax',()=>{
  const root='file:///fix/alias.yaml',text='openapi: 3.2.1\ninfo: {title: A, version: "1"}\ncomponents:\n  parameters:\n    Shared: &p {name: id, in: path, required: false, schema: {type: string}}\npaths:\n  /p/{id}:\n    get: {parameters: [*p], responses: {204: {description: None}}}\n';
  const result=analyse({root,snapshot:'alias',resources:[{id:root,text,generation:1,identity:'alias'}]});
  assert(result.findings.some(f=>f.code==='parameter.path.required'));
  assert(result.findings.filter(f=>f.code==='parameter.path.required').every(f=>!f.fixes));
+ const diagnostic=result.findings.find(f=>f.code==='parameter.path.required'),node=new SourceDocument(text,root).node(diagnostic.pointer);
+ assert.throws(()=>planDiagnosticFix({root,snapshot:'alias',resources:[{id:root,text,generation:1,identity:'alias'}],
+  contexts:[{root,resources:[root]}],diagnostic,fix:'path-parameter-required',
+  target:{root,resource:root,pointer:diagnostic.pointer,generation:1,range:node.range,expected:text.slice(...node.range)}}),error=>error.code==='fix.stale');
 });

@@ -11,6 +11,9 @@ type ParameterList = {source?: GraphTarget; entries: ParameterOccurrence[]; vali
 export type ParameterIssue = GraphTarget & {code: string; message: string; incomplete?: boolean; severity?: string; range?: number[]};
 const key = (target: {resource:string;pointer:string}) => JSON.stringify([target.resource,target.pointer]);
 
+export const missingRequiredPathParameter=(value:{in?:unknown;required?:unknown}):boolean=>
+    value.in==='path'&&value.required!==true;
+
 export function parameterStyle(family:SpecificationFamily,location:string,value:{style?:unknown;explode?:unknown}) {
     const style=typeof value.style==='string'?value.style:location==='query'||location==='cookie'?'form':'simple';
     const defaultExplode=(location==='query'||location==='cookie')&&(value.style===undefined||value.style==='form'||family==='3.2'&&value.style==='cookie');
@@ -106,7 +109,7 @@ export class ParameterSemantics {
                 }
             }
             if(scope.kind==='parameter' && node.kind==='object' && typeof node.value?.$ref!=='string') {
-                if(node.value.in==='path' && node.value.required!==true)
+                if(missingRequiredPathParameter(node.value))
                     add({...scope,pointer:node.pointer},'parameter.path.required','Path parameters must explicitly declare required: true');
                 if(scope.family==='3.2' && node.value.in==='querystring') {
                     for(const name of ['schema','style','explode','allowReserved']) if(node.children.has(name))

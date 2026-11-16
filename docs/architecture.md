@@ -381,6 +381,9 @@ project graph; other assistance retains its captured semantic context. SourcePla
 construction and forks share immutable syntax and copy mutable provenance without
 another parse. Captured syntax issues retain their strict admission error; edits
 replace the parsed document without changing the capture.
+Source proposals also reuse the original immutable syntax capture. The intrinsic
+path-parameter repair checks its active role, exact source span and shared native
+condition directly; it does not rerun full analysis to validate that finding.
 Operation moves use `planOperationMove`; same-container method changes edit only
 the key, preserving operation position and adjacent bytes.
 
@@ -396,49 +399,34 @@ validation; the conversion engine owns source/target validation and returns
 located blocked reviews for inputs that cannot be converted. CLI source errors
 retain exit code 1; incomplete or unrepresentable conversions retain exit code 2.
 
-Lowering `$self` transfers an anchor-bearing implicit Schema resource through
-the same final allocator before the next graph capture. Public native bindings
-still reach that resource after moving the delivered directory. Literal URI
-values retain their bytes; their independent semantic copies use the allocator's
-captured context.
+Conversion's working boundary is an immutable interpretation of captured input
+followed by conversion-local intended output occurrences and final layout. A
+rule names that final occurrence; it does not repair a later rule's physical
+pointer. Shared interpretations use one occurrence. Actual directional, media,
+discriminator or resource differences can require distinct planned occurrences.
+Only differing contextual programs specialize the neutral original program.
+New Schema occurrences use the existing anonymous registry where naming them as
+components would change implicit discriminator semantics.
 
-Conversion assigns final typed owners in one captured-source traversal. Static
-references are emitted as one batch before contextual dynamic/security edges;
-there are no repeated entry/role separation passes or superseded-copy retirement
-registries. Real schema resource identities and dynamic scope remain obligations
-of that mapping. Request-profile checks reuse its acquired operation plans.
-Family conversion helpers select the allocator's actual entry capture, so an
-indexed foreign object cannot choose an unversioned fragment's interpretation.
-Identical captured interpretations share their final owner and genuine resource
-frame. Native Schema slots use the common reference emitter; they do not create
-anchorless resource shells or a second reference-repair list. Forwarding an
-original native slot applies only to the Schema interpretation, never a secondary
-native object role at the same physical pointer. Resource metadata and unused
-anchors retain their captured-to-final association without activating
-unrelated sibling assertions. Authored dialect declarations remain distinct from
-the family defaults selected by an explicit conversion.
-Planner context can index a resource boundary without making its assertions an
-entry use. Context reconciliation retains dormant roots as metadata contexts;
-an indexed resource cannot become executable merely because another use retries.
-Shape-changing fields, including external examples materialized as payloads,
-record their final endpoints in the same occurrence association. Original
-Example objects retain their separate targets. Shared captured bytes are proved
-at their actual materialized uses, rather than creating payload owners in every
-entry. Parameter projection retains each original external Example once.
-A child shared by a retained native parent and a copied object role keeps both
-actual material uses in that association; copied typed-root provenance cannot
-steal the original parent's reference fields.
-Each API retains its public Schema bindings through that same final-owner
-association, including component children owned by an entry-specific map copy.
-Mixed modern families lower to Swagger in one object phase, before aliases copy
-their converted definitions. A route split retains an independently referenced
-Schema directly; that reference does not retain its old executable Path Item.
-Homogeneous tuples associate identical, fixed reference applications with the
-selected surviving application. Unconsumed aliases need no unused holder;
-independently referenced schemas keep their own material targets.
-Native Reference Object annotation overrides are `summary` and `description`.
-Unknown sibling fields keep their ignored native meaning while any independently
-referenced Schema interpretation retains its own captured data.
+Source-preserving emission retains original CST fragments, exact numbers,
+literal/history values and comments. Final native/reference fields bind to
+planned targets; final layout supplies their spelling and location. Resource
+identities, unused static anchors, actual dynamic scope, native model bindings,
+evaluated annotations and language implication remain semantic obligations.
+Entering one Schema fragment does not apply unrelated resource assertions.
+A split route retains a separately referenced Schema without retaining its
+former executable Path Item. Reference annotation overrides and ignored siblings
+retain their original interpretation; a separate Schema role at the same
+physical pointer remains distinct.
+
+This boundary is implemented for the qualified Swagger forward and modern-to-3.2
+routes. Original 3.0 forward conversion and the remaining native consumers are
+being qualified and bound. Older routes still use `SourcePlan` mutation,
+`MigrationSchemaOwners`, context reseeding and provenance composition. Those are
+superseded stage adapters to remove with their actual consumer cutovers, not a
+second permanent converter. A pure helper or final emitter alone does not
+complete that deletion. Current scope and retained failures are recorded in the
+[implementation status](implementation/native-openapi-support.md).
 
 Canonical schema evaluation shares one compiler AST across its captured roots,
 while resource addresses retain their separate dialect and role contexts. This
