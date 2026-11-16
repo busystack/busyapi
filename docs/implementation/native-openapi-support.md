@@ -93,6 +93,17 @@ this is a fixture work count, not native input latency.
   cases and native Title input. Later focused passes do not replace that failed
   integrated qualification. No release or push has been made.
 
+A fresh official Flutter run of the retained widget cases executes 15 of 16
+historical names: 14 pass and shortcut-preference retry fails its original
+eight-second IO bound while awaiting close. The operation-relocation name was
+truncated in the historical report and missed the anchored filter. An unchanged
+second run passes both that full-name case and shortcut retry. All 16 unique
+cases are covered across the two runs; the first failure remains retained and
+unexplained. Source and actual worker guards pass. No test input, deadline,
+concurrency or production workaround changed. This is not a replacement full
+widget population or native/release qualification. Evidence is retained under
+`build/diagnostics/architecture-20261115/retained-widgets/`.
+
 ## Current native input reproduction — 2026-11-15
 
 A fresh private release assembly of committed `486fa51` ran the unchanged

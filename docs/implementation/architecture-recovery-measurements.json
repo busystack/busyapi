@@ -1133,5 +1133,45 @@
     "diagnostics": "build/diagnostics/architecture-20261115/forward-native-work",
     "completeCurrentConversionQualified": false,
     "nativeOrReleaseQualified": false
+  },
+  "retainedWidgetCases": {
+    "sourceIdentity": "0250b851237f3ef83c76f102709f45c382acd758efb51c4c63da2d9b9d792153",
+    "engineSourceIdentity": "4e4e7318d8f9d9fd70e0ba6f25f76ab982a056148f047354ea13ae363607b30b",
+    "sourceFiles": 1478,
+    "scope": "Unchanged retained widget cases; default concurrency and original IO8s/inputs/assertions. No full/native/release qualification.",
+    "initialRun": {
+      "requested": 16,
+      "executed": 15,
+      "pass": 14,
+      "fail": 1,
+      "failure": "F11 failed shortcut persistence supports retry through normal Quit: IO8s at await closing line264",
+      "omission": "Historical operation-relocation case name was truncated; anchored filter omitted it."
+    },
+    "secondRun": {
+      "executed": 2,
+      "pass": 2,
+      "fail": 0,
+      "cases": [
+        {
+          "case": "owned operation controls 3.1.2 false review exact consumers and preserve drafts/history/publication",
+          "result": "success"
+        },
+        {
+          "case": "F11 failed shortcut persistence supports retry through normal Quit",
+          "result": "success"
+        }
+      ],
+      "productionOrTestInputChanges": false,
+      "causeOfEarlierFailureEstablished": false
+    },
+    "uniqueCasesCovered": 16,
+    "retainedFailureResolvedForQualification": false,
+    "guards": {
+      "source": true,
+      "productionRuntime": true
+    },
+    "completeWidgetPopulationQualified": false,
+    "nativeOrReleaseQualified": false,
+    "diagnostics": "build/diagnostics/architecture-20261115/retained-widgets"
   }
 }
