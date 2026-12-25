@@ -333,6 +333,13 @@ it does not restore a consumed form on its previous source capture. The existing
 form retains late inline input in that same target; Apply accepts it together
 with the form command, while Cancel returns it to its inline owner.
 
+Specialized forms use the same captured field preparation as generic object
+actions. An unchanged authoring lease needs no new request. After an accepted
+inline edit, a local structural capture supplies the current operation and exact
+example text without awaiting schema evaluation or replacing current feedback.
+Restored forms first verify their original bytes, then bind the verified current
+revision through that same preparation path. Durability still belongs to Apply.
+
 Workspace locations are immutable `SourceLocation` values containing the entry
 root, physical resource/pointer and a separately typed semantic occurrence.
 Reference targets add presentation choices and optional captured Source reading
@@ -361,6 +368,17 @@ source feedback. Structural presentation is constructed lazily for a consumer
 and retained only after completion; cancellation owns each in-flight request.
 Semantic search and source planners acquire their closure without requesting an
 unused presentation.
+Configured mapping keys form an unordered identity set. The Engine uses actual
+document and Schema declarations to choose its retrieval base, then returns the
+canonical order before Core binds a final snapshot identity. Live and historical
+Git acquisition share that admission decoder; Git constructs presentation only
+after its committed resource closure is acquired. Ordinary ordered Engine aliases
+retain their first-alias retrieval contract. Syntax-invalid sources remain
+editable without assigning them an invented logical base.
+Prospective generated-configuration validation checks syntax, URI/path
+normalization, collisions and bounds without creating files. Actual source
+acquisition checks declaration identities; publication retains its captured-input
+and target-authorization boundaries.
 Path Item views own their derived diagnostics; capture publishes only active
 views before the final issue filter. Public queries cannot append dormant
 findings or consume a constructor-lifetime dynamic-reference budget. Reference

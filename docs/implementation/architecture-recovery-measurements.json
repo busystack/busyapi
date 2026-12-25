@@ -439,9 +439,9 @@
       "acceptedTitle": "edit",
       "lateRetiredClientText": "edited 3.0.4",
       "lateClientId": 1,
-      "ordering": "Tab 46/47, Title focus loss 53, blur/commit 54/55, clearClient 56; complete old-client updates 59–73 (5–12 characters) arrive afterward and complete without reaching the field.",
+      "ordering": "Tab 46/47, Title focus loss 53, blur/commit 54/55, clearClient 56; complete old-client updates 59\u201373 (5\u201312 characters) arrive afterward and complete without reaching the field.",
       "widgetReconciliationWriteObserved": false,
-      "sdkBranch": "Official text_input.dart:2204 returns with no current connection; _clearClient:2337–2342 cleared it before update dispatch:2260.",
+      "sdkBranch": "Official text_input.dart:2204 returns with no current connection; _clearClient:2337\u20132342 cleared it before update dispatch:2260.",
       "allSourceCandidateSdkGuards": true,
       "originalUntracedEvidenceUnchanged": true,
       "upstreamQueueDelayCauseEstablished": false,
@@ -2373,5 +2373,694 @@
       "wholeApplicationNetReductionClaimed": false
     },
     "evidence": "build/diagnostics/architecture-20261225/diagnostic-infrastructure-removal"
+  },
+  "frozenC33FullQualification20261225": {
+    "scope": "Frozen a2b4388/c33 only. Superseded conversion-map and test changes are not qualified by this run.",
+    "sourceIdentity": "c33ea6f0df0e36b1438290fe7fd1e8dc90655c0fbf807d99d0f1d9ebe9740181",
+    "sourceCount": 1468,
+    "head": "a2b43881cfd5947f50743629f0a917347115eca2",
+    "status": "REJECTED",
+    "engine": {
+      "status": "FAIL_INCOMPLETE",
+      "registeredSuites": 216,
+      "executedSuites": 98,
+      "unexecutedSuites": 118,
+      "builtIn": {
+        "tests": 11066,
+        "pass": 11064,
+        "fail": 2,
+        "cancelled": 0,
+        "skipped": 0
+      },
+      "customEnginePassed": 50,
+      "failedSuite": "tools/contract_engine/test_migration_object_uses.cjs",
+      "scope": "No prefix rerun; two cold-delivery status failures; unexecuted exact-argument ledger retained"
+    },
+    "core": {
+      "pass": 4077,
+      "fail": 0,
+      "files": 264,
+      "elapsed": "36:03"
+    },
+    "flutter": {
+      "pass": 1317,
+      "fail": 15,
+      "files": 143,
+      "elapsed": "14:51",
+      "genericIoBridgeWatchdogs": 11
+    },
+    "rendererAssets": {
+      "pass": 6,
+      "fail": 0
+    },
+    "artifactSmoke": "PASS",
+    "native": {
+      "status": "REJECTED_NATIVE_INPUT",
+      "driverExit": 1,
+      "attempts": 1,
+      "controls": [
+        {
+          "text": "edited 3.0.",
+          "name": "Title",
+          "role": "text",
+          "depth": 13,
+          "caret": 11,
+          "editable": true,
+          "focused": false,
+          "enabled": true
+        },
+        {
+          "text": "api-version",
+          "name": "API version",
+          "role": "text",
+          "depth": 13,
+          "caret": -1,
+          "editable": true,
+          "focused": false,
+          "enabled": true
+        }
+      ],
+      "expectedTitle": "edited 3.0.4",
+      "actualTitle": "edited 3.0.",
+      "originalBytes": 430,
+      "apiBytesUnchanged": true,
+      "originalSHA256": "6233b96038accefdd231b0a655470e80726f183c39949933b84b80581d1e94b5",
+      "reached": [
+        "startup",
+        "owned focus and accessibility",
+        "initial source checks",
+        "Title input attempt"
+      ],
+      "notReached": [
+        "successful Title assertion",
+        "save",
+        "history",
+        "reopen"
+      ],
+      "observerOrPolicyOverride": false
+    },
+    "ownedMCP": "Hot reload succeeded; no runtime errors; normalq exit0",
+    "finalGuards": {
+      "sourceUnchanged": true,
+      "releaseBundleUnchanged": true,
+      "bothSDKsUnchanged": true,
+      "ownedKnownProcessesExited": true,
+      "processes": [
+        {
+          "pid": 3335006,
+          "exited": true
+        },
+        {
+          "pid": 3335045,
+          "exited": true
+        },
+        {
+          "pid": 3335800,
+          "exited": true
+        },
+        {
+          "pid": 3335821,
+          "exited": true
+        }
+      ],
+      "normalPTYExit": 0,
+      "MCPReceipt": "/tmp/busyapi-complete-a2b4388-l8opivi_/evidence/owned-dtd/mcp-reload.json"
+    },
+    "diagnostics": "architecture-20261225/complete-a2b4388-c33/handoff.json"
+  },
+  "unusedAnalysisProjectionTransport20261225": {
+    "scope": "Actual framed process transport before/after removal of unused analysis trees. Exact data reads and semantic truth vectors remain asserted; not a physical-copy or native-input measurement.",
+    "sourceIdentityAfter": "c33ea6f0df0e36b1438290fe7fd1e8dc90655c0fbf807d99d0f1d9ebe9740181",
+    "measurement": {
+      "status": "PASS",
+      "before": {
+        "sentBytes": 10490763,
+        "receivedBytes": 4225439
+      },
+      "after": {
+        "sentBytes": 8393524,
+        "receivedBytes": 2128008
+      },
+      "totalFramedBytesBefore": 14716202,
+      "totalFramedBytesAfter": 10521532,
+      "sourceBytesEach": 2097546,
+      "nativeTruthVectorsEqual": true,
+      "exactExplicitDataReads": true,
+      "perMethod": {
+        "hello": {
+          "sentBefore": 72,
+          "sentAfter": 72,
+          "receivedBefore": 315,
+          "receivedAfter": 315
+        },
+        "analyse": {
+          "sentBefore": 2097964,
+          "sentAfter": 2097964,
+          "receivedBefore": 2106385,
+          "receivedAfter": 8954
+        },
+        "readDataValue": {
+          "sentBefore": 4195498,
+          "sentAfter": 2098259,
+          "receivedBefore": 2097668,
+          "receivedAfter": 2097668
+        },
+        "inspect": {
+          "sentBefore": 2098112,
+          "sentAfter": 2098112,
+          "receivedBefore": 15120,
+          "receivedAfter": 15120
+        },
+        "evaluateSchemas": {
+          "sentBefore": 2099042,
+          "sentAfter": 2099042,
+          "receivedBefore": 5872,
+          "receivedAfter": 5872
+        },
+        "shutdown": {
+          "sentBefore": 75,
+          "sentAfter": 75,
+          "receivedBefore": 79,
+          "receivedAfter": 79
+        }
+      },
+      "scope": "Actual framed process bytes only; no physical-copy, latency, whole-app-memory or native-input rescue claim"
+    },
+    "peakRSSKiBBefore": 307580,
+    "peakRSSKiBAfter": 316348,
+    "memoryConclusion": "Single-process peak RSS increased in this observation. No application-memory or latency improvement is claimed.",
+    "diagnostics": "architecture-20261225/complete-a2b4388-c33/evidence/gates/projection-comparison.json"
+  },
+  "ordinaryTwoFieldPublicThreadPolicy20261225": {
+    "scope": "Independent unchanged two-field source and driver with one official public UI thread policy setting",
+    "startedUtc": "2026-12-25T14:51:34.380606+00:00",
+    "finishedUtc": "2026-12-25T14:51:49.431365+00:00",
+    "status": "FAIL_INPUT",
+    "attempts": 1,
+    "productionAdoption": false,
+    "runnerDelta": "Only fl_dart_project_set_ui_thread_policy(project, FL_UI_THREAD_POLICY_RUN_ON_SEPARATE_THREAD) added to the same stock runner.",
+    "expected": "edited 3.2.1",
+    "actualTitle": "edited 3.2.",
+    "driverExit": 1,
+    "officialLoadedEngineSha256": "7a5698608a3c79ad3f123a74bce8074339ffa1a83c896d73ae853c9f92a43cc3",
+    "guards": {
+      "variantSourceUnchanged": true,
+      "preservedControlSourceUnchanged": true,
+      "driverUnchanged": true,
+      "SDKSelectedSourceAndArtifactsUnchanged": true
+    },
+    "limits": "Original provider, pacing, focus and deadlines retained. This failure does not establish a unique cause or equivalence to physical-keyboard input. No SDK/vendor/provider change was adopted.",
+    "diagnostics": "architecture-20261225/two-field-public-thread-policy/summary.json"
+  },
+  "runtimeLineCountReconciliation20261225": {
+    "scope": "Historical 08056be checkpoint. Same four runtime areas; tracked Dart/TypeScript lines exclude constant 1,164-line localization source. Later live drafts excluded.",
+    "baseline7cc6ab6": {
+      "dartTypeScriptSourceLines": 117605,
+      "dartTypeScriptFiles": 372,
+      "allFourAreaTrackedLines": 118769,
+      "allFourAreaTrackedFiles": 373,
+      "otherSourceLines": {
+        "lib/l10n/app_en.arb": 1164
+      },
+      "codeSourceIdentity": "67a187d712c4a5e10f1fda0831d268ea6cc722c04c97e5958d8eab2ffd92d6ef"
+    },
+    "checkpoint0bf8a5a": {
+      "dartTypeScriptSourceLines": 123875,
+      "dartTypeScriptFiles": 384,
+      "allFourAreaTrackedLines": 125039,
+      "allFourAreaTrackedFiles": 385,
+      "otherSourceLines": {
+        "lib/l10n/app_en.arb": 1164
+      },
+      "codeSourceIdentity": "35bb7ce013e70f3dfc64b69168042413f9ce8b9f5ce56d9251a050f508e9f451"
+    },
+    "identityAlgorithm": "SHA256 of compact JSON sorted [path,SHA256(file bytes)] pairs",
+    "deltaOriginalCode": 90,
+    "deltaStagedCheckpointCode": -6180,
+    "originalReviewCodeCountMatchesGitBaseline": true,
+    "reportedAssessmentCodeCount": 118444,
+    "deltaReportedAssessmentCode": -749,
+    "reportedAssessmentArchiveIndependentlyRecounted": false,
+    "checkpoint08056be": {
+      "dartTypeScriptSourceLines": 117695,
+      "dartTypeScriptFiles": 377,
+      "allFourAreaTrackedLines": 118859,
+      "allFourAreaTrackedFiles": 378,
+      "otherSourceLines": {
+        "lib/l10n/app_en.arb": 1164
+      },
+      "codeSourceIdentity": "e3f6359f0b1cbef315b1a9fbf45a42465880351c568452788f536a4ba54a3b64"
+    }
+  },
+  "frozenIdentityMap345cQualification20261225": {
+    "sourceIdentity": "345c075dbeb9fb6cd51cf526a1bb02eb8d37d3ecccf97941d9b6e4ea9d18661f",
+    "sourceFileCount": 1468,
+    "status": "FAILED_CORE_AND_REJECTED_NATIVE_INPUT",
+    "scope": "Frozen source 345c only; LIVE follow-up is intentionally outside this epoch",
+    "sourceCommitsWithSameBytes": [
+      "58810bc",
+      "08056be"
+    ],
+    "focusedFlutter": {
+      "files": 5,
+      "passed": 108,
+      "failed": 0
+    },
+    "pythonToolingAndBehavioralCmake": {
+      "passed": 17,
+      "failed": 0,
+      "rawLog": "evidence/focused/python-tooling-cmake.log"
+    },
+    "canonicalEngine": {
+      "suites": 216,
+      "standardPassed": 21022,
+      "customEnginePassed": 50,
+      "failed": 0
+    },
+    "completeCore": {
+      "files": 264,
+      "passed": 4062,
+      "failed": 15,
+      "allFailures": "resource.base.ambiguous on cold published.check",
+      "failureIndex": "evidence/dart-complete/core-failure-index.json"
+    },
+    "completeFlutter": {
+      "files": 143,
+      "passed": 1332,
+      "failed": 0
+    },
+    "rendererAssets": {
+      "passed": 6,
+      "failed": 0
+    },
+    "installedSmoke": {
+      "status": "PASS",
+      "rawLog": "evidence/dart-complete/artifact-smoke.log"
+    },
+    "cohort": {
+      "node": "d1de76d8edf2fededf6f8b30d244e2c0529ac607923a018283b77e9c74bd932c",
+      "engine.cjs": "18d65ff1fbf3393c021d19813f3eed9269fb2df429188d5a35057d0cf1c68d5a",
+      "conversion-worker.cjs": "c23863f93b8dbcd35fddcc502d84493f7e123c95e6dbf8c1330e99d976063ebb",
+      "policy-worker.cjs": "722790abcab24433caa001226bb9f31a64cd5d7f16bce37a5e42474b5e0cc666",
+      "mock-server.cjs": "5cedfe8d11558fd753636d43ad6bda03c1989393284f40bba1b4f59effb26ad4",
+      "build.json": "65a2ef9d3f5b00aa4c58be36eee29a9645b80a2b10a8bf3a23a66f9bf7452d8c"
+    },
+    "guards": {
+      "sourceUnchanged": true,
+      "candidateUnchanged": true,
+      "prepared45AndSignaturesUnchanged": true,
+      "sixAotUnchanged": true,
+      "actualCohortUnchanged": true
+    },
+    "sdkGuards": {
+      "pinned3475": true,
+      "installed3501": true
+    },
+    "ownedProcessMatches": 0,
+    "productionDartIdentityLink": "evidence/production-dart-and-input-path-link.json",
+    "currentDtdReload": "Not executed: root explicitly omitted repetition because all 145 production Dart files match c33 successful owned reload; next consolidated source gets one reload",
+    "currentNativeInputAttempt": "Not executed: unchanged production Dart/main Engine input path; guarded c33 rejection retained",
+    "diagnostics": "architecture-20261225/identity-map-345c/handoff.json"
+  },
+  "currentRecordKey": "consolidatedRecovery20261225",
+  "consolidatedRecovery20261225": {
+    "recordedAtUtc": "2026-12-25T19:48:55.054245+00:00",
+    "scope": "Complete actual gate populations on the same runtime code and candidate. Test-only refreshes are linked by exact unchanged gate-input and artifact scopes; failed prior runs stay failed. Final LIVE documentation changes are outside the frozen source capture.",
+    "sourceIdentity": "276c735bc5dd39339c139435855f0b6ecfe6e29f9dfddb666399e4869cabc4e2",
+    "sourceFileCount": 1468,
+    "runtimeCodeCommit": "d2f47b6",
+    "runtimeCodeIdentity": "299867b9567b885948ee7100e0ad41287890fe4b59630434b344ad9bacfe7043",
+    "sourceAndTestCommits": [
+      "ef9e0a9",
+      "3615d99",
+      "d2f47b6",
+      "7e646e9",
+      "8ba37cf"
+    ],
+    "automatedStatus": "PASS_WITH_EXACT_UNCHANGED_GATE_SCOPE_LINKS",
+    "overallAcceptance": "REJECTED_NATIVE_INPUT",
+    "gates": {
+      "canonicalEngine": {
+        "sourceIdentity": "27638f2442836b488f33d32d3c42fb2f3be7df6a01f7f1e15672f6cc1bf2c48d",
+        "suites": 216,
+        "standardPassed": 21022,
+        "customPassed": 80,
+        "failed": 0,
+        "rawLog": "evidence/full/canonical-engine216.log",
+        "scopeLink": "evidence/final-flutter/unchanged-gate-scope-link.json"
+      },
+      "completeCore": {
+        "sourceIdentity": "eeebdd3fc9e7ab3e94f0d04088ef294542ab36d0d35fb4615cdba0c35e0cd6f2",
+        "files": 264,
+        "passed": 4098,
+        "failed": 0,
+        "rawLog": "evidence/final-dart/complete-core.log",
+        "scopeLink": "evidence/final-flutter/unchanged-gate-scope-link.json"
+      },
+      "completeFlutter": {
+        "sourceIdentity": "276c735bc5dd39339c139435855f0b6ecfe6e29f9dfddb666399e4869cabc4e2",
+        "files": 143,
+        "passed": 1338,
+        "failed": 0,
+        "rawLog": "evidence/final-flutter/complete-flutter.log"
+      },
+      "rendererAssets": {
+        "passed": 6,
+        "failed": 0,
+        "rawLog": "evidence/full/renderer-assets.log",
+        "scopeLink": "evidence/full-scope-reuse.json"
+      },
+      "installedSmoke": {
+        "status": "PASS",
+        "rawLog": "evidence/full/artifact-smoke.log",
+        "scopeLink": "evidence/full-scope-reuse.json"
+      },
+      "fullFlutterAnalysis": {
+        "issues": 0,
+        "secondsReported": 2.8,
+        "rawLog": "evidence/final-flutter/full-flutter-analysis.log"
+      },
+      "pythonToolingCmake": {
+        "passed": 17,
+        "rerun": false,
+        "priorRawLog": "../identity-map-345c/evidence/focused/python-tooling-cmake.log",
+        "exactSubjectByteLink": "evidence/preparation-2/prior17-tooling-source-link.json"
+      }
+    },
+    "releaseCohortSha256": {
+      "node": "d1de76d8edf2fededf6f8b30d244e2c0529ac607923a018283b77e9c74bd932c",
+      "engine.cjs": "3ea780e8ec85172edd2e0468ac33b8f694ed84761421ff22dd6ba8c582296321",
+      "conversion-worker.cjs": "bb25777af56e92a62e151166a4193050f670ec2fc25d0fb92163b35786657a62",
+      "policy-worker.cjs": "2632b25d284b82db3e5ad7d447364b7f615d12d21293804382406d6677e2ef40",
+      "mock-server.cjs": "79b4e1ef4ced858da63aa3ffcb5c46aa2e0ad9a0180f345b31f17908760c92a4",
+      "build.json": "31face11a3d86dcd18280dd5d3dcb344737bfaeb4ff3c7cd0dfd48e172e0e6ec"
+    },
+    "editorCohortSha256": {
+      "node": "d1de76d8edf2fededf6f8b30d244e2c0529ac607923a018283b77e9c74bd932c",
+      "engine.cjs": "3ea780e8ec85172edd2e0468ac33b8f694ed84761421ff22dd6ba8c582296321",
+      "conversion-worker.cjs": "bb25777af56e92a62e151166a4193050f670ec2fc25d0fb92163b35786657a62",
+      "policy-worker.cjs": "2632b25d284b82db3e5ad7d447364b7f615d12d21293804382406d6677e2ef40",
+      "mock-server.cjs": "79b4e1ef4ced858da63aa3ffcb5c46aa2e0ad9a0180f345b31f17908760c92a4",
+      "build.json": "0ae8663519bbed324e458077101325b51ac78e7f8c9b7aed41f91f778ecd5c4f"
+    },
+    "releaseSdkReceipt": {
+      "dartArchiveSha256": "fe8dac5ad2d90d4bc6d285a3abbcc0e8bc07faee1bb3d4001d588c065e5441c1",
+      "dartExecutableSha256": "327991241585ee23f10d8b239a3f8484cb55e5060c665700d19d7e01e62ec94a",
+      "dartRuntimeSha256": "b5d1e787ec2243de46e1ceea0a35fdd48dbb6950dcf9cc54d940c66790af8fb6",
+      "dartVersion": "3.13.4",
+      "engineArchiveSha256": "5a6d8366cee62f088cce88d0ca88cb784149667749d94917cce0b5d19b5b5a12",
+      "engineRevision": "af7e796e161ae0bb1ff0758c71a7105418bd9ded",
+      "frameworkRevision": "6a19cca56475dbfba1478ee68d7bd0c2ef891da1",
+      "frameworkVersion": "3.47.5",
+      "librarySha256": "d57449a5c2ee39e77b9e3488f0703b165c67e0b3c554089f388db96484ae62f1",
+      "mode": "release",
+      "producer": "busyapi-upstream-flutter",
+      "provenance": "pinned-upstream-archives-v1",
+      "source": "https://github.com/flutter/flutter/tree/6a19cca56475dbfba1478ee68d7bd0c2ef891da1",
+      "target": "linux-x64",
+      "version": 2
+    },
+    "ownedMcp": {
+      "status": "PASS",
+      "receipt": "evidence/owned-dtd/mcp-root.json",
+      "appPid": 3894585,
+      "pty": 6307,
+      "sourceUri": "package:busyapi/main.dart",
+      "loadedLibraryCount": 2396,
+      "hotReloadCount": 1,
+      "librariesReloaded": 2,
+      "milliseconds": 715,
+      "runtimeErrors": [],
+      "quit": "Normal q; exit0; exact owned PIDs exited; private prefix empty; no signals used"
+    },
+    "finalGuards": {
+      "sourceUnchanged": true,
+      "releaseUnchanged": true,
+      "releaseCohortUnchanged": true,
+      "debugCohortUnchanged": true,
+      "debugEngineUnchanged": true,
+      "prepared45AndSignaturesUnchanged": true,
+      "sixAotUnchanged": true,
+      "bothSdkIdentitiesUnchanged": true,
+      "exactOwnedPidsExited": true,
+      "privatePrefixEmpty": true
+    },
+    "originalFailedEpochs": [
+      {
+        "epoch": "5aa",
+        "sourceIdentity": "5aa0695dffb47a50a983264ec25ae53fef6a9aa7ee395bffb8186f103e61e457",
+        "status": "FAILED_ANALYSIS_NO_TESTS",
+        "receipt": "evidence/preparation/summary.json"
+      },
+      {
+        "epoch": "572",
+        "sourceIdentity": "57215d753a5e5246121c976d9c3eb580ec9298d35cf8d804d0da099d17d95806",
+        "status": "FAILED_FOCUS_CONFIG_ID_ORACLES_AND_REPLACEMENT_LIFECYCLE",
+        "receipt": "evidence/focused/outcomes.json"
+      },
+      {
+        "epoch": "abf",
+        "sourceIdentity": "abf446d73646c50a5195d0c0e987161bf914e4d2a1f9e86e224460b1c62817c5",
+        "status": "FAILED_SCHEMA_FORM_FEEDBACK_READINESS",
+        "receipt": "evidence/reviewed-retests/summary.json"
+      },
+      {
+        "epoch": "276",
+        "sourceIdentity": "27638f2442836b488f33d32d3c42fb2f3be7df6a01f7f1e15672f6cc1bf2c48d",
+        "status": "FAILED_FULL_CORE_F13_AND_FLUTTER_PUBLICATION_WAIT",
+        "receipt": "evidence/full/summary.json"
+      },
+      {
+        "epoch": "eee",
+        "sourceIdentity": "eeebdd3fc9e7ab3e94f0d04088ef294542ab36d0d35fb4615cdba0c35e0cd6f2",
+        "status": "CORE_FULL_PASS_FLUTTER_FULL_FAILED_FINAL_JOIN",
+        "receipt": "evidence/final-dart/summary.json"
+      }
+    ],
+    "testBoundaryCorrections": [
+      "Generated configuration syntax/path admission permits a same-file alias set; real acquired declarations must authorize it. All collision/path/type/syntax negatives remain.",
+      "Publication awaits its owned terminal state under the existing whole-test bound instead of an unrelated eight-second IO deadline. No filesystem cause was established for the observed timeout.",
+      "Twenty-four known-Future final joins across 21 existing Flutter test files use the existing IO bridge; redundant completion flags and their polling are deleted. UI milestones, error/frame checks, held-pending proofs, network/cancellation deadlines and whole-test bounds remain."
+    ],
+    "runtimeSourceCounts": {
+      "scope": "Same four runtime areas, tracked Dart/TypeScript only. Counts measured at d2f47b6; the runtime bytes remained unchanged through final qualification. Tests, documentation and constant localization source excluded.",
+      "baseline7cc6ab6": {
+        "files": 372,
+        "lines": 117605,
+        "codeSourceIdentity": "67a187d712c4a5e10f1fda0831d268ea6cc722c04c97e5958d8eab2ffd92d6ef",
+        "byArea": {
+          "lib/": {
+            "files": 82,
+            "lines": 40661
+          },
+          "packages/busyapi_core/lib/": {
+            "files": 60,
+            "lines": 34656
+          },
+          "tools/contract_engine/src/": {
+            "files": 227,
+            "lines": 40705
+          },
+          "packages/busyapi_core/bin/": {
+            "files": 3,
+            "lines": 1583
+          }
+        }
+      },
+      "checkpoint0bf8a5a": {
+        "files": 384,
+        "lines": 123875,
+        "codeSourceIdentity": "35bb7ce013e70f3dfc64b69168042413f9ce8b9f5ce56d9251a050f508e9f451",
+        "byArea": {
+          "lib/": {
+            "files": 83,
+            "lines": 40936
+          },
+          "packages/busyapi_core/lib/": {
+            "files": 59,
+            "lines": 34817
+          },
+          "tools/contract_engine/src/": {
+            "files": 239,
+            "lines": 46507
+          },
+          "packages/busyapi_core/bin/": {
+            "files": 3,
+            "lines": 1615
+          }
+        }
+      },
+      "currentD2f47b6": {
+        "files": 377,
+        "lines": 118243,
+        "codeSourceIdentity": "299867b9567b885948ee7100e0ad41287890fe4b59630434b344ad9bacfe7043",
+        "byArea": {
+          "lib/": {
+            "files": 83,
+            "lines": 40986
+          },
+          "packages/busyapi_core/lib/": {
+            "files": 59,
+            "lines": 35204
+          },
+          "tools/contract_engine/src/": {
+            "files": 232,
+            "lines": 40438
+          },
+          "packages/busyapi_core/bin/": {
+            "files": 3,
+            "lines": 1615
+          }
+        }
+      },
+      "deltaOriginal": 638,
+      "deltaStaged": -5632,
+      "deletedProductionFiles": [
+        "packages/busyapi_core/lib/src/form_serialization.dart",
+        "tools/contract_engine/src/migration_access.ts",
+        "tools/contract_engine/src/migration_binary_containers.ts",
+        "tools/contract_engine/src/migration_binary_uses.ts",
+        "tools/contract_engine/src/migration_identity.ts",
+        "tools/contract_engine/src/migration_owner_references.ts",
+        "tools/contract_engine/src/migration_schema_owners.ts",
+        "tools/contract_engine/src/migration_schema_uses.ts",
+        "tools/contract_engine/src/migration_shared_text.ts",
+        "tools/contract_engine/src/swagger_schema_artifact.ts"
+      ],
+      "addedProductionFiles": [
+        "lib/src/workspace/view_state.dart",
+        "tools/contract_engine/src/migration_conditions_output.ts",
+        "tools/contract_engine/src/migration_dependencies_output.ts",
+        "tools/contract_engine/src/migration_emission.ts",
+        "tools/contract_engine/src/migration_newer_output.ts",
+        "tools/contract_engine/src/migration_occurrences.ts",
+        "tools/contract_engine/src/migration_output.ts",
+        "tools/contract_engine/src/migration_payloads.ts",
+        "tools/contract_engine/src/migration_reference_output.ts",
+        "tools/contract_engine/src/migration_relocation.ts",
+        "tools/contract_engine/src/migration_tuple_output.ts",
+        "tools/contract_engine/src/request_preparation.ts",
+        "tools/contract_engine/src/source_capture.ts",
+        "tools/contract_engine/src/swagger_schema_rules.ts",
+        "tools/contract_engine/src/url_form_serialization.ts"
+      ],
+      "excludedLocalizationSourceLines": 1164,
+      "lineAlgorithm": "sum len(file bytes.splitlines())",
+      "identityAlgorithm": "SHA256 of compact JSON sorted [path,SHA256(file bytes)] pairs"
+    },
+    "structuralAbsenceAudit": {
+      "scope": "Static production-source absence audit atd2f47b6; complements executed tests/work probes and does not qualify behavior/native input. Useful TypeScript serialization helpers remain internal to the batch.",
+      "codeSourceIdentity": "299867b9567b885948ee7100e0ad41287890fe4b59630434b344ad9bacfe7043",
+      "symbolChecks": {
+        "historyDigestHelper": {
+          "baselineOccurrences": 4,
+          "currentOccurrences": 0,
+          "paths": [
+            "packages/busyapi_core/lib/src/model.dart"
+          ],
+          "pattern": "\\b_historyTextIdentity\\b"
+        },
+        "retiredRequestRpcRoutes": {
+          "baselineOccurrences": 20,
+          "currentOccurrences": 0,
+          "paths": [
+            "packages/busyapi_core/lib/src/execution.dart",
+            "tools/contract_engine/src/server.ts"
+          ],
+          "pattern": "\\brequest(?:ContentParameters|FormBytes|FormDataValues|FormMediaTypes|MultipartEncoding|MediaBytes)\\b"
+        },
+        "oldIntermediateOwnerSymbols": {
+          "baselineOccurrences": 20,
+          "currentOccurrences": 0,
+          "paths": [
+            "tools/contract_engine/src/migration.ts",
+            "tools/contract_engine/src/migration_schema_owners.ts"
+          ],
+          "pattern": "\\b(?:rememberEntry|entryOwner|MigrationSemanticOrigins)\\b"
+        },
+        "designerFullAnalysisWaits": {
+          "baselineOccurrences": 7,
+          "currentOccurrences": 0,
+          "paths": [
+            "lib/src/designer/designer.dart"
+          ],
+          "pattern": "await c\\.analyse\\("
+        },
+        "sourcePlanFork": {
+          "baselineOccurrences": 2,
+          "currentOccurrences": 0,
+          "paths": [
+            "tools/contract_engine/src/source_plan.ts"
+          ],
+          "pattern": "\\bfork\\("
+        }
+      },
+      "foldingConstructsGraph": false,
+      "liveTransitionMethodsInterpretJsonKeys": false,
+      "deletedProductionFiles": [
+        "packages/busyapi_core/lib/src/form_serialization.dart",
+        "tools/contract_engine/src/migration_access.ts",
+        "tools/contract_engine/src/migration_binary_containers.ts",
+        "tools/contract_engine/src/migration_binary_uses.ts",
+        "tools/contract_engine/src/migration_identity.ts",
+        "tools/contract_engine/src/migration_owner_references.ts",
+        "tools/contract_engine/src/migration_schema_owners.ts",
+        "tools/contract_engine/src/migration_schema_uses.ts",
+        "tools/contract_engine/src/migration_shared_text.ts",
+        "tools/contract_engine/src/swagger_schema_artifact.ts"
+      ],
+      "dependencyManifestAndLockFilesChangedSinceOriginal": false,
+      "inspectedDependencyFiles": [
+        "pubspec.yaml",
+        "pubspec.lock",
+        "packages/busyapi_core/pubspec.yaml",
+        "packages/busyapi_core/pubspec.lock",
+        "tools/contract_engine/package.json",
+        "tools/contract_engine/package-lock.json"
+      ]
+    },
+    "nativeTyping": {
+      "attemptedCurrentEpoch": false,
+      "status": "UNQUALIFIED; previous guarded rejection retained",
+      "lastAttemptSourceIdentity": "c33ea6f0df0e36b1438290fe7fd1e8dc90655c0fbf807d99d0f1d9ebe9740181",
+      "expectedTitle": "edited 3.0.4",
+      "actualTitle": "edited 3.0.",
+      "originalSourceBytes": 430,
+      "originalBytesUnchanged": true,
+      "notReached": [
+        "save",
+        "history",
+        "reopen"
+      ],
+      "independentControls": "Original two-field driver failed on official 3.47.5 and 3.50.1; public separate-UI-thread control also failed. No SDK/provider/pacing/input-ledger change adopted.",
+      "boundedUpstreamFollowup": {
+        "scope": "Read-only bounded public upstream follow-up during current qualification. No verified matching Linux input-delivery-order fix; this is not proof that none exists.",
+        "queries": 7,
+        "assessedNearbyItems": [
+          {
+            "url": "https://github.com/flutter/flutter/issues/190654",
+            "finding": "Open report of proactive clipboard-status probes during EditableText initialization and resume; it does not establish a Linux event-ordering correction."
+          },
+          {
+            "url": "https://github.com/flutter/flutter/pull/199293",
+            "finding": "Linux purpose/autocorrect/obscure hints change, not evidence of delivery-order repair."
+          },
+          {
+            "url": "https://github.com/flutter/flutter/issues/191196",
+            "finding": "Windows IME composition across clients; not verified as a Linux fix."
+          }
+        ],
+        "productionChanges": false,
+        "postedIssueOrComment": false,
+        "diagnostics": "architecture-20261225/native-upstream-followup-search.json"
+      }
+    },
+    "measurementLimits": [
+      "Whole-application source remains 638 lines above the original baseline and 5,632 below the staged checkpoint; no original-baseline net-reduction claim.",
+      "Earlier exact-source work/transport probes retain their own identities and do not qualify current native input or prove physical memory-copy reductions.",
+      "The paired unused-projection transport observation had higher peak process RSS after the change; no memory or latency improvement claimed.",
+      "The viewport prefix probe covers ordinary edits. Line-break edits can still rebuild the underlying line index."
+    ],
+    "diagnostics": "architecture-20261225/consolidated-recovery-final/handoff.json"
   }
 }
