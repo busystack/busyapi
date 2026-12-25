@@ -1803,8 +1803,9 @@ class WorkspaceController extends ChangeNotifier {
   /// Capture a dialog's source after its preceding inline edit is durable.
   /// The current lease already supplies fields when no accepted edit changed it.
   Future<Map<String, dynamic>?> prepareObjectAction(
-    Map<String, dynamic> item,
-  ) async {
+    Map<String, dynamic> item, {
+    Map<String, dynamic> Function(Map<String, dynamic>)? fromProjection,
+  }) async {
     final owner = project,
         selectedRoot = root,
         navigation = _opening,
@@ -1830,8 +1831,26 @@ class WorkspaceController extends ChangeNotifier {
       throw CoreFailure('draft.stale', 'The captured source target changed');
     }
     final before = buffer.generation;
+    final input = draft, inputRevision = draft?.inputRevision;
+    final pendingInput =
+        input != null &&
+        input.pending &&
+        input.root == selectedRoot &&
+        input.buffer == buffer.id &&
+        input.generation == before;
+    // A projected launcher may follow another field's accepted flush. The
+    // actual shared input and revision prove that commit; an unrelated edit
+    // or later input cannot borrow its new generation.
+    bool acceptedInput() =>
+        pendingInput &&
+        draft != null &&
+        identical(draft!.values, input.values) &&
+        draft!.inputRevision == inputRevision &&
+        draft!.generation == buffer.generation &&
+        !draft!.pending;
     if (!await flush() || !current()) return null;
-    if (buffer.generation != before && !rebound()) {
+    if (buffer.generation != before &&
+        !(fromProjection == null ? rebound() : acceptedInput())) {
       throw CoreFailure(
         'draft.stale',
         'Source changed outside the accepted fields',
@@ -1844,19 +1863,45 @@ class WorkspaceController extends ChangeNotifier {
       return item;
     }
     final generation = buffer.generation;
-    final fresh = await owner.inspectObject(
-      selectedRoot,
-      buffer.id,
-      item['pointer'] as String,
-      offset: item['offset'] as int? ?? 0,
-      contextKind: item['kind'] as String?,
-    );
+    // Specialized forms need the captured operation projection, including its
+    // exact example text. Keep this preparation local: semantic feedback and
+    // its independently running check remain owned by analyse().
+    final Map<String, dynamic> result;
+    try {
+      result = fromProjection == null
+          ? await owner.inspectObject(
+              selectedRoot,
+              buffer.id,
+              item['pointer'] as String,
+              offset: item['offset'] as int? ?? 0,
+              contextKind: item['kind'] as String?,
+            )
+          : await owner.check(
+              selectedRoot,
+              schemaEvaluation: false,
+              cancelled: () => !current(),
+            );
+    } on CoreFailure {
+      if (!current()) return null;
+      rethrow;
+    }
     if (!current()) return null;
     if (buffer.generation != generation) {
       throw CoreFailure(
         'draft.stale',
         'Source changed while acquiring its fields',
       );
+    }
+    final fresh = fromProjection == null
+        ? result
+        : <String, dynamic>{
+            ...fromProjection(result),
+            'authoringContext': result['authoringContext'],
+          };
+    if (fresh['resource'] != buffer.id ||
+        fresh['pointer'] != item['pointer'] ||
+        fresh['generation'] != generation) {
+      throw CoreFailure('draft.stale', 'The prepared source target changed');
     }
     return fresh;
   }

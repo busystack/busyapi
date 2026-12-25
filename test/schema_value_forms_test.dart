@@ -197,6 +197,7 @@ void main() {
               () =>
                   controller.form == null &&
                   !controller.checking &&
+                  !controller.checkingSemantics &&
                   controller.buffer!.text != source,
             );
             await finishAction();

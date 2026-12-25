@@ -1124,11 +1124,11 @@ Map<String, dynamic> currentItem(
   BuildContext context,
   WorkspaceController c,
   Map<String, dynamic> item,
+  Map<String, dynamic> projection,
 ) {
   if (item['root'] != null && item['root'] != c.root) {
     throw CoreFailure('draft.root', context.l10n.capturedOperationOtherRoot);
   }
-  final projection = c.projection!;
   return (projection['operations'] as List)
       .cast<Map<String, dynamic>>()
       .firstWhere(
@@ -1140,16 +1140,28 @@ Map<String, dynamic> currentItem(
       );
 }
 
-Future<void> addOperation(BuildContext context, WorkspaceController c) async {
-  if (!await c.flush()) return;
-  await c.analyse();
-  if (!context.mounted) return;
+Future<void> addOperation(
+  BuildContext context,
+  WorkspaceController c, [
+  Map<String, dynamic>? target,
+]) async {
+  var projection = c.projection;
+  final info = await c.prepareObjectAction(
+    target ?? Map<String, dynamic>.from(projection!['info']),
+    fromProjection: (result) {
+      projection = result;
+      return Map<String, dynamic>.from(result['info']);
+    },
+  );
+  if (info == null || !context.mounted) return;
   final l = context.l10n;
-  final info = Map<String, dynamic>.from(c.projection!['info']);
+  final specification = SpecificationContext.fromJson(
+    projection!['specification'],
+  );
   Future<void> apply(Map<String, dynamic> result) async {
     final pointer =
         '/paths/${pointerEscape(result['path'])}/${result['method']}';
-    if ((c.projection!['operations'] as List).any(
+    if ((projection!['operations'] as List).any(
       (x) => x['path'] == result['path'] && x['method'] == result['method'],
     )) {
       throw StateError(l.operationAlreadyExists);
@@ -1177,9 +1189,8 @@ Future<void> addOperation(BuildContext context, WorkspaceController c) async {
           'delete',
           'head',
           'options',
-          if (c.specification?.family != SpecificationFamily.swagger20) 'trace',
-          if (c.specification?.capabilities.additionalOperations == true)
-            'query',
+          if (specification.family != SpecificationFamily.swagger20) 'trace',
+          if (specification.capabilities.additionalOperations) 'query',
         ],
       ),
       FormFieldSpec('path', l.path),
@@ -1215,18 +1226,22 @@ Future<void> moveOperation(
       c.navigationGeneration == navigation &&
       selection ==
           (c.selectedResource, c.selectedPointer, c.selectedOccurrence);
-  if (!await c.flush()) return;
-  await c.analyse();
-  if (!context.mounted || !current()) return;
-  if (item['kind'] != 'operation' || item['role'] != null) {
-    item = currentItem(context, c, item);
-  }
-  final owner = c.project!, l = context.l10n;
-  final descriptor = await owner.inspectObject(
-    c.root!,
-    item['resource'] as String,
-    item['pointer'] as String,
+  final prepared = await c.prepareObjectAction(
+    item,
+    fromProjection: item['kind'] != 'operation' || item['role'] != null
+        ? (projection) => currentItem(context, c, item, projection)
+        : null,
   );
+  if (prepared == null || !context.mounted || !current()) return;
+  item = prepared;
+  final owner = c.project!, l = context.l10n;
+  final descriptor = item['operationContext'] is Map
+      ? item
+      : await owner.inspectObject(
+          c.root!,
+          item['resource'] as String,
+          item['pointer'] as String,
+        );
   if (!context.mounted || !current()) return;
   if (descriptor['generation'] != item['generation']) {
     throw CoreFailure('draft.stale', l.objectActionStale);
@@ -1344,10 +1359,12 @@ Future<void> editParameter(
   Map<String, dynamic> item,
   int? index,
 ) async {
-  if (!await c.flush()) return;
-  await c.analyse();
-  if (!context.mounted) return;
-  item = currentItem(context, c, item);
+  final prepared = await c.prepareObjectAction(
+    item,
+    fromProjection: (projection) => currentItem(context, c, item, projection),
+  );
+  if (prepared == null || !context.mounted) return;
+  item = prepared;
   final existing = index == null
       ? <String, dynamic>{
           'name': '',
@@ -1490,10 +1507,12 @@ Future<void> editResponse(
   Map<String, dynamic> item,
   String? status,
 ) async {
-  if (!await c.flush()) return;
-  await c.analyse();
-  if (!context.mounted) return;
-  item = currentItem(context, c, item);
+  final prepared = await c.prepareObjectAction(
+    item,
+    fromProjection: (projection) => currentItem(context, c, item, projection),
+  );
+  if (prepared == null || !context.mounted) return;
+  item = prepared;
   final response = status == null
       ? <String, dynamic>{}
       : Map<String, dynamic>.from(item['value']['responses'][status]);
@@ -1600,10 +1619,12 @@ Future<void> editProperty(
   String media,
   String? name,
 ) async {
-  if (!await c.flush()) return;
-  await c.analyse();
-  if (!context.mounted) return;
-  item = currentItem(context, c, item);
+  final prepared = await c.prepareObjectAction(
+    item,
+    fromProjection: (projection) => currentItem(context, c, item, projection),
+  );
+  if (prepared == null || !context.mounted) return;
+  item = prepared;
   final schema = item['value']['responses'][status]['content'][media]['schema'];
   if (schema is! Map || schema['\$ref'] != null || schema['type'] != 'object') {
     throw StateError(context.l10n.inlineObjectSchemaRequired);
@@ -1730,19 +1751,25 @@ Future<void> editExample(
   String status,
   String media,
 ) async {
-  if (!await c.flush()) return;
-  await c.analyse();
-  if (!context.mounted) return;
-  item = currentItem(context, c, item);
+  final prepared = await c.prepareObjectAction(
+    item,
+    fromProjection: (projection) => currentItem(context, c, item, projection),
+  );
+  if (prepared == null || !context.mounted) return;
+  item = prepared;
   final value = item['value']['responses'][status]['content'][media];
   if (value['examples'] != null) {
     throw StateError(context.l10n.namedExamplesSource);
   }
-  final initialExample =
-      item['exampleTexts']?[status]?[media] as String? ??
-      const JsonEncoder.withIndent('  ').convert(
-        value.containsKey('example') ? value['example'] : <String, Object?>{},
-      );
+  final initialExample = value.containsKey('example')
+      ? (item['exampleTexts']?[status]?[media])
+      : const JsonEncoder.withIndent('  ').convert(<String, Object?>{});
+  if (initialExample is! String) {
+    throw CoreFailure(
+      'draft.projection',
+      'The original example text is unavailable. Reopen the operation before editing its example.',
+    );
+  }
   final l = context.l10n;
   Future<void> apply(Map<String, dynamic> result) async {
     final initial = initialExample;
@@ -1787,35 +1814,43 @@ Future<void> resumeCapturedForm(
 ) async {
   final captured = c.form;
   if (captured == null) return;
-  captured.verify(
-    c.store!.get(captured.target.buffer),
-    captured.target.root,
-    restoring: true,
-  );
+  final source = c.store!.get(captured.target.buffer), owner = c.project;
+  captured.verify(source, captured.target.root, restoring: true);
+  final verifiedGeneration = source.generation;
   c.form = null;
   c.restoringForm = captured;
   try {
     if (c.root != captured.target.root) {
       await c.selectRoot(captured.target.root);
     }
-    await c.analyse();
     if (!context.mounted) return;
-    final item = captured.kind.startsWith('object.')
-        ? await c.project!.inspectObject(
-            captured.target.root,
-            captured.target.buffer,
-            captured.target.pointer,
-          )
-        : captured.kind == 'operation.add'
-        ? Map<String, dynamic>.from(c.projection!['info'])
-        : (c.projection!['operations'] as List)
-              .cast<Map<String, dynamic>>()
-              .firstWhere(
-                (v) =>
-                    v['pointer'] == captured.target.pointer &&
-                    v['resource'] == captured.target.buffer,
-              );
-    if (!context.mounted) return;
+    if (c.disposed ||
+        !identical(c.project, owner) ||
+        c.root != captured.target.root ||
+        !identical(c.store?.buffers[captured.target.buffer], source) ||
+        source.generation != verifiedGeneration) {
+      throw CoreFailure(
+        'draft.stale',
+        context.l10n.capturedOccurrenceUnavailable,
+      );
+    }
+    final target = <String, dynamic>{
+      'root': captured.target.root,
+      'resource': captured.target.buffer,
+      'pointer': captured.target.pointer,
+      'generation': verifiedGeneration,
+    };
+    if (captured.kind == 'operation.add') {
+      await addOperation(context, c, target);
+      return;
+    }
+    final item = await c.prepareObjectAction(
+      target,
+      fromProjection: captured.kind.startsWith('object.')
+          ? null
+          : (projection) => currentItem(context, c, target, projection),
+    );
+    if (item == null || !context.mounted) return;
     if (item['resource'] != captured.target.buffer ||
         item['pointer'] != captured.target.pointer) {
       throw CoreFailure(
@@ -1905,8 +1940,6 @@ Future<void> resumeCapturedForm(
           Map<String, dynamic>.from(args['field'] as Map),
           args['next'],
         );
-      case 'operation.add':
-        await addOperation(context, c);
       case 'operation.move':
         await moveOperation(context, c, item);
       case 'parameter':
