@@ -273,9 +273,12 @@ for(const inherited of ['servers','parameters'])test(`an independent Operation r
  const before=input.resources.map(resource=>resource.text),review=await planMigration(input);
  assert.equal(review.complete,true,JSON.stringify(review.problems));
  const packet={root:review.outputRoot,snapshot:'cold-operation-inheritance',resources:review.outputs.map(output=>({id:output.id,text:output.text,generation:0}))};
- const owned=await inspect(packet,'First','operation'),doc=owned.graph.docs.get(owned.at.resource);
- const declared=doc.dataNode(owned.at.pointer+'/'+inherited)??doc.dataNode(owned.at.pointer.slice(0,owned.at.pointer.lastIndexOf('/'))+'/'+inherited);
- assert(declared,'The emitted operation must retain its captured inheritance');
+ const owned=await inspect(packet,'First','operation'),local=owned.graph.docs.get(owned.at.resource).dataNode(owned.at.pointer+'/'+inherited);
+ const parent=owned.graph.scopeAs(owned.at.resource,owned.at.pointer.slice(0,owned.at.pointer.lastIndexOf('/')),'path-item');
+ const view=parent&&owned.graph.pathItem(parent);if(view){assert.equal(view.complete,true);assert.equal(view.chainComplete,true);}
+ const field=local?{resource:owned.at.resource,pointer:local.pointer}:view?.fields.get(inherited);
+ assert(field,'The emitted operation must retain its captured local or effective Path Item inheritance');
+ const doc=owned.graph.docs.get(field.resource),declared=doc.dataNode(field.pointer);assert(declared);
  if(inherited==='servers')assert.deepEqual(declared.children.size?JSON.parse(doc.dataJson(declared.pointer)).map(server=>new URL(server.url).href):[],value.map(server=>new URL(server.url).href));
  else {
   const retained=[];
@@ -286,7 +289,18 @@ for(const inherited of ['servers','parameters'])test(`an independent Operation r
     assert.equal(edge.resolution,'resolved');at={resource:edge.targetResource,pointer:edge.targetPointer};
     if(count===31)assert.fail('Parameter aliases must remain finite');
    }
-   retained.push(JSON.parse(owned.graph.docs.get(at.resource).dataJson(at.pointer)));
+   const parameter=JSON.parse(owned.graph.docs.get(at.resource).dataJson(at.pointer));
+   if(parameter.schema){
+    let schema={resource:at.resource,pointer:at.pointer+'/schema'};
+    for(let count=0;count<32;count++){
+     const scope=owned.graph.scopeAs(schema.resource,schema.pointer,'schema');assert(scope&&owned.graph.isEntryUse(scope));
+     const edge=owned.graph.referenceAs(schema.resource,schema.pointer,'$ref','schema');
+     if(!edge){parameter.schema=JSON.parse(owned.graph.docs.get(schema.resource).dataJson(schema.pointer));break;}
+     assert.equal(edge.resolution,'resolved');schema={resource:edge.targetResource,pointer:edge.targetPointer};
+     if(count===31)assert.fail('An inherited Parameter Schema must have a bounded native target');
+    }
+   }
+   retained.push(parameter);
   }
   assert.deepEqual(retained,value);
  }

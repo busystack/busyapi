@@ -70,8 +70,8 @@ original capture. Resource packages store payload bytes separately and load them
 only through their approved package-directory capability. Unknown interpretation
 is an explicit incomplete result, not success or a new filesystem/network loader.
 
-`MigrationExamples` retains original Example
-locations through the existing CST provenance map. It publishes byte copies
+`MigrationExamples` associates original Example locations with their final
+output occurrences. It publishes byte copies
 alongside contract outputs through the same atomic directory writer, with local
 URI routes for cold acquisition. Core verifies each copy against the captured
 snapshot before exposing typed review records; GUI and CLI list exact copied

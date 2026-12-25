@@ -2,7 +2,7 @@ import { graphInput } from './source_capture';
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { SourceError } from './document';
-import { CapturedExampleResources, ExternalExampleError, externalExampleRequests, type ExternalExampleResourcePacket } from './external_examples';
+import { type CapturedExampleResources, ExternalExampleError, externalExampleRequests, type ExternalExampleResourcePacket } from './external_examples';
 import { resolveUri, type ReferenceGraph, type GraphScope } from './reference_graph';
 import type { SourceLocation as PlannedLocation } from './source_plan';
 import type { RelocationField } from './migration_relocation';
@@ -46,11 +46,11 @@ export function migrationExampleBytes(raw:string,media:string):Buffer {
 /** Conversion uses the same original-schema evaluator and codec as Request.
  * Reuse this captured graph, including retrieval aliases and secondary roles;
  * reconstructing it from document text would lose those authorizations. */
-export async function migrationModeledExampleBytes(graph:ReferenceGraph,media:string,text:string,
-    schema?:PlannedLocation,header=false,packets:readonly ExternalExampleResourcePacket[]=[],itemSchema?:PlannedLocation):Promise<Buffer> {
+export async function migrationModeledExampleBytes(graph:ReferenceGraph,exampleResources:CapturedExampleResources,media:string,text:string,
+    schema?:PlannedLocation,header=false,itemSchema?:PlannedLocation):Promise<Buffer> {
     const family=graph.family;if(!isNativeFamily(family))throw new SourceError('migration.example.family','The captured example has no native family',[0,0],'unsupported');
-    const input={...graphInput(graph),snapshot:'migration-example',exampleResources:packets},
-        context={docs:graph.docs,graph,family,exampleResources:new CapturedExampleResources([...packets])};
+    const input={...graphInput(graph),snapshot:'migration-example'},
+        context={docs:graph.docs,graph,family,exampleResources};
     const bytes=(await prepareModeledMedia(input,text,media,schema,header,undefined,context)).bytes;
     if(itemSchema){
         // Whole-content correspondence does not discharge itemSchema. Retain
@@ -77,8 +77,7 @@ const captureIdentity=(capture:Capture)=>capture.state==='available'?
  * Migration publishes exact independent copies, never another payload loader. */
 export class MigrationExamples {
     private readonly bindings=new Map<string,Capture>();
-    constructor(private readonly graphs:readonly ReferenceGraph[],packets:readonly ExternalExampleResourcePacket[]=[]) {
-        const captured=new CapturedExampleResources(packets);
+    constructor(private readonly graphs:readonly ReferenceGraph[],captured:CapturedExampleResources) {
         for(const graph of graphs)for(const request of externalExampleRequests(graph)) {
             const source={resource:request.resource,pointer:request.pointer,
                 range:graph.docs.get(request.resource)!.dataNode(request.pointer)!.range};
@@ -207,8 +206,8 @@ export function proveInlinedMigrationExamples(graph:ReferenceGraph,proofs:readon
 /** Prove acquisition using only the delivered byte set and its local mappings.
  * Cold contract resolution alone does not discover opaque external examples. */
 export function proveMigrationExamples(graph:ReferenceGraph,outputs:readonly MigrationExampleCopy[],
-    packets:readonly ExternalExampleResourcePacket[]):void {
-    const captured=new CapturedExampleResources(packets),expected=new Map<string,MigrationExampleCopy>();
+    captured:CapturedExampleResources):void {
+    const expected=new Map<string,MigrationExampleCopy>();
     for(const output of outputs)for(const occurrence of output.occurrences)expected.set(key(occurrence.destination),output);
     for(const request of externalExampleRequests(graph)) {
         const location={resource:request.resource,pointer:request.pointer},output=expected.get(key(location));

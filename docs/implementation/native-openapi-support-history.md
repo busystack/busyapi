@@ -7305,3 +7305,48 @@ checked framework client-ID rejection also remains. This is source evidence,
 not runtime qualification or proof that no matching upstream fix exists. No later
 SDK was installed or run. Scope, refs and findings are in
 `build/diagnostics/simplification-review-20261114/native-upstream/`.
+
+
+## Superseded single-converter status — 2026-11-16
+
+The following checkpoint text is retained verbatim. Later results appear in the current status and measurement record.
+
+This source cutover remains unqualified. Fresh isolated TypeScript checking and
+all 40 helpers pass. Both selected 20-case groups pass: named Parameter aliases
+and reusable media, including exact example bytes and cold consumers. The full
+Swagger-media group passes 128 of 170 cases and retains 42 failures across body
+example references, ignored Headers, Swagger forward media, common media, reusable
+Media/Path Items and projected Parameter aliases. No failure is waived. Earlier
+cohorts' missing-location and invalid declaration/literal failures are retained
+beside the corrected cohort.
+
+Separate configuration checks pass 81 registered cases and five private fidelity
+and multipart-projector controls. The original complete saved-multipart case
+fails before the projector on both its frozen baseline and configuration-only
+cohort; direct projector controls do not replace that gate. Generic cleanup
+passes nine paired byte/error controls and 31 registered refactoring/context
+cases. These are scoped results, not complete current application qualification.
+
+The four runtime areas now contain 118,631 lines: 6,408 fewer than `0bf8a5a` and
+138 fewer than the recorded Git baseline `7cc6ab6`. These totals include Core CLI
+and exclude tests/documentation. The user's historical archive counts use a
+separate baseline. Six obsolete production modules and their callers are gone;
+the small overall reduction alone does not establish architectural acceptance.
+
+## 2026-12-25 — admitted captures and final native programs
+
+The secondary complete-entry catalog restriction is resolved without inventing
+Swagger routes or native owners. Eighteen original versioned cases require precise
+refusal; sixteen explicit fragment cases retain source, wire, Schema, exact-byte and
+cold-reopen checks. Item and whole sequence predicates now share their selected
+Schema program. Named multipart callbacks retain original part paths rather than
+reconstructing a neutral program. The affected Node cohort passes 2,280 cases in
+sixteen suites; its actual admission probe reports seven to two nonempty admissions
+and 791 to 226 decoded bytes for one 113-byte payload. These are scoped results.
+
+The later mock-startup context handoff has TypeScript checking only at this
+checkpoint. Full current Engine/Core/Flutter and native acceptance remain open.
+The installed SDK had changed to 3.50.1; the official pinned 3.47.5 archive was
+verified and extracted into a private project cache, leaving the installed SDK
+unchanged. Preassembly failures and all earlier failed source/test cohorts remain
+in the diagnostics; no passing full candidate or native journey is inferred.

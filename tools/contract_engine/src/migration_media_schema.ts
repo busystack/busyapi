@@ -40,8 +40,7 @@ export function inactiveMigrationHeader(graph:ReferenceGraph,header:GraphScope):
     return inactiveEncodingHeader(graph,header);
 }
 
-/** Compare intended Swagger Schema programs. References name actual output
- * occurrences; only the last staged adapter supplies physical fixed targets.
+/** Compare intended Swagger Schema programs and their output references.
  * Literal operands keep their captured exact numbers and value membership. */
 function mediaSchemaProgram(input:MigrationOutputOccurrence,
     fixed:(at:MigrationOutputOccurrence)=>MigrationOutputOccurrence|undefined,
@@ -99,8 +98,8 @@ function mediaSchemaProgram(input:MigrationOutputOccurrence,
             if(active.has(identity(target))){const key=cycle(target);return key===undefined?undefined:['recursive:'+key];}
             return visit(target,next,raw,omitExamples);
         };
-        if(at.kind==='reference')return at.keyword==='$dynamicRef'?undefined:follow(at.target);
-        const values=fields(at);if(!values)return at.kind==='address'?undefined:[literal(at)];
+        if(at.kind==='reference'||at.kind==='address')return at.keyword==='$dynamicRef'?undefined:follow(at.target);
+        const values=fields(at);if(!values)return [literal(at)];
         const reference=values.get('$ref');
         if(reference){
             const target=reference.kind==='address'||reference.kind==='reference'?reference.target:fixed(at);
@@ -130,7 +129,7 @@ function mediaSchemaProgram(input:MigrationOutputOccurrence,
                 const parts:string[]=[];
                 for(const member of children){const rules=visit(member,next,name==='items'?false:raw,name==='items'?false:omitExamples);if(!rules)return;parts.push(normalize(rules));}
                 part='['+parts.join(',')+']';
-            }else if(['items','additionalProperties','not'].includes(name)&&fields(child)){
+            }else if(['items','additionalProperties','not'].includes(name)&&(fields(child)||child.kind==='reference'||child.kind==='address')){
                 const rules=visit(child,next,raw&&name==='not');if(!rules)return;part=normalize(rules);
             }else if(['required','enum'].includes(name)&&members(child))part='['+members(child)!.map(literal).sort().join(',')+']';
             else part=literal(child);

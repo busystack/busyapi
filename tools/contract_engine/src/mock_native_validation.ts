@@ -12,7 +12,8 @@ import {SourceDocument} from './document';
 import {createGraph,type Resource} from './engine';
 import {requestOperation} from './execution';
 import {authoredMockResponseExample,authoredMockResponseBytes} from './mock_response_examples';
-import {CapturedExampleResources,type ExternalExampleResourcePacket} from './external_examples';
+import {CapturedExampleResources} from './external_examples';
+import {graphInput} from './source_capture';
 import {SourceError,limits} from './document';
 import {EngineWorkerClient,record} from './engine_worker_client';
 import {mediaTypes} from './media_types';
@@ -29,7 +30,7 @@ import {maximumMockMethodBytes} from './mock_method_transport';
 import {MockSchemaSamples,mockSampleProducer} from './mock_schema_samples';
 export type {NativeMockCheck} from './mock_projection';
 
-export type MockCapture={root:string;snapshot:string;resources:Resource[];exampleResources?:readonly ExternalExampleResourcePacket[]};
+export type MockCapture=Readonly<{snapshot:string;context:ReturnType<typeof createGraph>}>;
 type BodyDeclaration={required:boolean;source:SourceLocation;content:NativeMedia[]};
 type ResponseSelection=Readonly<{declaration:string;status:number}>;
 type WirePreparation=Readonly<{mediaType:string;body?:Readonly<{identity:string;status:number;originalData:string;expectedData:string|true;omittedFields:readonly string[];partSchemas:Readonly<Record<string,string>>}>}>;
@@ -46,8 +47,8 @@ export function mockCapture(value:unknown):MockCapture {
     });
     if(!resources.some(resource=>resource.id===value.root)||new Set(resources.map(resource=>resource.id)).size!==resources.length)
         throw new SourceError('mock.capture','The captured native root is missing or resource identities repeat');
-    const examples=new CapturedExampleResources(value.exampleResources??[]).packets();
-    return {root:value.root,snapshot:value.snapshot,resources,...(examples.length?{exampleResources:examples}:{})};
+    const examples=new CapturedExampleResources(value.exampleResources??[]);
+    return {snapshot:value.snapshot,context:createGraph({root:value.root,resources},'planner',examples)};
 }
 
 /** Native request checks consume the original immutable graph. Prism receives
@@ -62,9 +63,10 @@ export class MockNativeValidation {
     private readonly examples:CapturedExampleResources;
 
     constructor(private readonly capture:MockCapture) {
-        this.context=createGraph(capture);
-        this.client=new EngineWorkerClient(capture);
-        this.examples=new CapturedExampleResources(capture.exampleResources??[]);
+        this.context=capture.context;
+        this.examples=this.context.exampleResources;
+        const examples=this.examples.packets();
+        this.client=new EngineWorkerClient({...graphInput(this.context.graph),snapshot:capture.snapshot,...(examples.length?{exampleResources:examples}:{})});
         this.samples=new MockSchemaSamples(this.context.graph,(instances,signal)=>this.evaluateInstances(instances,signal),capture.snapshot);
         for(const operation of this.context.graph.operations())if(operation.role==='operation') {
             const key=JSON.stringify([operation.path,mockWireMethod(operation)]);
@@ -119,7 +121,7 @@ export class MockNativeValidation {
         const cached=this.plans.get(key);if(cached)return cached;
         const operation=this.operations.get(key);
         if(!operation)throw new SourceError('mock.operation.owner','The selected mock route has no captured native owner');
-        const description=requestOperation({...this.capture,resource:operation.source.resource,pointer:operation.source.pointer,occurrence:operation.occurrence},this.context);
+        const description=requestOperation({...graphInput(this.context.graph),snapshot:this.capture.snapshot,resource:operation.source.resource,pointer:operation.source.pointer,occurrence:operation.occurrence},this.context);
         const plan={operation,description,body:this.declaration(description.requestBody,operation)};
         if(this.plans.size>=128)this.plans.clear();
         this.plans.set(key,plan);return plan;

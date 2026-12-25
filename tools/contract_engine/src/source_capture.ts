@@ -90,11 +90,13 @@ export function parseResource(resource:Resource):SourceDocument {
     }
     return doc;
 }
-export function createGraph(input: any,intent:'ordinary'|'planner'='planner') {
+// Internal contextual views may share the already-admitted byte set. Fresh
+// raw calls still validate packets at the original return boundary, even hits.
+export function createGraph(input: any,intent:'ordinary'|'planner'='planner',capturedExamples?:CapturedExampleResources) {
     const reusable=intent==='ordinary'&&canonicalCapture(input);
     if(reusable)for(const [context,cost]of contextualGraphs)if(sameCapture(context,input)){
         contextualGraphs.delete(context);contextualGraphs.set(context,cost);
-        return {...context,exampleResources:new CapturedExampleResources(input.exampleResources)};
+        return {...context,exampleResources:capturedExamples??new CapturedExampleResources(input.exampleResources)};
     }
     const docs:ReadonlyMap<string,SourceDocument> = new Map<string, SourceDocument>((input.resources as Resource[]).map(r => [r.id, parseResource(r)]));
     const root = docs.get(input.root);
@@ -118,6 +120,6 @@ export function createGraph(input: any,intent:'ordinary'|'planner'='planner') {
             contextualGraphs.set(Object.freeze({docs,family,graph}),cost);contextualCost+=cost;
         }
     }
-    return {docs,family,exampleResources:new CapturedExampleResources(input.exampleResources),graph};
+    return {docs,family,exampleResources:capturedExamples??new CapturedExampleResources(input.exampleResources),graph};
 }
 

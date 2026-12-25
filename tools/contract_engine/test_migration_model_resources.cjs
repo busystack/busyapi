@@ -45,7 +45,7 @@ for(const format of ['yaml','json'])test(`${format} whole identified discriminat
   const packet={...output,root:review.changes.find(change=>change.resource===ids[index]).destination},graph=createGraph(packet).graph;
   assert.equal(analyse(packet).status,'complete');assert.deepEqual(await evaluations(packet,'/components/schemas/Base',texts),expected);
   const at=material(graph,packet.root,'/components/schemas/Base');
-  const embedded=graph.scopeAs(at.resource,at.pointer+'/properties/child','schema');assert.equal(embedded.resourcePointer,embedded.pointer);
+  const child=material(graph,at.resource,at.pointer+'/properties/child'),embedded=graph.scopeAs(child.resource,child.pointer,'schema');assert.equal(embedded.resourcePointer,embedded.pointer);
   assert.equal(graph.docs.get(embedded.resource).dataNode(embedded.pointer).value.type,'integer');
   const binding=graph.referenceAs(at.resource,at.pointer+'/discriminator/mapping','chosen','schema')??graph.references.find(reference=>reference.resource===at.resource&&reference.pointer===at.pointer+'/discriminator/mapping'&&reference.keyword==='chosen');
   assert(binding);assert.equal(binding.resolution,'resolved');assert.equal(graph.docs.get(binding.targetResource).dataNode(binding.targetPointer).value['x-entry'],entry);
@@ -134,7 +134,16 @@ test('implicit allOf model names seed shared ownership even without explicit map
   const packet={...output,root:review.changes.find(change=>change.resource===ids[index]).destination},graph=createGraph(packet).graph;
   assert.deepEqual(await evaluations(packet,'/components/schemas/Base',texts),[true,true,true,false]);
   const at=material(graph,packet.root,'/components/schemas/Base');
-  assert.deepEqual(JSON.parse(JSON.stringify(at.value.discriminator)),{propertyName:'kind'},'Implicit names need no invented discriminator mapping');
+  assert.deepEqual(Object.fromEntries(Object.entries(at.value.discriminator).filter(([field])=>field!=='mapping')),{propertyName:'kind'});
+  if(at.value.discriminator.mapping!==undefined){
+   assert.deepEqual(Object.keys(at.value.discriminator.mapping).sort(),['Base',name].sort(),'Explicit spellings retain exactly the original native implicit names');
+   for(const label of ['Base',name]){
+    const reference=graph.references.find(reference=>reference.connection==='discriminator'&&reference.resource===at.resource&&reference.pointer===at.pointer+'/discriminator/mapping'&&reference.keyword===label);
+    assert(reference);assert.equal(reference.resolution,'resolved');
+    const actual=material(graph,reference.targetResource,reference.targetPointer),expected=material(graph,packet.root,'/components/schemas/'+label);
+    assert.deepEqual([actual.resource,actual.pointer],[expected.resource,expected.pointer],label+' retains its actual native component target');
+   }
+  }
   const page=choices(packet,at);assert.equal(page.complete,true);assert.deepEqual(page.entries.filter(value=>value.role==='component'&&value.target.resource===packet.root).map(value=>value.label),[name]);
  }
 });

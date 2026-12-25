@@ -249,13 +249,11 @@ test('ordinary contextual graphs preserve root interpretation and complete resou
  const reversed=ordinaryGraph({...first,resources:[...resources].reverse()});assert.notEqual(reversed.graph,modern.graph);assert.deepEqual([...reversed.docs.keys()],resources.map(resource=>resource.id).reverse());
  const added=ordinaryGraph({...first,resources:[...resources,{id:'file:///capture/extra.json',generation:0,text:'{}'}]});assert.notEqual(added.graph,modern.graph);assert(added.docs.has('file:///capture/extra.json'));
 });
-test('explicit occurrence and planner seed maps never alias ordinary cached interpretations',()=>{
+test('explicit occurrences never alias ordinary cached interpretations',()=>{
  const input=ordinaryCapture('file:///capture/seeded.json'),ordinary=ordinaryGraph(input);
  const occurrences=[{resource:input.root,pointer:'/x-data',kind:'schema'}];
  const explicit=ordinaryGraph({...input,occurrences});assert.notEqual(explicit.graph,ordinary.graph);assert.notEqual(ordinaryGraph({...input,occurrences}).graph,explicit.graph);
- const planning=Symbol.for('busyapi-planning-occurrences'),values=[{...occurrences[0],family:'3.2',dialect:'https://json-schema.org/draft/2020-12/schema',metadataOnly:true}],contexts=new Map([[input.root,values]]);
- const planned=ordinaryGraph({...input,[planning]:contexts});assert.notEqual(planned.graph,ordinary.graph);assert.notEqual(ordinaryGraph({...input,[planning]:contexts}).graph,planned.graph);
- contexts.clear();assert.equal(ordinaryGraph(input).graph,ordinary.graph);
+ assert.equal(ordinaryGraph(input).graph,ordinary.graph);
 });
 test('context hits still reject malformed captures and validate fresh external example packets',()=>{
  const input=ordinaryCapture('file:///capture/examples.json'),first=ordinaryGraph(input);

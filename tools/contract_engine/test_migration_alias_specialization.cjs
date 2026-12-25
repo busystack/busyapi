@@ -75,7 +75,7 @@ test(`${version} ${format} ${flag} shared directional owners migrate to ${target
         assert(change.after.includes('# Preserve schema comments and exact literals'));
         assert(review.outputs.some(output=>output.text.includes('# retain property use')));assert(change.after.includes('# retain literal consumer'));
         assert(change.after.includes('x-exact: &exact'));assert(change.after.includes('x-exact-copy: *exact'));
-        assert(review.presentationChanges.some(change=>change.resource===model.id&&change.pointer==='/x-model'));
+        assert.equal(change.after,before[1],'The complete retained original model and its literal alias bindings remain byte-for-byte unchanged');
     }
     assert.deepEqual(input.resources.map(resource=>resource.text),before);
     const repeated=await planMigration(input);assert.equal(repeated.identity,review.identity);assert.deepEqual(repeated.outputs,review.outputs);

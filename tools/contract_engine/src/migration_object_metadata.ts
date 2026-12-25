@@ -326,7 +326,7 @@ export function compileMigrationMediaExamples(context:ReferenceGraph,owners:read
         let common:MigrationOutputOccurrence|undefined;
         for(const selection of plan.media){
             const original=selection.input.schema,override=selection.override&&original?Object.freeze({identity:JSON.stringify(['body-example-override',context.root,original.resource,original.pointer]),omitBodyExamples:true as const}):undefined;
-            let schema=original?callbacks.schema(context,original,override,selection.input.occurrence):undefined,example:MigrationOutputOccurrence|undefined;
+            let schema=original?callbacks.schema(context,original,override,selection.input.occurrence):mediaOutputMembers(selection.input.planned).get('schema'),example:MigrationOutputOccurrence|undefined;
             if(plan.valid&&selection.rendered){
                 const value=selection.rendered;
                 example=plan.scope.kind==='request-body'&&common?common:Object.freeze({...value.occurrence});

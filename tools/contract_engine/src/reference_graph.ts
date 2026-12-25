@@ -1,10 +1,11 @@
 import { children, isReferenceObject, supportsReference } from './contexts';
 import { SourceDocument, SourceError, escape, limits, type Range } from './document';
 import {swaggerFileChoiceTargets} from './swagger_file';
+import {ParameterSemantics,operationPathItem} from './parameter_semantics';
 import {resolveIri} from '@hyperjump/uri';
 import {specificationDeclaration, defaultSchemaDialect, modernFamily, restrictedSchemaDialect, swaggerSchemaDialect, isNativeFamily, capabilitiesFor, Specification,declaredSchemaDialect} from './specification';
 
-export const schemaRoleContextRevision='9';
+export const schemaRoleContextRevision='10';
 
 export const knownDialects = new Set([
     restrictedSchemaDialect,
@@ -189,12 +190,27 @@ export class ReferenceGraph {
             }
         }
         const selected=new Set<string>(),pending:GraphScope[]=[this.scopeAs(this.root,'','root')!];
+        let parameters:ParameterSemantics|undefined;
         const enteredResources=new Set<string>(),waiting=new Map<string,GraphScope[]>();
         for(const occurrence of occurrences){const scope=this.scopeAs(occurrence.resource,occurrence.pointer,occurrence.kind);if(scope)pending.push(scope);}
         for(let index=0;index<pending.length;index++){
             admit();const scope=pending[index],id=this.useIdentity(scope);
             if(selected.has(id))continue;
             selected.add(id);pending.push(...edges.get(id)??[]);
+            if(scope.kind==='operation'){
+                const parent=operationPathItem(this,scope.resource,scope.pointer);
+                if(parent&&!selected.has(this.useIdentity(parent))){
+                    // An entered Operation consumes these inherited inputs;
+                    // its parent's other methods remain unentered.
+                    for(const parameter of (parameters??=new ParameterSemantics(this)).operation(scope.resource,scope.pointer,parent).visible.filter(parameter=>parameter.inherited)){
+                        const input=this.scopeAs(parameter.source.resource,parameter.source.pointer,'parameter');if(input)pending.push(input);
+                    }
+                    if(!this.docs.get(scope.resource)!.dataNode(scope.pointer+'/servers')){
+                        const field=this.pathItem(parent).fields.get('servers'),input=field&&this.scopeAs(field.resource,field.pointer,'server-array');
+                        if(input)pending.push(input);
+                    }
+                }
+            }
             if(scope.kind==='schema'){
                 const resource=schemaResourceContextIdentity(scope);
                 if(!enteredResources.has(resource)){

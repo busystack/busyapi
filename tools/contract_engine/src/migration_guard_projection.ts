@@ -10,7 +10,7 @@ import { decimal } from './exact_numbers';
 type MigrationApplicationKind='condition'|'dependency'|'allOf'|'anyOf'|'oneOf';
 
 export type ConditionPlan=Readonly<{selected?:'then'|'else'|'both';assertCondition?:boolean;complement?:Record<string,unknown>;
-    exactComplement?:Readonly<{field:string;raw:string}>;erase?:boolean;
+    exactComplement?:Readonly<{field:string;raw:string}>;predicateScopes?:readonly GraphScope[];erase?:boolean;
     projected?:readonly Readonly<{name:'then'|'else';plan:GuardProjection}>[]}>;
 
 /** Prove reductions using sibling assertions and the actual branch languages.
@@ -23,6 +23,7 @@ export function conditionalPlan(graph:ReferenceGraph,scope:GraphScope,target:str
     const coveredProperties=new Set(premises.flatMap(parent=>proofs.conjuncts(parent).flatMap(part=>
         Object.keys(graph.docs.get(part.resource)!.dataNode(part.pointer)?.value?.properties??{}))));
     let selectedPredicate=predicate,conditionDoc=doc,condition=doc.dataNode(predicate.pointer)?.value;
+    const predicateScopes:GraphScope[]=[predicate];
     const followed=new Set<string>();
     while(condition&&typeof condition==='object'&&!Array.isArray(condition)){
         const fields=Object.keys(condition).filter(field=>!['$id','$schema','$anchor','$dynamicAnchor'].includes(field));
@@ -39,7 +40,7 @@ export function conditionalPlan(graph:ReferenceGraph,scope:GraphScope,target:str
                 resolved=graph.scopeAs(child.resource,child.pointer+'/not','schema');
         }
         if(!resolved)break;
-        selectedPredicate=resolved;conditionDoc=graph.docs.get(resolved.resource)!;condition=conditionDoc.dataNode(resolved.pointer)?.value;
+        predicateScopes.push(resolved);selectedPredicate=resolved;conditionDoc=graph.docs.get(resolved.resource)!;condition=conditionDoc.dataNode(resolved.pointer)?.value;
     }
     if(proofs.conjuncts(predicate).some(part=>part.resource===scope.resource&&part.pointer===scope.pointer))return;
     const positive=graph.scopeAs(scope.resource,scope.pointer+'/then','schema'),negative=graph.scopeAs(scope.resource,scope.pointer+'/else','schema');
@@ -71,7 +72,7 @@ export function conditionalPlan(graph:ReferenceGraph,scope:GraphScope,target:str
             if(numeric&&typeof condition[field]==='number'){
                 const lower=field==='minimum'||field==='exclusiveMinimum',bound=lower?'maximum':'minimum';
                 return {selected:'else',complement:{type:'number',[lower?'exclusiveMaximum':'exclusiveMinimum']:!field.startsWith('exclusive')},
-                    exactComplement:{field:bound,raw:conditionDoc.dataJson(selectedPredicate.pointer+'/'+field)}};
+                    exactComplement:{field:bound,raw:conditionDoc.dataJson(selectedPredicate.pointer+'/'+field)},predicateScopes:Object.freeze(predicateScopes)};
             }
             const domain=field.endsWith('Length')?'string':field.endsWith('Items')?'array':field.endsWith('Properties')?'object':undefined;
             if(domain&&/^(?:min|max)(?:Length|Items|Properties)$/.test(field)){
@@ -80,7 +81,7 @@ export function conditionalPlan(graph:ReferenceGraph,scope:GraphScope,target:str
                     const lower=field.startsWith('min'),bound=exact.coefficient*10n**exact.exponent+(lower?-1n:1n);
                     return bound<0n?{selected:'else',complement:restrictedBooleanSchema(false,target)}:
                         {selected:'else',complement:{type:domain,...(domain==='array'?{items:{}}:{})},
-                            exactComplement:{field:(lower?'max':'min')+field.slice(3),raw:String(bound)}};
+                            exactComplement:{field:(lower?'max':'min')+field.slice(3),raw:String(bound)},predicateScopes:Object.freeze(predicateScopes)};
                 }
             }
         }
@@ -138,8 +139,8 @@ export function constantCondition(graph:ReferenceGraph,initial:GraphScope):boole
 
 /** Type/enum/const assertions collect no instance-location annotations. When
  * both branches have the same exact schema and resource context, selection
- * cannot change either assertions or annotations. Keep all three authored
- * schemas as material owners while applying the shared branch once. */
+ * cannot change either assertions or annotations. Retain each original Schema
+ * interpretation while applying the shared branch once. */
 export function equivalentConditionBranches(graph:ReferenceGraph,scope:GraphScope):boolean {
     const doc=graph.docs.get(scope.resource)!,condition=graph.scopeAs(scope.resource,scope.pointer+'/if','schema');
     const value=doc.dataNode(scope.pointer+'/if')?.value;

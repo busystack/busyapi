@@ -15,6 +15,20 @@ async function valid(input,text,bytes=false,pointer=at+'/schema',resource=input.
  assert.equal(checked.runtimeEvaluations.length,1);assert.equal(checked.runtimeEvaluations[0].complete,true);
  return checked.runtimeEvaluations[0].valid;
 }
+function nativeSchema(graph,resource,pointer){
+ const seen=new Set();
+ for(let depth=0;depth<128;depth++){
+  const key=JSON.stringify([resource,pointer]);assert(!seen.has(key),'An independent Schema forwarder must not cycle');seen.add(key);
+  const scope=graph.scopeAs(resource,pointer,'schema');assert(scope&&graph.isEntryUse(scope),'The independent member retains its actual native Schema role');
+  const edge=graph.referenceAs(resource,pointer,'$ref','schema');
+  if(edge){assert.equal(edge.resolution,'resolved');resource=edge.targetResource;pointer=edge.targetPointer;continue;}
+  const value=graph.docs.get(resource).dataNode(pointer).value;
+  if(Array.isArray(value?.allOf)&&value.allOf.length===1&&Object.keys(value).every(name=>name==='allOf'||
+   ['title','description','default','example','examples','externalDocs','xml','readOnly','writeOnly','deprecated'].includes(name)||name.startsWith('x-'))){pointer+='/allOf/0';continue;}
+  return {resource,pointer};
+ }
+ assert.fail('An independent Schema binding exceeds its captured reference bound');
+}
 async function review(input){
  const original=JSON.stringify(input),result=await planMigration(input);assert.equal(JSON.stringify(input),original);
  assert.equal(result.complete,true,JSON.stringify(result.problems));const cold={root:result.outputRoot,resources:result.outputs,snapshot:'tuple-cold'},analysis=analyse(cold);
@@ -69,7 +83,7 @@ module.exports=function register(group){
  if(group==='multipart')test('R3d1b3 byte certificate rejects reordered heterogeneous repetitions and Header changes',async()=>{
   const {input}=capture('3.2.1','json','3.0.4',tuple([{type:'integer',const:1},{type:'string',const:'雪'}]));
   const graph=createGraph(input).graph,{prepareNamedMultipart,NamedMultipartEquivalence,proveNamedMultipartWire}=require('./dist/migration_invariants.cjs');
-  await prepareNamedMultipart([graph],'3.0');
+  await prepareNamedMultipart([graph],'3.0',createGraph(input).exampleResources);
   const certificate=new NamedMultipartEquivalence(graph).prove(graph.scopeAs(input.root,at,'media'),['multipart/form-data'],'3.0').certificate;
   assert(certificate.language.tuples.length);const buffer=bytes=>({bytes,contentType:'multipart/form-data; boundary=Tuple'});
   const before=buffer(wire(['1','"雪"']));assert.equal(proveNamedMultipartWire(certificate,before,before),true);
@@ -86,10 +100,9 @@ module.exports=function register(group){
    Second:{type:'string',const:'雪',default:'雪',example:'雪',title:'Text',description:'Second value'}})});
   const {cold,graph}=await review(input);assert(graph.entryReferences().filter(edge=>edge.kind==='schema').every(edge=>edge.resolution==='resolved'));
   await equivalent(input,cold,['1','"雪"'],true);await equivalent(input,cold,['"雪"','1'],false);
-  const independent=graph.referenceAs(cold.root,'/components/schemas/Original','$ref','schema');
-  assert.equal(independent.resolution,'resolved');
+  const independent=nativeSchema(graph,cold.root,'/components/schemas/Original');
   const instance='[{"tag":1},{"tag":"雪"}]';
-  assert.equal(await valid(cold,instance,false,independent.targetPointer,independent.targetResource),true);
+  assert.equal(await valid(cold,instance,false,independent.pointer,independent.resource),true);
   const {evaluateMigrationAnnotations}=require('./dist/migration_annotations.cjs');
   const annotations=async(packet,text)=>{
    const result=await evaluateMigrationAnnotations({...packet,runtimeInstances:[{subject:'request-body',location:'annotations',text,schema:{resource:packet.root,pointer:at+'/schema'}}]});
@@ -108,7 +121,7 @@ module.exports=function register(group){
  if(group==='owners')test('R3d1b3 final correspondence rejects changed guards, complete tuples and codecs',async()=>{
   const {input}=capture('3.2.1','json','3.0.4',tuple([{type:'integer',const:1},{type:'string',const:'雪'}])),{result,cold,graph:baseline}=await review(input);
   const source=createGraph(input).graph,{prepareNamedMultipart,NamedMultipartEquivalence,proveMigrationPositionalEncoding}=require('./dist/migration_invariants.cjs');
-  await prepareNamedMultipart([source],'3.0');
+  await prepareNamedMultipart([source],'3.0',createGraph(input).exampleResources);
   const certificate=new NamedMultipartEquivalence(source).prove(source.scopeAs(input.root,at,'media'),['multipart/form-data'],'3.0').certificate;
   const delivered=baseline.docs.get(cold.root);
   assert.deepEqual([...delivered.dataNode(at+'/schema/enum').children.values()].map(node=>delivered.dataJson(node.pointer)),certificate.language.projected);

@@ -255,13 +255,18 @@ test(`${format} mixed Swagger/3.0 entries preserve different read-only request p
 });
 
 function terminalSchema(graph,resource,pointer){
-    const seen=new Set();
-    while(true){
-        const id=resource+'#'+pointer;assert(!seen.has(id));seen.add(id);
-        const reference=graph.referenceAs(resource,pointer,'$ref','schema');
-        if(!reference)return graph.scopeAs(resource,pointer,'schema');
-        assert.equal(reference.resolution,'resolved');resource=reference.targetResource;pointer=reference.targetPointer;
-    }
+ const seen=new Set(),metadata=['title','description','default','example','examples','externalDocs','xml','readOnly','writeOnly','deprecated'];
+ while(true){
+  const identity=JSON.stringify([resource,pointer]);assert(!seen.has(identity),'A Schema forwarder must not form a reference-only cycle');seen.add(identity);
+  const scope=graph.scopeAs(resource,pointer,'schema');assert(scope,'The named member and every forwarder retain an actual Schema role');
+  const reference=graph.referenceAs(resource,pointer,'$ref','schema');
+  if(reference){assert.equal(reference.resolution,'resolved');resource=reference.targetResource;pointer=reference.targetPointer;continue;}
+  const value=graph.docs.get(resource).dataNode(pointer).value;
+  if(Array.isArray(value?.allOf)&&value.allOf.length===1&&Object.keys(value).every(name=>name==='allOf'||metadata.includes(name)||name.startsWith('x-'))){
+   pointer+='/allOf/0';continue;
+  }
+  return scope;
+ }
 }
 
 for(const format of ['yaml','json'])for(const target of ['3.1.2','3.2.1'])for(const composed of [false,true])

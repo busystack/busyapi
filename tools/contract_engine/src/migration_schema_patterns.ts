@@ -6,6 +6,7 @@ import type { MigrationPropertyDomains } from './migration_schema_name_domains';
 import { MigrationSchemaProofs } from './migration_schema_proofs';
 import { universalNamePatterns as universalPatterns, finiteRegexNameSuperset } from './migration_schema_regex';
 import { capturedMigrationOccurrence, type MigrationOutputOccurrence } from './migration_occurrences';
+import {migrationUnevaluatedMapping} from './migration_schema_unevaluated';
 
 type PatternUse=Readonly<{pointer:string;names:readonly string[]|undefined}>;
 
@@ -95,7 +96,8 @@ export class MigrationPatternProperties {
             conjunctions.push(mapping([['properties',mapping(use.names.map(name=>[name,schema(original)] as const))]]));
             // Only the containing additionalProperties needs shielding. A
             // separate conjunction must still apply every matching pattern.
-            if(!universal&&document.dataNode(scope.pointer+'/additionalProperties'))for(const name of use.names)
+            if(!universal&&(document.dataNode(scope.pointer+'/additionalProperties')||
+                migrationUnevaluatedMapping(document.dataNode(scope.pointer)!.value,'unevaluatedProperties')==='local'))for(const name of use.names)
                 if(!document.dataNode(properties+'/'+escape(name)))placeholders.set(name,mapping([]));
         }
         if(placeholders.size){

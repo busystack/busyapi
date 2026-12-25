@@ -42,16 +42,17 @@ function fixture(version,format,independent=true,bodyMode){
  return {root,resources,snapshot:'coordinated-documents',destination:'file:///converted/'};
 }
 for(const format of ['yaml','json'])test(`${format} planning retains entry, direction, resource and literal interpretations independently`,async()=>{
- const input=fixture('2.0',format,true,'inline'),primary=createGraph(input),problems=[];
+ const input=fixture('2.0',format,true,'inline'),primary=createGraph(input);
  assert.equal(analyse(input).status,'complete');
- const contexts=migrationDocumentContexts(input,primary,(...problem)=>{problems.push(problem);return false;});
- assert.deepEqual(problems,[]);assert.equal(contexts.length,3);
+ const contexts=migrationDocumentContexts(input,primary);
+ assert.equal(contexts.length,3);
  for(const context of contexts){
   const resource='file:///owners/models.'+format,shared=context.graph.scopeAs(resource,'/definitions/Node','schema');
   assert(shared&&context.graph.isEntryUse(shared));
   assert.equal(shared.family,'2.0');assert.equal(shared.dialect,'urn:busyapi:schema-dialect:swagger-2.0');
   assert.equal(shared.base,resource);assert.equal(shared.resourcePointer,'');
-  assert.equal(context.graph.literalContainer(context.graph.root,'/x-literal/$ref'),'/x-literal');
+  const authoredLiteral=primary.docs.get(context.graph.root).dataNode('/x-literal');
+  assert.equal(context.graph.literalContainer(context.graph.root,'/x-literal/$ref'),authoredLiteral?'/x-literal':undefined);
   assert(!context.graph.entryReferences().some(reference=>reference.resource===context.graph.root&&reference.pointer.startsWith('/x-literal')));
   const capture={...input,root:context.graph.root},payloads=['{"n":9007199254740993.000}','{"n":1}'];
   for(const subject of ['request-body','response-body']){
@@ -214,11 +215,14 @@ test(`Swagger ${format} ${bodyMode} body owners survive coordinated upgrade to $
  }
  assert.deepEqual(input.resources.map(r=>r.text),before);
 });
-for(const format of ['yaml','json'])test(`R3b ${format} only foreign Paths consumers keep reusable Path Item aliases native in Swagger`,async()=>{
- const fixture=require('./migration_b05_r3b_fixture.cjs'),{input,entry,objects}=fixture.capture(format);
+for(const format of ['yaml','json'])for(const libraryFragment of [false,true])
+test(`R3b ${format} ${libraryFragment?'foreign Paths consumers keep fragment Path Item aliases native in Swagger':'a foreign consumer cannot activate a complete library for Swagger'}`,async()=>{
+ const fixture=require('./migration_b05_r3b_fixture.cjs'),{input,entry,objects}=fixture.capture(format,'3.2.1',{libraryFragment});
  delete entry.paths['/second'];objects.components.pathItems.Item.post.operationId='originalIdentity';
  input.resources[0].text=fixture.render(entry,format);input.resources[1].text=fixture.render(objects,format);
- const before=JSON.stringify(input),review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
+ const before=JSON.stringify(input),review=await planMigration(input);
+ if(!libraryFragment){fixture.assertCatalogueRefusal(review,input,before);return;}
+ assert.equal(review.complete,true,JSON.stringify(review.problems));fixture.assertFragmentBytes(review,input);
  const cold=fixture.reopened(review),graph=createGraph(cold).graph;
  assert.equal(graph.operations().length,1);const operation=graph.operations()[0];
  assert.equal(operation.path,'/first');assert.equal(graph.docs.get(operation.source.resource).dataNode(operation.source.pointer+'/operationId').value,'originalIdentity');

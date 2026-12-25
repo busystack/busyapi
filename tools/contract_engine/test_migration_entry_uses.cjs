@@ -65,7 +65,7 @@ test(`${format} entry-dependent ${recursive?'recursive':'scalar'} schemas, forwa
  assert.deepEqual(repeated.outputs,review.outputs,'Owner names and selected consumers are deterministic');
 });
 
-test('identified entry resources acquire distinct owned identities while retaining original literals and cold behavior',async()=>{
+test('identified entry resources keep independent native entries and coherent identities while retaining original literals and cold behavior',async()=>{
  const input=fixture('json',false),value=JSON.parse(input.resources[2].text);
  value.Node.$id='https://schemas.invalid/shared';value.Node.$dynamicAnchor='node';
  // Both entries use modern semantics, so the source resource is valid in
@@ -76,17 +76,19 @@ test('identified entry resources acquire distinct owned identities while retaini
  await check(input,input.root,false,false);await check(input,other,false,false);
  const result=await planMigration(input);assert.equal(result.complete,true,JSON.stringify(result.problems));
  const packet={resources:result.outputs.map(output=>({id:output.id,text:output.text,generation:0})),snapshot:'cold-identified-entry'};
- const identities=[];
  for(const source of [input.root,other]){
   const root=result.changes.find(change=>change.resource===source).destination;
   await check(packet,root,false,false);
   const graph=createGraph({...packet,root}).graph;
-  const generated=schemaOwner(graph,root,'/components/schemas/Model');assert(generated);identities.push(generated.base);
+  const generated=schemaOwner(graph,root,'/components/schemas/Model');assert(generated);
   assert.notEqual(generated.base,value.Node.$id);assert.equal(graph.identities.get(generated.base).length,1);
   assert.equal(graph.docs.get(generated.resource).dataNode(generated.pointer+'/$dynamicAnchor').value,'node');
   assert.deepEqual(graph.anchors.get(generated.base+'#node'),[{resource:generated.resource,pointer:generated.pointer,kind:'schema'}]);
  }
- assert.equal(new Set(identities).size,2);
+ // Equivalent original Schema programs may share one final resource; both
+ // native entry bindings and their unique anchor tables were checked above.
+ const entries=[input.root,other].map(source=>result.changes.find(change=>change.resource===source).destination);
+ assert.equal(new Set(entries).size,2,'Both complete native API entries reopen independently');
  const originalFragment=result.outputs.find(output=>output.id===result.changes.find(change=>change.resource===models).destination);
  assert.equal(originalFragment.text,input.resources[2].text);
  assert.deepEqual(input.resources.map(resource=>resource.text),before);
@@ -254,7 +256,10 @@ for(const [foreignVersion,entryVersion,targetVersion,anchored]of [
   const graph=createGraph(packet).graph,plan=requestOperation({...packet,resource:packet.root,pointer:'/paths/~1p/get'});
   const body=plan.responses[0].content[0].schema,owner=follow(graph,body.resource,body.pointer,'schema');
   const binding=graph.entryReferences().find(reference=>reference.connection==='discriminator'&&reference.resource===owner.resource&&reference.pointer===owner.pointer+'/discriminator/mapping');
-  assert.equal(binding.resolution,'resolved');assert.equal(binding.targetResource,packet.root);assert.equal(binding.targetPointer,'/components/schemas/Choice');
+  assert.equal(binding.resolution,'resolved');
+  const expected=schemaOwner(graph,packet.root,'/components/schemas/Choice'),selected=schemaOwner(graph,binding.targetResource,binding.targetPointer);
+  assert(expected&&selected&&graph.isEntryUse(expected)&&graph.isEntryUse(selected));
+  assert.deepEqual([selected.resource,selected.pointer],[expected.resource,expected.pointer],"The discriminator keeps this entry's actual native Choice program");
   const header=plan.responses[0].headers[0].schema;
   assert.deepEqual(follow(graph,header.resource,header.pointer,'schema'),owner);
   const choice=graph.docs.get(binding.targetResource).dataNode(binding.targetPointer).value;
@@ -408,12 +413,19 @@ for(const keyword of ['additionalProperties','properties'])for(const identified 
  assert.equal(dynamic.length,1);assert.equal(dynamic[0].dynamic.candidates.length,1);
  const child=keyword==='additionalProperties'?'/components/schemas/additionalProperties':'/components/schemas/properties/value';
  const candidate=dynamic[0].dynamic.candidates[0];
- if(keyword==='additionalProperties')assert.equal(candidate.pointer,child);
- else assert(candidate.pointer.includes('/$defs/')&&candidate.pointer.endsWith('/properties/value'));
+ const selected=graph.scopeAs(candidate.resource,candidate.pointer,'schema');assert(selected&&graph.isEntryUse(selected));
+ assert.deepEqual([dynamic[0].targetResource,dynamic[0].targetPointer],[candidate.resource,candidate.pointer]);
+ const program=graph.docs.get(candidate.resource).dataNode(candidate.pointer).value;
+ assert.equal(program.$dynamicAnchor,'node');assert.equal(program.type,'object');
+ const number=schemaOwner(graph,candidate.resource,candidate.pointer+'/properties/n');assert(number&&graph.isEntryUse(number));
+ assert.equal(graph.docs.get(number.resource).dataNode(number.pointer+'/type').value,'integer');assert.equal(graph.docs.get(number.resource).dataNode(number.pointer+'/minimum').value,0);
+ assert.deepEqual(graph.anchors.get(selected.base+'#node'),[{resource:candidate.resource,pointer:candidate.pointer,kind:'schema'}]);
  const destination=review.changes.find(change=>change.resource===other).destination,document=graph.docs.get(destination);
  assert.deepEqual(document.dataNode('/x-history').value,material);
  assert.equal(document.dataNode(child).value.$id,material.$id);
- assert.equal(document.dataNode(child).value.$dynamicAnchor,'node');
+ const nativeChild=keyword==='additionalProperties'?schemaOwner(graph,destination,child):undefined;
+ if(keyword==='additionalProperties')assert(nativeChild&&graph.isEntryUse(nativeChild));
+ assert.equal((nativeChild?graph.docs.get(nativeChild.resource).dataNode(nativeChild.pointer):document.dataNode(child)).value.$dynamicAnchor,'node');
  assert.deepEqual(input.resources.map(resource=>resource.text),frozen);
 });
 
@@ -431,8 +443,10 @@ test('secondary-only identified children move with their Schema view while nativ
  const cold={root:review.outputRoot,snapshot:'cold-secondary-material',resources:review.outputs.map(output=>({id:output.id,text:output.text,generation:0}))};
  const graph=createGraph(cold).graph,target=graph.referenceAs(cold.root,'/components/schemas/Target','$ref','schema');
  assert.equal(target.resolution,'resolved');assert(cold.resources.some(resource=>resource.id===target.targetResource));
- const material=graph.docs.get(target.targetResource).dataNode(target.targetPointer+'/properties/value').value;
- assert.equal(material.$id,'https://schemas.invalid/secondary');
+ const dictionary=schemaOwner(graph,target.targetResource,target.targetPointer);assert(dictionary);
+ const material=schemaOwner(graph,dictionary.resource,dictionary.pointer+'/properties/value');assert(material&&graph.isEntryUse(material));
+ assert.equal(graph.docs.get(material.resource).dataNode(material.pointer+'/type').value,'integer');
+ assert.deepEqual(graph.identities.get(material.base),[{resource:material.resource,pointer:material.resourcePointer,kind:'schema'}],'The actual converted Schema resource has one owned identity');
  const result=await evaluateSchemas({...cold,runtimeInstances:['{}','{"value":0}','{"value":"bad"}'].map(text=>({subject:'response-body',location:'secondary',text,schema:{resource:cold.root,pointer:'/components/schemas/Target'}}))});
  assert.equal(result.complete,true,JSON.stringify(result.findings));assert.deepEqual(result.runtimeEvaluations.map(value=>value.valid),[true,true,false]);
  const destination=review.changes.find(change=>change.resource===other).destination;

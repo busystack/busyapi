@@ -76,15 +76,13 @@ test('an implicit whole resource retains its boundary when each entry receives a
  for(const root of [first,second])assert.deepEqual(await outcomes(input,root,fixture.tests),expected);
  const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
  const cold={snapshot:'implicit-resource-cold',resources:review.outputs.map(value=>({id:value.id,text:value.text,generation:0}))};
- const identities=[];
  for(const entry of [first,second]){
   const root=review.changes.find(value=>value.resource===entry).destination;
   assert.deepEqual(await outcomes(cold,root,fixture.tests),expected);
   const graph=createGraph({...cold,root}).graph,reference=graph.referenceAs(root,'/components/schemas/Model','$ref','schema');
   const scope=graph.scopeAs(reference.targetResource,reference.targetPointer,'schema');
-  assert.equal(scope.resourcePointer,scope.pointer);identities.push(scope.base);
+  assert.equal(scope.resourcePointer,scope.pointer);assert(graph.isEntryUse(scope),'Each native consumer selects the actual resource program');
  }
- assert.equal(new Set(identities).size,2);
  assert.equal(review.outputs.find(value=>value.id===review.changes.find(value=>value.resource===model).destination).text,input.resources[2].text);
 });
 

@@ -34,9 +34,24 @@ test(`${version} ${format} finite property names retain assertions, independent 
  const doc=new SourceDocument(target.resources.find(resource=>resource.id===target.root).text,target.root),container=targetVersion==='2.0'?'/definitions':'/components/schemas';
  assert.equal(doc.dataJson('/x-literal'),new SourceDocument(text,root).dataJson('/x-literal'));
  assert.equal(doc.dataNode(container+'/'+stem+'/type').value,'boolean');
- const independent=createGraph(target).graph.referenceAs(target.root,container+'/enumNames','$ref','schema');
- assert.equal(independent.resolution,'resolved');
- assert.notDeepEqual([independent.targetResource,independent.targetPointer],[target.root,container+'/'+stem]);
+ const graph=createGraph(target).graph;
+ let independentOwner=graph.scopeAs(target.root,container+'/enumNames','schema');assert(independentOwner,'The independent named member remains a native Schema');assert(graph.isEntryUse(independentOwner));
+ const visited=new Set();
+ while(true){
+  const identity=JSON.stringify([independentOwner.resource,independentOwner.pointer]);
+  assert(!visited.has(identity),'The independent Schema must not become a reference-only cycle');visited.add(identity);
+  const reference=graph.referenceAs(independentOwner.resource,independentOwner.pointer,'$ref','schema');
+  if(!reference){
+   const value=graph.docs.get(independentOwner.resource).dataNode(independentOwner.pointer).value;
+   const metadata=['title','description','default','example','examples','externalDocs','xml','readOnly','writeOnly','deprecated'];
+   if(!Array.isArray(value?.allOf)||value.allOf.length!==1||!Object.keys(value).every(name=>name==='allOf'||metadata.includes(name)||name.startsWith('x-')))break;
+   independentOwner=graph.scopeAs(independentOwner.resource,independentOwner.pointer+'/allOf/0','schema');
+   assert(independentOwner,'A single allOf forwarder must contain an actual native Schema');assert(graph.isEntryUse(independentOwner));continue;
+  }
+  assert.equal(reference.resolution,'resolved');
+  assert.notDeepEqual([reference.targetResource,reference.targetPointer],[target.root,container+'/'+stem]);
+  independentOwner=graph.scopeAs(reference.targetResource,reference.targetPointer,'schema');assert(independentOwner);assert(graph.isEntryUse(independentOwner));
+ }
  assert.equal(doc.dataNode(container+'/enum/propertyNames'),undefined);assert.equal(input.resources[0].text,text);
 });
 for(const propertyNames of [{pattern:'^a'}, {enum:['a'],description:'Name annotation'}, {enum:['a'],'x-kept':false}])

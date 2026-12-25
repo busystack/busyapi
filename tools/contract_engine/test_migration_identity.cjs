@@ -129,7 +129,8 @@ for(const format of ['yaml','json'])test(`${format} cross-document identity edge
     const first=format==='json'?JSON.parse(input.resources[0].text):YAML.parse(input.resources[0].text);
     first.components={schemas:{Value:{type:'string',enum:['café']}}};input.resources[0].text=render(first,format);
     const originals=input.resources.map(value=>value.text),review=await planMigration(input);
-    assert.equal(review.complete,true,JSON.stringify(review.problems));assert.equal(review.outputs.length,2);
+    assert.equal(review.complete,true,JSON.stringify(review.problems));
+    assert.equal(review.outputs.filter(output=>new SourceDocument(output.text,output.id).dataNode('/openapi')?.value==='3.1.2').length,2,'Both original OpenAPI entries retain a native root');
     const moved='file:///moved/multi-identity/',converted={root:new URL(review.entry,moved).href,snapshot:'multi-cold',resources:review.outputs.map(value=>({id:new URL(value.path,moved).href,text:value.text,generation:0}))};
     assert.equal(analyse(converted).status,'complete');
     const {graph}=createGraph(converted);assert(graph.references.every(value=>value.resolution==='resolved'));

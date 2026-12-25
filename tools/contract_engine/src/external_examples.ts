@@ -63,6 +63,7 @@ export function externalExampleRequests(graph:ReferenceGraph):ExternalExampleReq
  * and aliases, then use the same media/schema evaluators as received HTTP bytes. */
 export class CapturedExampleResources {
     private readonly values=new Map<string,CapturedExampleResource>();
+    readonly byteLength:number;
     constructor(raw:unknown=[]) {
         if(!Array.isArray(raw)||raw.length>2048)protocol();
         let total=0;
@@ -93,6 +94,7 @@ export class CapturedExampleResources {
                 if(this.values.has(name))protocol();this.values.set(name,captured);
             }
         }
+        this.byteLength=total;
     }
     read(graph:ReferenceGraph,resource:string,pointer:string):Ownership&Readonly<{base64:string;byteLength:number}> {
         const request=externalExampleRequest(graph,resource,pointer);

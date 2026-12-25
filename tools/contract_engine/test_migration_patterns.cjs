@@ -37,10 +37,25 @@ test(`${format} finite overlapping patterns preserve additionalProperties and in
  assert.deepEqual(await evaluate(output,prefix+'Value',samples),expected);
  const independent=['0','-1','null','false','9007199254740993'];
  assert.deepEqual(await evaluate(output,prefix+'Independent',independent),await evaluate(input,'/components/schemas/Independent',independent));
- const graph=createGraph(output).graph,doc=graph.docs.get(output.root),reference=graph.referenceAs(output.root,prefix+'Independent','$ref','schema');
- assert.equal(reference.resolution,'resolved');
- const independentOwner=graph.docs.get(reference.targetResource).dataNode(reference.targetPointer).value;
- assert.equal(independentOwner.type,'integer');assert.equal(independentOwner.minimum,0);
+ const graph=createGraph(output).graph,doc=graph.docs.get(output.root);
+ let independentOwner=graph.scopeAs(output.root,prefix+'Independent','schema');assert(independentOwner,'The independent named member remains a native Schema');assert(graph.isEntryUse(independentOwner));
+ const visited=new Set();
+ while(true){
+  const identity=JSON.stringify([independentOwner.resource,independentOwner.pointer]);
+  assert(!visited.has(identity),'The independent Schema must not become a reference-only cycle');visited.add(identity);
+  const reference=graph.referenceAs(independentOwner.resource,independentOwner.pointer,'$ref','schema');
+  if(!reference){
+   const value=graph.docs.get(independentOwner.resource).dataNode(independentOwner.pointer).value;
+   const metadata=['title','description','default','example','examples','externalDocs','xml','readOnly','writeOnly','deprecated'];
+   if(!Array.isArray(value?.allOf)||value.allOf.length!==1||!Object.keys(value).every(name=>name==='allOf'||metadata.includes(name)||name.startsWith('x-')))break;
+   independentOwner=graph.scopeAs(independentOwner.resource,independentOwner.pointer+'/allOf/0','schema');
+   assert(independentOwner,'A single allOf forwarder must contain an actual native Schema');assert(graph.isEntryUse(independentOwner));continue;
+  }
+  assert.equal(reference.resolution,'resolved');
+  independentOwner=graph.scopeAs(reference.targetResource,reference.targetPointer,'schema');assert(independentOwner);assert(graph.isEntryUse(independentOwner));
+ }
+ const independentValue=graph.docs.get(independentOwner.resource).dataNode(independentOwner.pointer).value;
+ assert.equal(independentValue.type,'integer');assert.equal(independentValue.minimum,0);
  assert.equal(doc.dataJson('/x-patterns'),new SourceDocument(text,root).dataJson('/x-patterns'));
  assert.equal(doc.dataNode(prefix+'Value/patternProperties'),undefined);
  assert.equal(doc.dataJson(prefix+'Value/properties/n'),'{"enum":[0,9007199254740993.00]}');

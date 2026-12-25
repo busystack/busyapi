@@ -16,7 +16,6 @@ import {evaluateSchemas} from './schema_evaluation';
 import {capturedMimeHeaderContent} from './mime_header_content';
 import {runtimeFormMedia} from './runtime_media';
 import {MultipartFileShapes} from './multipart_file_shapes';
-import {CapturedExampleResources} from './external_examples';
 import {requestExampleProjection} from './request_examples';
 
 type Hint={schema:GraphTarget;path:({property:string}|{item:number|undefined})[];shape:FormShape;selection?:GraphTarget};
@@ -80,9 +79,10 @@ export function multipartStructure(graph:ReferenceGraph,content:Content){
 
 /** Produces only serialization directives. Core feeds these directives to its
  * existing MIME serializer and transfer codecs, retaining resource ownership. */
-export async function multipartGeneration(graph:ReferenceGraph,content:Content,input:any,context?:ReturnType<typeof createGraph>){
+export async function multipartGeneration(content:Content,input:any,context:ReturnType<typeof createGraph>){
+    const {graph,exampleResources}=context;
     const forms=new FormSemantics(graph),transfers=new MultipartEncoding(graph),at:GraphTarget={...content.definition,kind:'media'};
-    const examples=requestExampleProjection(graph,new CapturedExampleResources(input.exampleResources));
+    const examples=requestExampleProjection(graph,exampleResources);
     const headerExamples=(owner:GraphTarget,value:any)=>{
         const direct=examples.examplesWithSchema(owner.resource,owner.pointer,value,'header',undefined,'header').examples;
         if(value?.content===undefined)return direct;

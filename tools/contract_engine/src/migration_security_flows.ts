@@ -46,9 +46,8 @@ function securityDefinitionOutput(context:ReferenceGraph,entered:GraphScope,scop
         ...(alias?{origins:Object.freeze([{document:context.docs.get(entered.resource)!,pointer:entered.pointer,context,scope:entered}])}:{})}) as CapturedSecurityOutput;
 }
 
-/** One bounded native binding algorithm is shared by direct output and the
- * remaining staged adapter. It reserves final names only; captured addresses,
- * implicit identities and independent URI bindings never become coordinates. */
+/** Bind native security definitions to final names while retaining captured
+ * addresses, implicit identities and independent URI bindings. */
 function securityOutput(graphs:readonly ReferenceGraph[],entries:readonly ReferenceGraph[],issue:MigrationIssue,
     reserveName:ReserveName,excludedNames:ReadonlySet<string>):MigrationSecurityOutput {
     const maps:MigrationSecurityOutput['maps'][number][]=[],definitions:MigrationSecurityDefinition[]=[],requirements:MigrationSecurityOutput['requirements'][number][]=[],

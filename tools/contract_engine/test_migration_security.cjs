@@ -246,7 +246,7 @@ for(const target of ['3.1.2','3.0.4','2.0'])test(`${target} component-name prece
  assert.equal(after.plan.schemes.oauth.parameterName,'X-Precedence');
  assert.equal(after.plan.schemes[last.schemes[0]].parameterName,'X-URI');
 });
-for(const target of ['3.1.2','3.0.4','2.0'])test(`${target} shared URI security receives entry-owned native occurrences`,async()=>{
+for(const target of ['3.1.2','3.0.4','2.0'])test(`${target} shared URI security retains each entry's portable native bindings`,async()=>{
  const root='file:///shared/a.json',other='file:///shared/b.json',uses='file:///shared/uses.json';
  const api=name=>({openapi:'3.2.1',info:{title:name,version:'1'},servers:[{url:'https://'+name+'.invalid'}],
   paths:{'/p':{$ref:'uses.json#/Path'}}});
@@ -254,19 +254,22 @@ for(const target of ['3.1.2','3.0.4','2.0'])test(`${target} shared URI security 
   resources:[{id:root,text:JSON.stringify(api('a')),generation:0},{id:other,text:JSON.stringify(api('b')),generation:0},
    {id:uses,generation:0,text:JSON.stringify({Path:{get:{security:[{'#/Key':[]},{'uses.json#/Key':[]}],
     responses:{204:{description:'Done'}}}},Key:{type:'apiKey',in:'header',name:'X-Key'},Literal:{security:[{'#/Key':['data']}]}})}]};
- const review=await planMigration(input);
+ const original=input.resources.map(resource=>resource.text),review=await planMigration(input);
  assert.equal(review.complete,true,JSON.stringify(review.problems));
  const cold=reopen(review);
  const entries=JSON.parse(review.manifestText).roots.map(entry=>new URL(entry.path,'file:///cold/security/').href);
- const names=[];
  for(const root of entries){
   const selected={...cold,root},after=security(selected);
   assert.equal(analyse(selected).status,'complete');
   assert.deepEqual(after.plan.requirements.map(requirement=>requirement.schemes.length),[1,1]);
-  names.push(after.plan.requirements.map(requirement=>requirement.schemes[0]));
   assert(after.plan.requirements.every(requirement=>after.plan.schemes[requirement.schemes[0]].parameterName==='X-Key'));
+  const portable={...selected,resources:selected.resources.map(resource=>({...resource,aliases:[]}))};
+  assert.equal(analyse(portable).status,'complete');
+  const independent=security(portable).plan;
+  assert.deepEqual(independent.requirements.map(requirement=>requirement.schemes.map(name=>
+   [independent.schemes[name].parameterName,requirement.scopes[name]])),[[['X-Key',[]]],[['X-Key',[]]]]);
  }
- assert.notDeepEqual(names[0],names[1]);
+ assert.deepEqual(input.resources.map(resource=>resource.text),original);
 });
 for(const target of ['3.0.4','2.0'])test(`${target} materializes Security Scheme description overrides with the original Markdown base`,async()=>{
  const input=fixture('json',target),external=JSON.parse(input.resources[1].text);
@@ -400,13 +403,13 @@ test('request authentication invariants retain scope names that resemble project
  input.resources[1].text=JSON.stringify(external);
  const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
  const cold=reopen(review),before=security(input),after=security(cold);
- const expected=migrationRequestSignatures(before.graph,input.resources);
- assert.deepEqual(migrationRequestSignatures(after.graph,cold.resources),expected);
+ const expected=migrationRequestSignatures(createGraph(input));
+ assert.deepEqual(migrationRequestSignatures(createGraph(cold)),expected);
  const name=after.plan.requirements[0].schemes[1],at=after.plan.schemes[name].definition;
  const document=cold.resources.find(resource=>resource.id===at.resource);
  document.text=new SourceDocument(document.text,document.id).set(at.pointer+'/scopes/source','Changed source scope');
  assert.equal(analyse(cold).status,'complete');
- assert.notDeepEqual(migrationRequestSignatures(createGraph(cold).graph,cold.resources),expected);
+ assert.notDeepEqual(migrationRequestSignatures(createGraph(cold)),expected);
 });
 test('request invariants retain Server variable names that resemble projection metadata',async()=>{
  const input=fixture('json','3.2.1'),value=JSON.parse(input.resources[0].text);
@@ -414,12 +417,12 @@ test('request invariants retain Server variable names that resemble projection m
  input.resources[0].text=JSON.stringify(value);
  const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
  const cold=reopen(review),before=security(input),after=security(cold);
- const expected=migrationRequestSignatures(before.graph,input.resources);
- assert.deepEqual(migrationRequestSignatures(after.graph,cold.resources),expected);
+ const expected=migrationRequestSignatures(createGraph(input));
+ assert.deepEqual(migrationRequestSignatures(createGraph(cold)),expected);
  const document=cold.resources.find(resource=>resource.id===cold.root);
  document.text=new SourceDocument(document.text,document.id).set('/servers/0/variables/source/default','changed');
  assert.equal(analyse(cold).status,'complete');
- assert.notDeepEqual(migrationRequestSignatures(createGraph(cold).graph,cold.resources),expected);
+ assert.notDeepEqual(migrationRequestSignatures(createGraph(cold)),expected);
 });
 
 for(const format of ['yaml','json'])test(`B05-R3 ${format} inactive deprecation retains ordered independent authentication requirements`,async()=>{
@@ -431,7 +434,7 @@ for(const format of ['yaml','json'])test(`B05-R3 ${format} inactive deprecation 
  const original=input.resources[0].text,before=security(input),review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
  const cold=reopen(review),after=security(cold);
  assert.deepEqual(after.plan.requirements.map(row=>row.schemes),[['Key','Basic'],['Key'],['Key'],[]]);
- assert.deepEqual(migrationRequestSignatures(before.graph,input.resources),migrationRequestSignatures(after.graph,cold.resources));
+ assert.deepEqual(migrationRequestSignatures(createGraph(input)),migrationRequestSignatures(createGraph(cold)));
  const delivered=after.graph.docs.get(cold.root);
  assert.equal(delivered.dataJson('/x-flags'),before.graph.docs.get(input.root).dataJson('/x-flags'));
  const {evaluateSchemas}=require('./dist/schema_evaluation.cjs');
@@ -488,4 +491,21 @@ for(const style of ['block','flow','alias'])test(`${style} OAuth requirement exp
  assert(!delivered.text.replaceAll('\r\n','').includes('\n'));
  assert(delivered.text.includes(style==='flow'?'# sequence note':'# scope note'));
  assert(delivered.text.includes("!!str 'read'"),'The retained scope occurrence keeps its scalar tag and quote style');
+});
+
+for(const format of ['json','yaml'])test(`${format} Swagger security uses the planned alias description and URI binding`,async()=>{
+ const root='https://contracts.invalid/alias/api.'+format,description='[Alias guide](guide.md#alias)',value={openapi:'3.2.1',info:{title:'Security alias',version:'1'},
+  servers:[{url:'https://api.invalid'}],paths:{'/p':{get:{security:[{'#/components/securitySchemes/Alias':[]}],responses:{204:{description:'Empty'}}}}},
+  components:{securitySchemes:{Terminal:{type:'apiKey',in:'header',name:'X-Alias',description:'Original terminal description'},
+   Alias:{$ref:'#/components/securitySchemes/Terminal',description}}}};
+ const text=format==='json'?JSON.stringify(value):YAML.stringify(value),input={root,snapshot:'planned-security-alias',resources:[{id:root,text,generation:1}],targetVersion:'2.0',destination:'file:///security-alias-output/'};
+ const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
+ const cold=reopen(review),{graph,plan}=security(cold);assert.equal(analyse(cold).status,'complete');
+ assert.equal(plan.requirements.length,1);assert.equal(plan.requirements[0].schemes.length,1);
+ const scheme=plan.schemes[plan.requirements[0].schemes[0]],scope=graph.scopeAs(scheme.definition.resource,scheme.definition.pointer,'security');
+ assert(scope&&graph.isEntryUse(scope));assert.equal(scope.family,'2.0');assert.equal(scheme.parameterName,'X-Alias');
+ const actual=graph.docs.get(scope.resource).dataNode(scope.pointer+'/description').value;
+ assert.equal(new URL(linkDestination(actual),scope.resource).href,new URL('guide.md#alias',root).href);
+ assert([...graph.entryScopes()].some(scope=>scope.kind==='security'&&graph.docs.get(scope.resource).dataNode(scope.pointer+'/description')?.value==='Original terminal description'));
+ assert.equal(input.resources[0].text,text);
 });

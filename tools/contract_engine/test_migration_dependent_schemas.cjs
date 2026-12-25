@@ -274,11 +274,18 @@ test(`${format} ${targetVersion} independently interpreted extension-named depen
  const values=['null','{}','{"x-trigger":false}','{"x-trigger":false,"value":9007199254740993}','{"x-trigger":false,"value":9007199254740992}'];
  for(const name of ['Model','Map'])assert.deepEqual(await outcomes(output,prefix+'/'+name,values),await outcomes(input,'/components/schemas/'+name,values));
  const {createGraph}=require('./dist/model.cjs'),graph=createGraph(output).graph;
- let at={resource:output.root,pointer:prefix+'/Map'};
+ let at={resource:output.root,pointer:prefix+'/Map'},terminal=false;
+ const seen=new Set(),metadata=['title','description','default','example','examples','externalDocs','xml','readOnly','writeOnly','deprecated'];
  for(let index=0;index<128;index++){
-  const reference=graph.referenceAs(at.resource,at.pointer,'$ref','schema');if(!reference)break;
-  assert.equal(reference.resolution,'resolved');at={resource:reference.targetResource,pointer:reference.targetPointer};
+  const scope=graph.scopeAs(at.resource,at.pointer,'schema');assert(scope);assert(graph.isEntryUse(scope));
+  const identity=JSON.stringify([at.resource,at.pointer]);assert(!seen.has(identity),'The native Map must not become a reference-only cycle');seen.add(identity);
+  const reference=graph.referenceAs(at.resource,at.pointer,'$ref','schema');
+  if(reference){assert.equal(reference.resolution,'resolved');at={resource:reference.targetResource,pointer:reference.targetPointer};continue;}
+  const value=graph.docs.get(at.resource).dataNode(at.pointer).value;
+  if(Array.isArray(value?.allOf)&&value.allOf.length===1&&Object.keys(value).every(name=>name==='allOf'||metadata.includes(name)||name.startsWith('x-'))){at={resource:at.resource,pointer:at.pointer+'/allOf/0'};continue;}
+  terminal=true;break;
  }
+ assert(terminal,'The actual native Map forwarding remains within the original 128-step bound');
  assert.equal(graph.docs.get(at.resource).dataJson(at.pointer),new SourceDocument(original,resource.id).dataJson('/components/schemas/Model/dependentSchemas'));
  assert.equal(resource.text,original);
 });

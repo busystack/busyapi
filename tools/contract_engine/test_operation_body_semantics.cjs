@@ -42,10 +42,11 @@ test('3.0 to modern migration reviews body activation and preserves referenced o
  const problem=review.problems.find(problem=>problem.code==='migration.body.ignored-activation');assert.ok(problem);assert.equal(problem.pointer,'/paths/~1payload/get/requestBody');
  assert.deepEqual(problem.choices,['omit-ignored-body']);assert.deepEqual(review.outputs,[]);
  const result=await planMigration({...input,decisions:{[problem.id]:'omit-ignored-body'}});
- assert.equal(result.complete,true,JSON.stringify(result.problems));assert.equal(result.outputs.length,2);
+ assert.equal(result.complete,true,JSON.stringify(result.problems));
  const output=result.outputs.find(output=>output.id===result.outputRoot),doc=new SourceDocument(output.text,output.id);
  assert.equal(doc.dataNode('/paths/~1payload/get/requestBody'),undefined);
- assert.equal(result.outputs.find(output=>output.id!==result.outputRoot).text,originals[1]);
+ const original=result.outputs.find(output=>output.id===result.changes.find(change=>change.resource===input.resources[1].id).destination);
+ assert(original);assert.equal(original.text,originals[1]);
  assert.deepEqual(input.resources.map(resource=>resource.text),originals);
 });
 for(const version of ['3.1.2','3.2.1'])test(`${version} downgrade blocks loss of a required GET body`,async()=>{

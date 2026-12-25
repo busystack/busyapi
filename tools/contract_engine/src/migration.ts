@@ -1,7 +1,7 @@
 import type {ExternalExampleResourcePacket} from './external_examples';
 import {referenceKinds} from './contexts';
 import {createHash} from 'node:crypto';
-import {analyse,createGraph,parseResource,Resource} from './engine';
+import {analyse,createGraph,type Resource} from './engine';
 import {SourceDocument,SourceError,escape,segments} from './document';
 import {specificationDeclaration,modernFamily} from './specification';
 import {SourceLocation,sourceValueIdentity} from './source_plan';
@@ -15,7 +15,6 @@ import {coldGraph} from './reference_selection';
 import type {GraphScope} from './reference_graph';
 import {captureMigrationMarkdown,planCapturedMigrationMarkdown,proveMigrationMarkdown} from './migration_markdown';
 import {proveMigrationPositionalEncoding,prepareMigrationRequestProfiles,migrationOperationPairs,migrationSecurityAlternativeProjection,proveMigrationOperationMedia,proveMigrationObjectMetadata,proveMigrationServerSelections} from './migration_invariants';
-import {prepareNamedMultipart} from './migration_named_multipart';
 import {projectMigrationMultipartConfiguration} from './migration_multipart_configuration';
 import {checkOperationTarget,checkRequestBodyTarget} from './migration_operation';
 import {checkSecurityRequirementTarget} from './migration_security';
@@ -102,10 +101,9 @@ export async function planMigration(input:MigrationInput) {
             .some(prefix=>error.code.startsWith(prefix));
         issue(error.source??location,error.code,error.message,error.code==='migration.configuration.alternative'?'target-representation':proofLimit?'unavailable-proof':'implementation');
     };
-    const validate=async(values:Resource[],root:string,phase:'source'|'target'='target',exampleResources=input.exampleResources,captured?:readonly DocumentContext[])=>{
-        const roots=captured?.map(context=>context.graph.root)??[root,...values.filter(value=>value.id!==root&&specificationDeclaration(parseResource(value).root.value).status==='supported').map(value=>value.id)];
-        for(const root of roots){
-            const capture={...input,resources:values,root,exampleResources},context=captured?.find(context=>context.graph.root===root)??createGraph(capture),analysis=analyse(capture,context),schemas=await evaluateSchemas(capture,undefined,context);
+    const validate=async(values:Resource[],phase:'source'|'target',captured:readonly DocumentContext[],exampleResources=input.exampleResources)=>{
+        for(const context of captured){
+            const root=context.graph.root,capture={...input,resources:values,root,exampleResources},analysis=analyse(capture,context),schemas=await evaluateSchemas(capture,undefined,context);
             const incomplete=(finding:{code:string;incomplete?:boolean})=>finding.incomplete===true||
                 finding.code==='dialect.unsupported'||finding.code==='schema.dialect.incomplete'||finding.code==='reference.family.unsupported';
             const findings=[...analysis.findings,...schemas.findings].filter(finding=>finding.severity==='error'||incomplete(finding)||finding.code==='example.serialization.incompatible');
@@ -115,12 +113,12 @@ export async function planMigration(input:MigrationInput) {
                 finding.condition==='unavailable'||finding.code.includes('dialect')||finding.code==='reference.family.unsupported'?'unavailable-proof':'implementation':phase==='source'?'source-incomplete':'target-representation');
         }
     };
-    const initialContexts=migrationDocumentContexts(input,initial,issue,true,'ordinary');
-    await validate(resources,input.root,'source',input.exampleResources,initialContexts);
+    const initialContexts=migrationDocumentContexts(input,initial,'ordinary');
+    await validate(resources,'source',initialContexts);
     if(!problems.length)try{checkReusableSwaggerTargets(initialContexts.map(context=>context.graph),target.family,issue);}
     catch(error){refused(error,{resource:input.root,pointer:''});}
     let externalExamples:MigrationExamples|undefined;
-    if(!problems.length)try{externalExamples=new MigrationExamples(initialContexts.map(context=>context.graph),input.exampleResources);}
+    if(!problems.length)try{externalExamples=new MigrationExamples(initialContexts.map(context=>context.graph),initial.exampleResources);}
     catch(error){refused(error,{resource:input.root,pointer:''});}
     const markdownContexts=problems.length?[]:captureMigrationMarkdown(initial.graph,issue,initialContexts.map(context=>context.graph));
     if(!problems.length)for(const context of initialContexts){checkOperationTarget(context.graph,target.family,issue);checkRequestBodyTarget(context,resources,target.family,issue);}
@@ -138,12 +136,10 @@ export async function planMigration(input:MigrationInput) {
         const graphs=initialContexts.map(context=>context.graph),native=target.family==='2.0'?{contexts:graphs,models:[],flat:[],operations:[],roots:[],security:[],parameterArrays:[],parameterMaps:[],media:{bodies:[],responses:[]}}:planSwaggerUpgrade(initial.graph,issue,graphs,target.family);
         if(!problems.length){
             occurrenceOutput=await compileMigrationOutput(graphs,graphs.map(context=>({context,scope:context.scopeAs(context.root,'','root')!})),native,planSwaggerDispatch(target.family==='2.0'?[]:graphs),target.family,target.declaredVersion,issue,input.destination,
-                {external:(location,namespace)=>externalExamples!.inlineCapture(location,namespace),resources:input.exampleResources??[],securityNames:capturedSecurityNames(),markdown:markdownContexts,defaultMappings:capturedDefaults,
+                {external:(location,namespace)=>externalExamples!.inlineCapture(location,namespace),examples:initial.exampleResources,securityNames:capturedSecurityNames(),markdown:markdownContexts,defaultMappings:capturedDefaults,
                     directionDefaults:(graph,views)=>planMigrationDiscriminatorDefaults(input,initialContexts.find(context=>context.graph===graph)!,issue,choose,originalDiscriminatorChoice,views)});
             for(const [resource,origin]of occurrenceOutput.createdResources)createdResources.set(resource,origin);
             ignoredBodyOmissions.push(...occurrenceOutput.ignoredBodies.map(output=>output.history));
-            for(const record of occurrenceOutput.origins)if(record.document.id!==record.location.resource||record.pointer!==record.location.pointer)
-                presentationChanges.push({resource:record.document.id,pointer:record.pointer});
             for(const from of new Set(graphs.map(graph=>graph.family)))if(from!==target.family)stages.push({from,to:target.family});
         }
     }catch(error){refused(error,{resource:input.root,pointer:''});}
@@ -175,12 +171,12 @@ export async function planMigration(input:MigrationInput) {
             values.set(at,field.value);
         }
         if(!problems.length){
-            const emitted=occurrenceOutput.emit(values).map(document=>({id:document.resource,text:document.text,generation:0,identity:digest(document.text),aliases:[document.resource]}));
+            const emitted=occurrenceOutput.emit(values,location=>presentationChanges.push(location)).map(document=>({id:document.resource,text:document.text,generation:0,identity:digest(document.text),aliases:[document.resource]}));
             const capture=createGraph({...input,root:occurrenceOutput.identifiers.get(input.root)!,resources:emitted,exampleResources:copied.resources});
             // Final occurrences already select their original interpretations.
             // Contextual dynamic populations are proved per entry below;
             // they do not require mutable physical-owner specialization.
-            const contexts=migrationDocumentContexts({...input,root:capture.graph.root,resources:emitted},capture,issue,true);
+            const contexts=migrationDocumentContexts({...input,root:capture.graph.root,resources:emitted,exampleResources:copied.resources},capture);
             for(const context of contexts)context.graph.assertReferenceEditsSupported();
             publication={capture,contexts,resources:emitted,markdown,examples:copied};
         }
@@ -194,6 +190,7 @@ export async function planMigration(input:MigrationInput) {
     if([...identifiers.values()].some(id=>initial.graph.identities.has(id)))throw new SourceError('migration.destination','The output would replace a captured source identity');
     const outputRoot=identifiers.get(input.root)!;
     const plannedMarkdown=publication.markdown,outputResources=publication.resources;
+    for(const item of plannedMarkdown)if(item.field.value!==item.source.value)presentationChanges.push(item.source.original);
     const copied=publication.examples,exampleOutputs=copied.outputs,outputExampleResources=copied.resources;
     const byteProofs=new Map<string,MigrationInlineExampleProof>();
     const mappings=new Map<string,string>();
@@ -223,10 +220,10 @@ export async function planMigration(input:MigrationInput) {
     // occurrence seeds, transient source aliases or subsequent source repairs.
     const finalContext=publication.capture,finalOwnerContexts=publication.contexts;
     try{
-        for(const graph of finalOwnerContexts.map(context=>context.graph)){proveMigrationExamples(graph,exampleOutputs,outputExampleResources);proveInlinedMigrationExamples(graph,inlineExampleProofs);}
+        for(const graph of finalOwnerContexts.map(context=>context.graph)){proveMigrationExamples(graph,exampleOutputs,publication.capture.exampleResources);proveInlinedMigrationExamples(graph,inlineExampleProofs);}
         proveMigrationMarkdown(plannedMarkdown,finalOwnerContexts.map(context=>context.graph),issue);
     }catch(error){refused(error,{resource:input.root,pointer:''});}
-    await validate(outputResources,outputRoot,'target',outputExampleResources,finalOwnerContexts);
+    await validate(outputResources,'target',finalOwnerContexts,outputExampleResources);
     const coldResources=()=>outputResources.map(resource=>({...resource,aliases:[...mappings].filter(([,path])=>new URL(path,input.destination).href===resource.id).map(([uri])=>uri).sort()}));
     const securityBindings:SecurityBindingChange[]=[];
     const credentialHeaders=new Set<string>();
@@ -235,20 +232,19 @@ export async function planMigration(input:MigrationInput) {
     const alternativeChoices=new Map<number,ReadonlySet<number>>(),alternativeBounds:{before:number;after:number}[]=[];
     try {
         for(const context of initialContexts){
-            const root=context.graph.root,output=identifiers.get(root)!,targetGraph=finalOwnerContexts.find(context=>context.graph.root===output)!.graph;
+            const root=context.graph.root,output=identifiers.get(root)!,targetContext=finalOwnerContexts.find(context=>context.graph.root===output)!,targetGraph=targetContext.graph;
             const mapped=(location:SourceLocation,scope:GraphScope|undefined)=>mappedSemanticOutputLocations(location,root,scope);
             const ownerGraph=targetGraph;
             const representedParameters=new Map(occurrenceOutput.parameterGroups.filter(group=>group.context===context.graph).map(group=>[group.scope,group.outputs]));
             const mappedParameter=(location:SourceLocation,scope:GraphScope)=>scope.kind==='parameter'&&location.resource===scope.resource&&location.pointer===scope.pointer&&representedParameters.has(scope)?representedParameters.get(scope)!:mapped(location,scope);
             const operationPairs=migrationOperationPairs(context.graph,targetGraph,mapped,issue);
-            const parameterProfiles=await proveMigrationParameterSerialization(context.graph,ownerGraph,mappedParameter,issue,input.exampleResources,outputExampleResources);
+            const parameterProfiles=await proveMigrationParameterSerialization(context.graph,ownerGraph,mappedParameter,issue,context.exampleResources,targetContext.exampleResources);
             for(const change of parameterProfiles.changes){
                 if(parameterChanges.size>=4096)throw new SourceError('limit.migration.parameters','Parameter review exceeds 4096 captured occurrences');
                 parameterChanges.set(JSON.stringify(change),change);
             }
-            await prepareNamedMultipart([context.graph],target.family,input.exampleResources);
-            const beforeProfiles=await prepareMigrationRequestProfiles(context.graph,input.resources,parameterProfiles.before,target.family,input.exampleResources),
-                afterProfiles=await prepareMigrationRequestProfiles(targetGraph,outputResources,parameterProfiles.after,undefined,outputExampleResources);
+            const beforeProfiles=await prepareMigrationRequestProfiles(context,parameterProfiles.before,target.family),
+                afterProfiles=await prepareMigrationRequestProfiles(targetContext,parameterProfiles.after);
             for(const {before,after}of operationPairs)if(before.role==='operation'&&
                 beforeProfiles.get(before.occurrence)!==afterProfiles.get(after.occurrence))
                 issue(before.source,'migration.invariant.request','The captured operation changed effective URLs, serialization, authentication, request media or responses','implementation');
@@ -256,7 +252,7 @@ export async function planMigration(input:MigrationInput) {
             proveMigrationOperationMedia(context.graph,ownerGraph,mapped,issue);
             proveMigrationObjectMetadata(context.graph,ownerGraph,mappedParameter,issue,parameterProfiles);
             serverContexts.push({source:context.graph,target:targetGraph,pairs:operationPairs,parameters:parameterProfiles,targetEntryName:root===input.root?'migrated':'resource_'+digest(root).slice(0,24)});
-            proveMigrationConnections(context.graph,ownerGraph,mapped,issue,true,{family:target.family,kind:reference=>occurrenceOutput!.referenceKind(context.graph,reference),ignoredBodies:occurrenceOutput.ignoredBodies.map(output=>output.proof),inactiveEncodings:occurrenceOutput.inactiveEncodings,substitutions:occurrenceOutput.connectionSubstitutions,inactiveContent:occurrenceOutput.inactiveContent});
+            proveMigrationConnections(context.graph,ownerGraph,mapped,issue,true,{family:target.family,kind:reference=>occurrenceOutput!.referenceKind(context.graph,reference),ignoredBodies:occurrenceOutput.ignoredBodies.map(output=>output.proof),inactiveEncodings:occurrenceOutput.inactiveEncodings,substitutions:occurrenceOutput.connectionSubstitutions,inactiveContent:occurrenceOutput.inactiveContent,conditionalComplements:occurrenceOutput.conditionalComplements,unreachableTuples:occurrenceOutput.unreachableTuples,schemaReferenceBindings:reference=>occurrenceOutput!.schemaReferenceBindings(context.graph,reference)});
             if(modernFamily(target.family))proveMigrationSchemaResources(context.graph,targetGraph,mapped,issue);
             const alternatives=migrationSecurityAlternativeProjection(context.graph,targetGraph,input.resources,mapped);
             alternativeBounds.push(...alternatives.bounds);
@@ -311,7 +307,7 @@ export async function planMigration(input:MigrationInput) {
     for(const context of initialContexts){
         const root=context.graph.root,reopened=coldGraph(identifiers.get(root)!,coldResources());
         if(reopened.issues.length)issue({resource:root,pointer:''},'migration.reference.cold-reopen','The copied files and root identity mappings cannot reopen every captured dependency; a nested-resource relocation needs an additional mapping','implementation');
-        try{proveMigrationExamples(reopened,exampleOutputs,outputExampleResources);proveInlinedMigrationExamples(reopened,inlineExampleProofs);proveMigrationMarkdown(plannedMarkdown.filter(item=>item.namespace===identifiers.get(root)),[reopened],issue);}
+        try{proveMigrationExamples(reopened,exampleOutputs,publication.capture.exampleResources);proveInlinedMigrationExamples(reopened,inlineExampleProofs);proveMigrationMarkdown(plannedMarkdown.filter(item=>item.namespace===identifiers.get(root)),[reopened],issue);}
         catch(error){refused(error,{resource:root,pointer:''});}
     }
     if(problems.length)return {...common(),changes:[],outputs:[]};
@@ -336,8 +332,8 @@ export async function planMigration(input:MigrationInput) {
             else serverConfiguration.set(change.pointer,required??change);
         }
         configurationProjections=[...serverConfiguration.values()].filter(change=>change.required).map(({pointer,before,after,selector})=>({pointer,before,after,selector}));
-        configurationProjections.push(...await projectMigrationParameterConfiguration(serverContexts,configurationDoc,issue,input.exampleResources));
-        configurationProjections.push(...await projectMigrationMultipartConfiguration(serverContexts,configurationDoc,issue,input.exampleResources));
+        configurationProjections.push(...await projectMigrationParameterConfiguration(serverContexts,configurationDoc,issue,initial.exampleResources));
+        configurationProjections.push(...await projectMigrationMultipartConfiguration(serverContexts,configurationDoc,issue,initial.exampleResources,publication.capture.exampleResources));
         proveMigrationConfiguredOperationSelections(serverContexts,configurationDoc,configurationProjections,issue);
         configurationProjections=configurationProjections.map(({selector,...change})=>change);
     }catch(error){refused(error,{resource:configurationDoc?.id??input.root,pointer:''});}

@@ -79,9 +79,9 @@ for(const mutation of ['example-value','example-name','example-summary','field-d
  if(mutation==='example-summary')entry.text=doc.set(base+'/examples/All/summary','Changed');
  if(mutation==='field-domain')entry.text=doc.set(base+'/schema/enum',[['a+b']]);
  if(mutation==='example-field-order')entry.text=doc.set('/paths/~1p/parameters',[...doc.dataNode('/paths/~1p/parameters').value].reverse());
- const source=createGraph(input).graph,target=createGraph({root:review.outputRoot,resources,snapshot:'mutated-examples'}).graph;
+ const sourceCapture=createGraph(input),targetCapture=createGraph({root:review.outputRoot,resources,snapshot:'mutated-examples'}),source=sourceCapture.graph,target=targetCapture.graph;
  const outputs=[...target.entryScopes()].filter(scope=>scope.kind==='parameter'&&scope.pointer.startsWith('/components/parameters/')&&target.docs.get(scope.resource).dataNode(scope.pointer)?.value?.in==='query');
- const problems=[];await proveMigrationParameterSerialization(source,target,()=>outputs,(at,code,message,reason)=>problems.push({at,code,message,reason}));
+ const problems=[];await proveMigrationParameterSerialization(source,target,()=>outputs,(at,code,message,reason)=>problems.push({at,code,message,reason}),sourceCapture.exampleResources,targetCapture.exampleResources);
  assert(problems.some(problem=>['migration.invariant.parameter-wire','migration.invariant.parameter-examples'].includes(problem.code)),JSON.stringify(problems));
 });
 
@@ -89,7 +89,7 @@ for(const mutation of ['encoding','domain','required','name'])test(`R3c final pa
  const input=require('./migration_b05_r3c_fixture.cjs')(),result=await planMigration(input);
  assert.equal(result.complete,true,JSON.stringify(result.problems));
  const {createGraph}=require('./dist/model.cjs'),{proveMigrationParameterSerialization}=require('./dist/migration_invariants.cjs');
- const before=createGraph(input).graph;
+ const beforeCapture=createGraph(input),before=beforeCapture.graph;
  let resources=result.outputs.map(output=>({id:output.id,text:output.text,generation:0}));
  const resource=resources.find(resource=>resource.id===result.outputRoot),doc=new SourceDocument(resource.text,resource.id),base='/components/parameters/Literal';
  if(mutation==='encoding'){
@@ -99,8 +99,8 @@ for(const mutation of ['encoding','domain','required','name'])test(`R3c final pa
  if(mutation==='domain')resource.text=doc.set(base+'/content/text~1plain/schema/enum',['a%20b']);
  if(mutation==='required')resource.text=doc.set(base+'/required',true);
  if(mutation==='name')resource.text=doc.set(base+'/name','renamed');
- const after=createGraph({root:result.outputRoot,resources,snapshot:'r3c-mutated'}).graph,problems=[];
- await proveMigrationParameterSerialization(before,after,at=>[{resource:result.outputRoot,pointer:at.pointer}],(at,code,message,reason)=>problems.push({at,code,message,reason}));
+ const afterCapture=createGraph({root:result.outputRoot,resources,snapshot:'r3c-mutated'}),after=afterCapture.graph,problems=[];
+ await proveMigrationParameterSerialization(before,after,at=>[{resource:result.outputRoot,pointer:at.pointer}],(at,code,message,reason)=>problems.push({at,code,message,reason}),beforeCapture.exampleResources,afterCapture.exampleResources);
  assert(problems.some(problem=>problem.code==='migration.invariant.parameter-wire'),JSON.stringify(problems));
 });
 
@@ -246,7 +246,7 @@ for(const mutation of ['lost','extra','method','path','operationId','url','body'
  const pairs=migrationOperationPairs(source,output,location=>[{resource:target,pointer:location.pointer.replace('/paths/~1p','/paths/~1base~1p')}],(_location,code)=>issues.push(code));
  if(['url','body'].includes(mutation)){
   assert.equal(issues.length,0);assert.equal(pairs.length,1);
-  assert.notDeepEqual(migrationRequestSignatures(source,a.resources),migrationRequestSignatures(output,b.resources));
+  assert.notDeepEqual(migrationRequestSignatures(createGraph(a)),migrationRequestSignatures(createGraph(b)));
  }else assert(issues.some(code=>code.startsWith('migration.invariant.operation')),JSON.stringify(issues));
 });
 
@@ -287,7 +287,7 @@ for(const format of ['yaml','json'])test(`R3b ${format} a chain among unused Pat
 
 
 for(const format of ['yaml','json'])for(const version of ['3.0.0','3.0.4','3.1.0','3.1.2'])
-test(`R3b ${format} ${version} Paths and 3.2 reusable definitions ${version.startsWith('3.0')?'retain the native legacy cross-family refusal':'retain one coordinated Swagger route'}`,async()=>{
+test(`R3b ${format} ${version} Paths and 3.2 reusable definitions ${version.startsWith('3.0')?'retain the native legacy cross-family refusal':'retain the complete library Swagger restriction'}`,async()=>{
  const fixture=require('./migration_b05_r3b_fixture.cjs'),{input,entry}=fixture.capture(format);
  entry.openapi=version;input.resources[0].text=fixture.render(entry,format);
  if(version.startsWith('3.0')){
@@ -297,11 +297,10 @@ test(`R3b ${format} ${version} Paths and 3.2 reusable definitions ${version.star
   assert(refused.problems.some(problem=>problem.code==='migration.validation.reference.family.unsupported'&&problem.reason==='unavailable-proof'&&problem.resource===input.root&&problem.pointer==='/paths/~1first/$ref'&&problem.range[1]>problem.range[0]),JSON.stringify(refused.problems));
   assert.deepEqual(input.resources.map(resource=>resource.text),original);return;
  }
- const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
- const cold=fixture.reopened(review),{createGraph}=require('./dist/model.cjs');
- const {migrationRequestSignatures}=require('./dist/migration_invariants.cjs');
- assert.deepEqual(migrationRequestSignatures(createGraph(cold).graph,cold.resources),migrationRequestSignatures(createGraph(input).graph,input.resources));
- assert.equal(createGraph(cold).graph.operations().length,2);
+ // The foreign complete library is published as its own entry, whose empty
+ // Paths cannot borrow the executable consumers from this 3.1 description.
+ assert.equal(analyse(input).complete,true);const before=JSON.stringify(input),review=await planMigration(input);
+ fixture.assertCatalogueRefusal(review,input,before);
 });
 
 for(const format of ['yaml','json'])test(`R3b ${format} a separately referenced child schema cannot activate its unused Path Item`,async()=>{
@@ -337,8 +336,9 @@ for(const mutation of ['name','required','domain','explode'])test(`R3c-1 complet
  const resource=resources.find(value=>value.id===root),doc=new SourceDocument(resource.text,root),base='/components/parameters/Whole';
  const [field,value]=mutation==='domain'?['schema/enum',[['a+b']]]:mutation==='name'?['name','other']:mutation==='required'?['required',true]:['explode',false];
  resource.text=doc.set(base+'/'+field,value);const problems=[];
- await proveMigrationParameterSerialization(createGraph(input).graph,createGraph({root,resources,snapshot:'mutated-array'}).graph,
-  at=>[{resource:root,pointer:at.pointer}],(at,code,message,reason)=>problems.push({at,code,message,reason}));
+ const sourceCapture=createGraph(input),targetCapture=createGraph({root,resources,snapshot:'mutated-array'});
+ await proveMigrationParameterSerialization(sourceCapture.graph,targetCapture.graph,
+  at=>[{resource:root,pointer:at.pointer}],(at,code,message,reason)=>problems.push({at,code,message,reason}),sourceCapture.exampleResources,targetCapture.exampleResources);
  assert(problems.some(problem=>problem.code==='migration.invariant.parameter-wire'),JSON.stringify(problems));
 });
 
@@ -373,8 +373,8 @@ for(const mutation of ['name','required','domain','explode','missing'])test(`R3c
   const [field,value]=mutation==='name'?['name','changed']:mutation==='required'?['required',true]:mutation==='explode'?['explode',false]:['schema/enum',[['a+b']]];
   resource.text=doc.set(q.pointer+'/'+field,value);
  }
- const problems=[];
- await proveMigrationParameterSerialization(createGraph(input).graph,createGraph(packet).graph,()=>mutation==='missing'?owners.slice(1):owners,(at,code,message,reason)=>problems.push({code,message,reason}));
+ const sourceCapture=createGraph(input),targetCapture=createGraph(packet),problems=[];
+ await proveMigrationParameterSerialization(sourceCapture.graph,targetCapture.graph,()=>mutation==='missing'?owners.slice(1):owners,(at,code,message,reason)=>problems.push({code,message,reason}),sourceCapture.exampleResources,targetCapture.exampleResources);
  assert(problems.some(problem=>problem.code==='migration.invariant.parameter-wire'),JSON.stringify(problems));
 });
 
@@ -383,11 +383,11 @@ test('R3c-2 operation signature rejects a partial group despite surviving reusab
  const {createGraph}=require('./dist/model.cjs'),{requestOperation}=require('./dist/execution.cjs'),{proveMigrationParameterSerialization,migrationRequestProfiles}=require('./dist/migration_invariants.cjs');
  const packet={root:review.outputRoot,resources:review.outputs.map(output=>({...output,generation:0})),snapshot:'partial-group'};
  const plan=requestOperation({...packet,resource:packet.root,pointer:'/paths/~1shared/get'}),owners=plan.parameters.map(parameter=>parameter.definition);
- const source=createGraph(input).graph,target=createGraph(packet).graph,problems=[];
- const proof=await proveMigrationParameterSerialization(source,target,()=>owners,(at,code)=>problems.push(code));assert.deepEqual(problems,[]);
+ const sourceCapture=createGraph(input),targetCapture=createGraph(packet),source=sourceCapture.graph,target=targetCapture.graph,problems=[];
+ const proof=await proveMigrationParameterSerialization(source,target,()=>owners,(at,code)=>problems.push(code),sourceCapture.exampleResources,targetCapture.exampleResources);assert.deepEqual(problems,[]);
  const resource=packet.resources.find(resource=>resource.id===packet.root),doc=new SourceDocument(resource.text,packet.root);
  resource.text=doc.remove('/paths/~1shared/get/parameters/1');
- const before=[...migrationRequestProfiles(source,input.resources,proof.before).values()],after=[...migrationRequestProfiles(createGraph(packet).graph,packet.resources,proof.after).values()];
+ const before=[...migrationRequestProfiles(sourceCapture,proof.before).values()],after=[...migrationRequestProfiles(createGraph(packet),proof.after).values()];
  assert.notDeepEqual(after,before);
 });
 

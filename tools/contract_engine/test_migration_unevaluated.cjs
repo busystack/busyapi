@@ -46,7 +46,7 @@ for(const targetVersion of ['2.0','3.0.4'])for(const format of ['yaml','json'])t
  assert(doc.dataNode(prefix+'Array/items'));assert.equal(doc.dataNode(prefix+'CoveredArray/unevaluatedItems'),undefined);
  if(targetVersion==='2.0'){
   assert.equal(doc.dataNode(prefix+'Tuple/items').children.size,3);assert.equal(doc.dataNode(prefix+'ClosedTuple/maxItems').value,1);
-  const reference=graph.referenceAs(output.root,prefix+'TupleValue','$ref','schema');assert.equal(reference.resolution,'resolved');
+  const owner=graph.scopeAs(output.root,prefix+'TupleValue','schema');assert(owner&&graph.isEntryUse(owner),'The independent unevaluated value retains its actual native Schema program');
  }
  assert.equal(doc.dataJson('/x-literal'),new SourceDocument(text,root).dataJson('/x-literal'));
  assert.equal(input.resources[0].text,text);assert.deepEqual((await planMigration(input)).outputs,review.outputs);
@@ -70,14 +70,47 @@ test(`official unevaluated selection ${targetVersion}: ${fixture.description}`,a
   assert.equal(result.complete,true,JSON.stringify(result.findings));assert.deepEqual(result.runtimeEvaluations.map(value=>value.valid),fixture.tests.map(value=>value.valid));
  }
 });
+test('an identified unevaluated Schema with no independent ingress stays inactive behind complete additional-property coverage',async()=>{
+ const root='file:///unevaluated-refusals/api.json',schema={additionalProperties:true,unevaluatedProperties:{$id:'independent',patternProperties:{'.':{type:'integer'}}}};
+ const text=JSON.stringify({openapi:'3.2.1',info:{title:'Retain evaluation scope',version:'1'},paths:{},components:{schemas:{Value:schema}}});
+ const input={root,snapshot:'unevaluated-refusal',resources:[{id:root,text,generation:1}],targetVersion:'3.0.4',destination:'file:///not-published/'};
+ const samples=['null','false','0','"雪"','[]','{}','{"n":"bad"}'],source=createGraph(input).graph,
+  inactive=source.scopeAs(root,'/components/schemas/Value/unevaluatedProperties','schema');assert(inactive);
+ assert(!source.entryReferences().some(reference=>reference.kind==='schema'&&reference.targetResource===inactive.resource&&reference.targetPointer===inactive.pointer));
+ const outcomes=async packet=>{
+  assert.equal(analyse(packet).status,'complete');
+  const result=await evaluateSchemas({...packet,runtimeInstances:samples.map(text=>({subject:'response-body',location:text,text,schema:{resource:packet.root,pointer:'/components/schemas/Value'}}))});
+  assert.equal(result.complete,true,JSON.stringify([...result.findings,...result.runtimeFindings]));
+  assert.equal(result.runtimeEvaluations.length,samples.length);assert(result.runtimeEvaluations.every(value=>value.complete));
+  return result.runtimeEvaluations.map(value=>value.valid);
+ };
+ assert.deepEqual(await outcomes(input),Array(samples.length).fill(true));
+ const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
+ const cold={root:review.outputRoot,snapshot:'cold-inactive-identified-U',resources:review.outputs.map(output=>({...output,generation:0}))};
+ assert.deepEqual(await outcomes(cold),Array(samples.length).fill(true));
+ const delivered=createGraph(cold).graph;assert.equal(delivered.operations().length,0);
+ assert(delivered.entryReferences().every(reference=>reference.resolution==='resolved'));
+ assert(!delivered.entryReferences().some(reference=>reference.kind==='schema'&&reference.targetResource&&reference.targetPointer!==undefined&&
+  delivered.scopeAs(reference.targetResource,reference.targetPointer,'schema')?.base===inactive.base),'Retiring a never-applied U does not manufacture an independent reference to its resource');
+ assert.equal(input.resources[0].text,text);
+});
+
 test('unresolved positional coverage and independently identified unsupported schemas retain specific blockers',async()=>{
  const root='file:///unevaluated-refusals/api.json';
- for(const schema of [
+ for(const [index,schema] of [
   {anyOf:[{prefixItems:[{type:'integer'}]},{contains:{type:'string'}}],unevaluatedItems:{type:'string'}},
   {additionalProperties:true,unevaluatedProperties:{$id:'independent',patternProperties:{'.':{type:'integer'}}}},
- ]){
-  const text=JSON.stringify({openapi:'3.2.1',info:{title:'Retain evaluation scope',version:'1'},paths:{},components:{schemas:{Value:schema}}});
+ ].entries()){
+  const text=JSON.stringify({openapi:'3.2.1',info:{title:'Retain evaluation scope',version:'1'},paths:{},components:{schemas:{Value:schema,
+   ...(index===1?{Independent:{$ref:'#/components/schemas/Value/unevaluatedProperties'}}:{})}}});
   const input={root,snapshot:'unevaluated-refusal',resources:[{id:root,text,generation:1}],targetVersion:'3.0.4',destination:'file:///not-published/'};
+  if(index===1){
+   const graph=createGraph(input).graph,edge=graph.referenceAs(root,'/components/schemas/Independent','$ref','schema');
+   assert.equal(edge.resolution,'resolved');assert.equal(edge.targetResource,root);assert.equal(edge.targetPointer,'/components/schemas/Value/unevaluatedProperties');
+   const checked=await evaluateSchemas({...input,runtimeInstances:['{"n":1}','{"n":"bad"}'].map(text=>({subject:'response-body',location:text,text,schema:{resource:root,pointer:'/components/schemas/Independent'}}))});
+   assert.equal(checked.complete,true,JSON.stringify(checked.findings));assert(checked.runtimeEvaluations.every(value=>value.complete));
+   assert.deepEqual(checked.runtimeEvaluations.map(value=>value.valid),[true,false]);
+  }
   const review=await planMigration(input);assert.equal(review.complete,false);assert.deepEqual(review.outputs,[]);
   assert(review.problems.some(problem=>problem.reason==='implementation'&&['migration.schema.unevaluatedProperties','migration.schema.unevaluatedItems','migration.schema.patternProperties'].includes(problem.code)));
   assert.equal(input.resources[0].text,text);

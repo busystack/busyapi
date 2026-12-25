@@ -8,8 +8,13 @@ function nativeOwner(graph,resource,pointer,kind){
  const seen=new Set();
  for(let count=0;count<128;count++){
   const id=JSON.stringify([resource,pointer]);assert(!seen.has(id),'A retained native binding must not acquire a forwarding cycle');seen.add(id);
-  const edge=graph.referenceAs(resource,pointer,'$ref',kind);if(!edge)return {resource,pointer};
-  assert.equal(edge.resolution,'resolved');resource=edge.targetResource;pointer=edge.targetPointer;
+  if(kind==='schema')assert(graph.scopeAs(resource,pointer,'schema')&&graph.isEntryUse(graph.scopeAs(resource,pointer,'schema')),'Every Schema forwarder is an entered native Schema');
+  const edge=graph.referenceAs(resource,pointer,'$ref',kind);
+  if(edge){assert.equal(edge.resolution,'resolved');resource=edge.targetResource;pointer=edge.targetPointer;continue;}
+  const value=graph.docs.get(resource).dataNode(pointer)?.value;
+  if(kind==='schema'&&Array.isArray(value?.allOf)&&value.allOf.length===1&&Object.keys(value).every(name=>name==='allOf'||
+   ['title','description','default','example','examples','externalDocs','xml','readOnly','writeOnly','deprecated'].includes(name)||name.startsWith('x-'))){pointer+='/allOf/0';continue;}
+  return {resource,pointer};
  }
  assert.fail('A retained native binding exceeds the captured reference bound');
 }
@@ -113,8 +118,8 @@ test(`${version} ${format} native media Example choices retain canonical bytes i
   const review=await planMigration(input);assert.equal(review.complete,true,kind+' '+choice+' '+JSON.stringify(review.problems));
   const cold={root:review.outputRoot,snapshot:'cold-'+input.snapshot,resources:review.outputs.map(output=>({...output,generation:0})),
    exampleResources:review.exampleOutputs.map(output=>({version:1,id:output.id,aliases:[],identity:output.identity,generation:0,state:'available',base64:output.base64,byteLength:output.byteLength}))};
-  const original=await prepareMigrationRequestProfiles(createGraph(input).graph,input.resources,undefined,undefined,input.exampleResources);
-  const delivered=await prepareMigrationRequestProfiles(createGraph(cold).graph,cold.resources,undefined,undefined,cold.exampleResources);
+  const original=await prepareMigrationRequestProfiles(createGraph(input));
+  const delivered=await prepareMigrationRequestProfiles(createGraph(cold));
   assert.deepEqual([...delivered.values()].sort(),[...original.values()].sort());
   assert.equal(JSON.stringify(input),before);assert.equal((await evaluateSchemas(cold)).complete,true);
   const projection=requestOperation({...cold,resource:cold.root,pointer:'/paths/~1p/post'}).requestBody.content[0];
@@ -164,13 +169,16 @@ test(`${version} ${format} inferred XML array instructions retain their literal 
 });
 
 for(const format of ['yaml','json'])for(const version of ['3.2.0','3.2.1'])for(const targetVersion of ['2.0','3.0.4','3.1.2'])
-test(`R3b ${version} ${format} reusable parents retain occurrences and independent children in ${targetVersion}`,async()=>{
- const fixture=require('./migration_b05_r3b_fixture.cjs'),{input}=fixture.capture(format,version),before=JSON.stringify(input);
+for(const libraryFragment of targetVersion==='2.0'?[false,true]:[false])
+test(`R3b ${version} ${format} ${targetVersion==='2.0'&&!libraryFragment?'complete library has a precise Swagger restriction':`${libraryFragment?'fragment':'reusable'} parents retain occurrences and independent children in ${targetVersion}`}`,async()=>{
+ const fixture=require('./migration_b05_r3b_fixture.cjs'),{input}=fixture.capture(format,version,{libraryFragment}),before=JSON.stringify(input);
  const {migrationRequestSignatures}=require('./dist/migration_invariants.cjs');
+ if(targetVersion==='2.0'&&!libraryFragment){fixture.assertCatalogueRefusal(await planMigration({...input,targetVersion}),input,before);return;}
  const review=await planMigration({...input,targetVersion});assert.equal(review.complete,true,JSON.stringify(review.problems));
+ if(libraryFragment)fixture.assertFragmentBytes(review,input);
  const cold=fixture.reopened(review),source=createGraph(input).graph,target=createGraph(cold).graph;
  assert.equal(analyse(cold).complete,true,JSON.stringify(analyse(cold).findings));
- assert.deepEqual(migrationRequestSignatures(target,cold.resources),migrationRequestSignatures(source,input.resources));
+ assert.deepEqual(migrationRequestSignatures(createGraph(cold)),migrationRequestSignatures(createGraph(input)));
  assert.deepEqual(target.operations().map(op=>[op.method,op.path]).sort(),[['post','/first'],['post','/second']]);
  for(const op of target.operations()){
   const plan=requestOperation({...cold,resource:op.source.resource,pointer:op.source.pointer,occurrence:op.occurrence});
@@ -179,10 +187,15 @@ test(`R3b ${version} ${format} reusable parents retain occurrences and independe
   assert.equal(plan.responses[1].bodyAllowed,false);
  }
  const library=review.changes.find(change=>change.resource===input.resources[1].id),path=review.outputs.find(output=>output.id===library.destination).path;
- const libraryRoot=new URL(path,'file:///cold/r3b/').href,packet={...cold,root:libraryRoot};
- assert.equal(createGraph(packet).graph.operations().length,0,'The library adds no endpoint or callback');
+ const libraryRoot=new URL(path,'file:///cold/r3b/').href,packet=libraryFragment?cold:{...cold,root:libraryRoot};
+ if(libraryFragment)assert.equal(target.specifications.has(libraryRoot),false,'The raw fragment is not an invented API entry');
+ else assert.equal(createGraph({...cold,root:libraryRoot}).graph.operations().length,0,'The library adds no endpoint or callback');
  const pointer=targetVersion==='2.0'?'/definitions/Independent':'/components/schemas/Independent';
- const check=await evaluateSchemas({...packet,runtimeInstances:['9007199254740993.00','0'].map(text=>({subject:'response-body',location:text,text,schema:{resource:libraryRoot,pointer}}))});
+ if(libraryFragment){
+  assert.equal(source.specifications.size,1);assert.equal(target.specifications.size,1);
+  const independent=target.scopeAs(packet.root,pointer,'schema');assert(independent&&target.isEntryUse(independent));
+ }
+ const check=await evaluateSchemas({...packet,runtimeInstances:['9007199254740993.00','0'].map(text=>({subject:'response-body',location:text,text,schema:{resource:packet.root,pointer}}))});
  assert.equal(check.complete,true,JSON.stringify(check.findings));assert.deepEqual(check.runtimeEvaluations.map(value=>value.valid),[true,false]);
  const original=new SourceDocument(input.resources[1].text,input.resources[1].id),output=target.docs.get(libraryRoot);
  for(const field of ['/x-exact','/x-alias'])assert.equal(output.dataJson(field),original.dataJson(field));
@@ -202,8 +215,15 @@ for(const format of ['yaml','json'])test(`B05-R1 ${format} a foreign Swagger ope
  assert.equal(link.resolution,'resolved');assert.equal(graph.operations().length,0);
  const body=nativeOwner(graph,link.targetResource,link.targetPointer+'/requestBody','request-body');
  assert.deepEqual([...graph.docs.get(body.resource).dataNode(body.pointer+'/content').children.keys()],['*/*']);
- const inherited=nativeOwner(graph,link.targetResource,link.targetPointer+'/parameters/0','parameter');
- assert.equal(graph.docs.get(inherited.resource).dataNode(inherited.pointer+'/name').value,'n');
+ const parent=graph.scopeAs(link.targetResource,link.targetPointer.slice(0,link.targetPointer.lastIndexOf('/')),'path-item');
+ const path=parent&&graph.pathItem(parent);if(path){assert.equal(path.complete,true);assert.equal(path.chainComplete,true);}
+ const inherited=path?.fields.get('parameters'),lists=[...(inherited?[inherited]:[]),{resource:link.targetResource,pointer:link.targetPointer+'/parameters'}];
+ const parameters=lists.flatMap(at=>{
+  const list=graph.docs.get(at.resource).dataNode(at.pointer);if(!list)return [];assert.equal(list.kind,'array');
+  return [...list.children.values()].map(node=>nativeOwner(graph,at.resource,node.pointer,'parameter'));
+ }).filter(at=>graph.docs.get(at.resource).dataNode(at.pointer+'/name')?.value==='n'&&graph.docs.get(at.resource).dataNode(at.pointer+'/in')?.value==='query');
+ assert.equal(parameters.length,1,'The original effective query Parameter remains in its native local or inherited list');
+ assert(graph.scopeAs(parameters[0].resource,parameters[0].pointer,'parameter'));
  const requirement=graph.entryReferences().find(reference=>reference.connection==='security'&&reference.resource===link.targetResource&&reference.pointer===link.targetPointer+'/security/0');
  assert.equal(requirement.resolution,'resolved');assert.equal(graph.docs.get(requirement.targetResource).dataNode(requirement.targetPointer+'/name').value,'X-modern');
  const legacyRoot=review.changes.find(change=>change.resource===legacy).destination,legacyPacket={...packet,root:legacyRoot};
@@ -363,8 +383,13 @@ test(`${version} ${format} anchored schemas inside native Header data retain the
  assert.equal(header.resolution,'resolved');assert(output.resources.some(resource=>resource.id===header.targetResource));
  const anchor=graph.referenceAs(output.root,'/components/schemas/Anchor','$ref','schema');
  assert.equal(anchor.resolution,'resolved');
- const schema=nativeOwner(graph,header.targetResource,header.targetPointer+'/schema','schema');
- assert.deepEqual([anchor.targetResource,anchor.targetPointer],[schema.resource,schema.pointer]);
+ const schema=nativeOwner(graph,header.targetResource,header.targetPointer+'/schema','schema'),
+  anchored=nativeOwner(graph,anchor.targetResource,anchor.targetPointer,'schema');
+ const independent=await evaluateSchemas({...output,runtimeInstances:['9007199254740993','9007199254740992'].map(text=>({subject:'response-body',location:text,text,
+  schema:{resource:anchored.resource,pointer:anchored.pointer}}))});
+ assert.equal(independent.complete,true);assert(independent.runtimeEvaluations.every(value=>value.complete));
+ assert.deepEqual(independent.runtimeEvaluations.map(value=>value.valid),[true,false]);
+ assert(graph.scopeAs(schema.resource,schema.pointer,'schema'));
  assert.equal(graph.docs.get(output.root).dataJson('/x-data'),new SourceDocument(text,root).dataJson('/x-data'));
  const evaluated=await evaluateSchemas({...output,runtimeInstances:['9007199254740993','9007199254740992'].map(text=>({subject:'response-header',location:text,text:'',
   header:{resource:output.root,pointer:'/paths/~1p/get/responses/204/headers/X-N',name:'X-N',values:[text]}}))});
@@ -575,13 +600,13 @@ for(const format of ['yaml','json'])test(`R3a ${format} references follow a body
  const {createGraph}=require('./dist/model.cjs'),{requestOperation}=require('./dist/execution.cjs');
  const packet={root:result.outputRoot,snapshot:'cold-terminal',resources:result.outputs.map(output=>({id:output.id,text:output.text,generation:0}))};
  assert.equal(analyse(packet).complete,true);const graph=createGraph(packet).graph;
- const edge=graph.entryReferences().find(edge=>edge.resource===packet.root&&edge.pointer==='/definitions/Flag'&&edge.keyword==='$ref');
- assert.equal(edge.resolution,'resolved');assert(graph.scopeAs(edge.targetResource,edge.targetPointer,'schema'));
+ const flag=nativeOwner(graph,packet.root,'/definitions/Flag','schema');
+ assert(graph.scopeAs(flag.resource,flag.pointer,'schema'));
  const operation=graph.operations().find(operation=>operation.method==='post');assert.equal(operation.path,'/write/p');
  const plan=requestOperation({...packet,resource:operation.source.resource,pointer:operation.source.pointer,occurrence:operation.occurrence});
  assert.equal(plan.requestBody.required,true);assert.equal(plan.operation.method,'POST');
  const checked=await evaluateSchemas({...packet,runtimeInstances:['false','true'].map(text=>({subject:'response-body',location:'application/json',text,
-  schema:{resource:edge.targetResource,pointer:edge.targetPointer}}))});
+  schema:{resource:flag.resource,pointer:flag.pointer}}))});
  assert.equal(checked.complete,true);assert.deepEqual(checked.runtimeEvaluations.map(result=>result.valid),[true,false]);
  assert.equal(input.resources[0].text,text);
 });
@@ -601,15 +626,21 @@ test(`R3b ${format} independently referenced Operations retain parent parameters
 });
 
 for(const format of ['yaml','json'])for(const targetVersion of ['3.1.2','2.0'])
-test(`R3b ${format} reusable itemSchema keeps both sequential media occurrences and child schema owners in ${targetVersion}`,async()=>{
- const fixture=require('./migration_b05_r3b_fixture.cjs'),{input,objects}=fixture.capture(format);
- objects.components.mediaTypes.Payload={schema:{type:'array'},itemSchema:{type:'integer',minimum:2}};
+for(const libraryFragment of targetVersion==='2.0'?[false,true]:[false])
+for(const wholeSchema of libraryFragment?[true,false]:[true])
+test(`R3b ${format} ${targetVersion==='2.0'&&!libraryFragment?'complete itemSchema library has a precise Swagger restriction':`${libraryFragment?'fragment':'reusable'} ${wholeSchema?'whole and itemSchema':'itemSchema-only'} keeps both sequential media occurrences and child schema owners in ${targetVersion}`}`,async()=>{
+ const fixture=require('./migration_b05_r3b_fixture.cjs'),{input,objects}=fixture.capture(format,'3.2.1',{libraryFragment});
+ objects.components.mediaTypes.Payload={...(wholeSchema?{schema:{type:'array'}}:{}),itemSchema:{type:'integer',minimum:2}};
+ if(!wholeSchema)objects.components.schemas.Independent={$ref:'#/components/mediaTypes/Payload/itemSchema'};
  delete objects.components.headers;
  const operation=objects.components.pathItems.Item.post;
  operation.requestBody.content={'application/x-ndjson':{$ref:'#/components/mediaTypes/Alias'}};
  operation.responses[200].content={'application/json-seq':{$ref:'#/components/mediaTypes/Payload'}};
  input.resources[1].text=fixture.render(objects,format);
+ const before=JSON.stringify(input);
+ if(targetVersion==='2.0'&&!libraryFragment){fixture.assertCatalogueRefusal(await planMigration({...input,targetVersion}),input,before);return;}
  const result=await planMigration({...input,targetVersion});assert.equal(result.complete,true,JSON.stringify(result.problems));
+ if(libraryFragment)fixture.assertFragmentBytes(result,input);
  for(const packet of [input,fixture.reopened(result)]){
   const graph=createGraph(packet).graph,op=graph.operations()[0];
   const plan=requestOperation({...packet,resource:op.source.resource,pointer:op.source.pointer,occurrence:op.occurrence});
@@ -618,7 +649,13 @@ test(`R3b ${format} reusable itemSchema keeps both sequential media occurrences 
   assert.equal(checked.complete,true,JSON.stringify(checked.findings));
   assert(checked.runtimeEvaluations.filter(value=>value.location==='0').every(value=>value.valid));
   assert(checked.runtimeEvaluations.some(value=>value.location==='1'&&!value.valid));
+  const response=plan.responses[0].content[0],responseCheck=await evaluateSchemas({...packet,runtimeInstances:['\x1e2\n\x1e3\n','\x1e1\n\x1e3\n'].map((text,index)=>({
+   subject:'response-body',location:String(index),text,media:response.source,mediaType:response.mediaType}))});
+  assert.equal(responseCheck.complete,true,JSON.stringify(responseCheck.findings));
+  assert(responseCheck.runtimeEvaluations.filter(value=>value.location==='0').every(value=>value.valid));
+  assert(responseCheck.runtimeEvaluations.some(value=>value.location==='1'&&!value.valid));
  }
+ assert.equal(JSON.stringify(input),before);
 });
 
 for(const format of ['yaml','json'])test(`R3c-1 ${format} independent object/item aliases retain live schema owners`,async()=>{

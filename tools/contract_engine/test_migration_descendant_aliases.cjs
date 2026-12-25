@@ -53,6 +53,18 @@ function capture(version,format,external=false){
 }
 function delivered(review){return {root:review.outputRoot,snapshot:'cold:'+review.identity,
     resources:review.outputs.map(output=>({id:output.id,text:output.text,generation:0}))};}
+function concrete(graph,resource,pointer){
+ const seen=new Set(),metadata=['title','description','default','example','examples','externalDocs','xml','readOnly','writeOnly','deprecated'];
+ while(true){
+  const identity=JSON.stringify([resource,pointer]);assert(!seen.has(identity),'A Schema forwarder must not form a reference-only cycle');seen.add(identity);
+  assert(graph.scopeAs(resource,pointer,'schema'),'The independent named member and every forwarder retain an actual Schema role');
+  const edge=graph.referenceAs(resource,pointer,'$ref','schema');
+  if(edge){assert.equal(edge.resolution,'resolved');resource=edge.targetResource;pointer=edge.targetPointer;continue;}
+  const doc=graph.docs.get(resource),value=doc.dataNode(pointer).value;
+  if(Array.isArray(value?.allOf)&&value.allOf.length===1&&Object.keys(value).every(name=>name==='allOf'||metadata.includes(name)||name.startsWith('x-'))){pointer+='/allOf/0';continue;}
+  return {doc,pointer};
+ }
+}
 async function outcomes(input){
     const source=input.resources.find(resource=>resource.id===input.root),swagger=new SourceDocument(source.text,source.id).dataNode('/swagger')?.value==='2.0';
     const prefix=swagger?'/definitions':'/components/schemas';
@@ -92,8 +104,8 @@ test(`${version} ${format} descendant aliases with outside definitions survive n
     assert.equal(doc.dataNode('/components'),undefined);assert.equal(doc.dataNode('/definitions/Scalar/type').value,'string');
     assert.equal(doc.dataJson('/definitions/Scalar/x-captured'),before.dataJson('/components/schemas/Scalar/x-captured'));
     assert.equal(doc.dataJson('/definitions/Object/properties/value'),before.dataJson('/x-shape'));
-    const {graph}=createGraph(output),alias=graph.referenceAs(output.root,'/definitions/Alias','$ref','schema');
-    assert.equal(alias.resolution,'resolved');assert.equal(alias.targetPointer,'/definitions/Scalar');
+    const {graph}=createGraph(output),alias=concrete(graph,output.root,'/definitions/Alias'),scalar=concrete(graph,output.root,'/definitions/Scalar');
+    assert.deepEqual([alias.doc.id,alias.pointer],[scalar.doc.id,scalar.pointer],'The native Alias retains the canonical Scalar target');
     if(format==='yaml'){
         doc.assertUnshared('/definitions',true);
         assert(doc.text.includes('# keep type use'));assert(doc.text.includes('# keep nested collection use'));
@@ -112,12 +124,12 @@ test(`${version} ${format} cross-resource schema copies materialize only nested 
     const changed=review.changes.find(change=>change.resource===input.resources[1].id);
     const doc=new SourceDocument(changed.after,changed.destination);
     outsidePreserved(new SourceDocument(original[1],input.resources[1].id),doc,format);
-    const {graph}=createGraph(output),field=graph.referenceAs(changed.destination,'/Object/properties/value','$ref','schema');
-    assert.equal(field.resolution,'resolved');assert(output.resources.some(resource=>resource.id===field.targetResource));
-    const target=graph.docs.get(field.targetResource);assert.equal(target.dataNode(field.targetPointer+'/type').value,'string');
-    assert.equal(target.dataJson(field.targetPointer+'/x-captured'),doc.dataJson('/x-record'));
+    const {graph}=createGraph(output),object=concrete(graph,output.root,'/components/schemas/Object'),field=concrete(graph,object.doc.id,object.pointer+'/properties/value');
+    assert(output.resources.some(resource=>resource.id===field.doc.id));
+    const target=field.doc;assert.equal(target.dataNode(field.pointer+'/type').value,'string');
+    assert.equal(target.dataJson(field.pointer+'/x-captured'),doc.dataJson('/x-record'));
     if(format==='yaml'){
-        target.assertUnshared(field.targetPointer,true);
+        target.assertUnshared(field.pointer,true);
         assert(doc.text.includes('Scalar:\r\n  type: *kind\r\n  enum: *values\r\n'));
         assert(review.presentationChanges.some(change=>change.resource===input.resources[1].id&&change.pointer==='/Object/$defs/Field/type'));
     }

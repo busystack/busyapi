@@ -29,130 +29,107 @@ work and qualification receipts are in the
 | Streaming | One bounded worker owns framing and semantic state. Full-source/unfinished-record continuations, growing-buffer copying and the uncompressed response copy are removed. Noncooperative cancellation retires the affected worker. |
 | Build | Existing editor/release profiles assemble candidates separately from qualification. Preparation is incremental, policy byproducts are declared, the duplicate widget harness and persistent full-suite receipt dependency are removed. |
 
-## Conversion cutover and remaining deletion
+## Current conversion architecture
 
-TypeScript owns conversion semantics. Dart validates captured inputs, authorized
-paths, reviewed bytes, freshness and publication; its semantic reconstruction is
-removed. Conversion-local occurrences name original input and intended final
-members. Source-preserving emission binds final addresses once.
+Every target uses the conversion-local compiler of immutable original input and
+intended final occurrences. Rules select actual output programs; final reference,
+Markdown and example spellings are chosen before one source-preserving emission.
+Original and final contexts are reused for validation. Independent cold reopening
+checks delivered identities and references.
 
-The qualified checkpoint at `4811acc` covers original Swagger forward conversion
-and original OpenAPI 3.1/3.2 to 3.2. Its frozen cohort passes 1,493 engine cases,
-five syntax byte-bound groups, 16 Core boundary/publication cases and two moved
-CLI journeys. Those CLI journeys hide original inputs and reopen delivered files
-with and without manifests. The source and actual four-worker guards pass.
+The staged text-rewrite loop, intermediate-coordinate repair, provenance
+composition, temporary-owner modules and alternate family writers are deleted.
+SourcePlan serves refactoring only. The unused placement-reservation API and old
+context-refusal branch are removed. Source locations use the direct original-to-final
+relation; the redundant exported origins array is gone. Language implication,
+evaluated annotations, dynamic references, exact values and resource identities
+retain their actual semantic proofs.
 
-The next forward checkpoint binds original OpenAPI 3.0 to 3.1/3.2. Its engine
-cohorts pass 1,070 Binary cases, 186 terms-of-service cases, 162 Schema-role
-cases, 22 resource-context cases, 127 discriminator cases, 33 encoding cases,
-and focused direction/default-server cases. These are scoped populations, not
-a complete conversion suite. Fresh official four-worker assets pass five Core
-publication/HTTP cases, four worker-admission cases and three CLI journeys that
-hide inputs and reopen delivered files with and without manifests. The prior
-multipart HTTP failure is retained: the first candidate omitted the existing
-encoding policy and activated style fields ignored by OpenAPI 3.0. Connecting
-that policy to final occurrences fixes the original unchanged test.
+All captured complete descriptions remain independently published entries.
+Another API's use cannot give a secondary entry with empty Paths a native inactive
+Path Item category in Swagger. The converter reports that precise target
+restriction before output. Unversioned fragments retain their data and receive
+roles through actual consumers. The reviewed cases now distinguish 18 precise
+versioned restrictions from 16 explicit fragment positives; mixed 3.1/3.2 source
+cases are not made positive by removing their required version declaration.
 
-A paired private 64-operation OpenAPI 3.0 fixture records source rewrites
-falling from 130 to zero, document constructions from 134 to two and graph
-constructions from nine to three for JSON and YAML. The compiler itself builds
-no document or graph and performs no source rewrites. JSON projection calls
-and returned projection bytes increase; their counts remain in the measurement
-record. Eight serial cold processes preserve before/after body predicates and
-independently reopen moved output. Single-sample time/RSS values are observations,
-not general performance or native-input qualification.
+The selected sequential Media Schema is shared with its native consumers. Whole
+array constraints and per-record item constraints remain together, including
+item-only media and response examples. Complete independent Schema programs keep
+their own interpretation. Ordinary captures also retain an entered Operation's
+actual inherited Parameters and Servers without entering sibling operations.
 
-The next checkpoint routes all modern targets, including unchanged 3.0/3.1
-families, through the same original-input compiler. It deletes the old Security
-binding writer, Media component relocator and Path Item relocator. The frozen
-cohort passes 1,070 Binary cases, 187 Parameter cases, 20 server-context cases,
-and 16 Media/operation/security cases. Its broader selected groups retain two
-mixed target-2 failures, one target-2 YAML comment failure, and six shared Swagger
-operation-context failures for modern targets. Those six reproduce the same
-problem packets against the prior source. A later frozen cohort fixes all six
-and passes the same 1,070 Binary cases. The fixes retain separate entry-context
-Parameter facts and relay namespace demand through already composed Schema
-occurrences. They add no graph construction or intermediate source repair.
+One admitted external-example index now follows internal conversion and multipart
+calls. Seven redundant constructor sites are removed. Mock startup also retains one
+admitted context instead of three admissions in its parent process. Raw requests, including
+contextual graph-cache hits, still validate their supplied packets. Original and
+delivered byte sets remain distinct. Candidate evaluations consume their bound
+source interpretation; genuinely synthesized proof roots remain separate.
 
-Fresh official four-worker assets pass six Core publication/HTTP cases and four
-worker-admission cases. Seven installed CLI journeys, comprising 29 steps,
-review and publish exact reviewed bytes, hide original inputs, move output and
-reopen with and without manifests. These include original 3.2 to 3.0/3.1 and
-unchanged 3.0/3.1 families. The initial wrong admission-test filename failed to
-load before any cases; its log remains beside the corrected passing run.
-All source, helper, runtime, CLI and package-configuration guards pass.
+## Qualification in progress — 2026-12-25
 
-For a private 64-operation 3.2-to-3.0 fixture, JSON and YAML source rewrites fall
-from 130 to zero, document constructions from 134 to two and graph constructions
-from eleven to three. The compiler constructs no document or graph and performs
-no source rewrite. Eight serial cold processes preserve body predicates and
-independently reopen moved output. Returned JSON projection bytes increase;
-the full counts and single-sample RSS/time observations remain in the measurement
-record. Evidence is retained under `native-older-publication/` and
-`native-older-work/` in the diagnostics directory.
+The current complete candidate has not been qualified. The first assembly attempt
+stopped before building because the installed SDK had changed to Flutter 3.50.1 /
+Dart 3.14.0. The exact pinned Flutter 3.47.5 / Dart 3.13.4 archive has since been
+verified and extracted into a private project cache. The installed SDK is unchanged.
 
-The current source routes every target through the original-input compiler.
-The old staged loop, temporary-owner and provenance modules, repair passes,
-family writers and alternate emission adapters are deleted. SourcePlan now
-serves refactoring only. Saved-configuration projections use exact values from
-the original document rather than editing and reparsing temporary documents.
-Language, resource, dynamic-reference, exact-number and annotation obligations
-remain. Target validity alone does not establish equivalent behavior.
+Fresh Node-only checking passes all 2,280 cases in 16 affected suites, whole
+TypeScript analysis and all 40 test-helper builds. Two encoded multipart-to-3.0
+positives exposed a lost original part application path; the same inputs failed
+before the admitted-index handoff. The callbacks now select their existing qualified
+binary programs, and the unchanged cases pass. The later mock startup context
+handoff passes whole TypeScript checking and still needs its actual worker/runtime
+checks. The complete registered Engine, Core, Flutter and installed-artifact gates
+remain required.
 
-This source cutover remains unqualified. Fresh isolated TypeScript checking and
-all 40 helpers pass. Both selected 20-case groups pass: named Parameter aliases
-and reusable media, including exact example bytes and cold consumers. The full
-Swagger-media group passes 128 of 170 cases and retains 42 failures across body
-example references, ignored Headers, same-family Swagger, common media, reusable
-Media/Path Items and projected Parameter aliases. No failure is waived. Earlier
-cohorts' missing-location and invalid declaration/literal failures are retained
-beside the corrected cohort.
+The focused Header correction at `f878bd2` passes 164 native/MIME Header cases.
+All four new Media-reference cases fail against the original helper and pass with
+the correction. The sequence correction's final scoped cohort passes 101 cases
+and two response-example controls. The earlier five-suite cohort passed 815 cases
+before its final Schema-membership correction. These are separate scoped results,
+not a current full-suite or native acceptance claim.
 
-Separate configuration checks pass 81 registered cases and five private fidelity
-and multipart-projector controls. The original complete saved-multipart case
-fails before the projector on both its frozen baseline and configuration-only
-cohort; direct projector controls do not replace that gate. Generic cleanup
-passes nine paired byte/error controls and 31 registered refactoring/context
-cases. These are scoped results, not complete current application qualification.
+The previous `43f933` snapshot passed 7,865 of 7,883 migration cases across all 51
+registered migration suites; its 18 failures exposed the secondary-entry contract
+resolved above. Its actual four-worker assets passed 20 Core migration and 17
+admission cases, and eight CLI journeys with 33 publication/moved-reopen steps.
+Those receipts qualify that snapshot only. Historical complete and retained widget
+failures remain in the historical record; later focused passes do not waive them.
 
-The four runtime areas now contain 118,631 lines: 6,408 fewer than `0bf8a5a` and
-138 fewer than the recorded Git baseline `7cc6ab6`. These totals include Core CLI
-and exclude tests/documentation. The user's historical archive counts use a
-separate baseline. Six obsolete production modules and their callers are gone;
-the small overall reduction alone does not establish architectural acceptance.
+Current evidence is under `build/diagnostics/architecture-20261225/`, the retained
+`post-cutover-qualification/` and `sequential-media-program/` directories, and the
+linked measurement record. No release or push has been made.
 
-## Acceptance still required
+## Structural measurements and remaining acceptance
 
-- Qualify the single conversion path after the old coordinate repair,
-  preparation, reseeding and duplicate emission paths have been removed.
-- Qualify integrated behavior and demonstrate structural reduction after those
-  deletions, including actual graph/parse counts, transmitted/copied bytes,
-  memory and native input work on representative fixtures.
-- Complete exact native input, Source/Design transitions, undo/redo, save,
-  recovery and independent reopen with the original inputs and bounds.
-- Resolve retained behavioral failures before release qualification. The earlier
-  complete `4210917` run passed Core/Engine populations but failed 16 widget
-  cases and native Title input. Later focused passes do not replace that failed
-  integrated qualification. No release or push has been made.
+At the current source checkpoint, the four runtime areas contain 118,886 tracked
+lines: 6,153 fewer than `0bf8a5a`, but 117 more than baseline `7cc6ab6`. The engine
+contains 314 fewer lines than that baseline. Tests, documentation and generated
+files are excluded. Seven obsolete production modules, the old execution paths
+and the unused alternate window-close policy are removed. Whole-application net
+line reduction is not claimed.
 
-A fresh official Flutter run of the retained widget cases executes 15 of 16
-historical names: 14 pass and shortcut-preference retry fails its original
-eight-second IO bound while awaiting close. The operation-relocation name was
-truncated in the historical report and missed the anchored filter. An unchanged
-second run passes both that full-name case and shortcut retry. All 16 unique
-cases are covered across the two runs; the first failure remains retained and
-unexplained. Source and actual worker guards pass. No test input, deadline,
-concurrency or production workaround changed. This is not a replacement full
-widget population or native/release qualification. Evidence is retained under
-`build/diagnostics/architecture-20261115/retained-widgets/`.
+Recorded JSON/YAML work probes remove 130 intermediate source rewrites and reduce
+134 document constructions to two. The compiler itself constructs no document or
+graph. A later paired projection probe reduces 3,019 JSON projections to 1,926 for
+JSON and 2,118 for YAML, retaining byte-identical output and manifests. Full inputs,
+source identities, counts and single-process time/RSS observations remain in the
+measurement record. Projection lengths are not physical-copy or latency measurements.
 
-The unchanged tooling modules pass 15 cases, and the real CMake/Ninja fixture
-passes both incremental asset cases, including deletion and regeneration of each
-release policy output. A sandbox-blocked Node subprocess run is retained beside
-the passing approved rerun. These results qualify the build behavior, not the
-application or release.
+The paired external-example probe reduces full byte admissions from seven to two
+and decoded bytes from 791 to 226 for the same 113-byte payload. Source and delivered
+indexes stay distinct; malformed SHA input on a graph hit still rejects. Fresh and
+cached multipart preparation each admit their 50-byte payload once. These counts
+measure actual admission work, not general physical copying or application memory.
 
-## Current native input reproduction — 2026-11-15
+Acceptance still requires complete current Engine/Core/Flutter checks, actual
+installed artifacts, remaining memory and
+transmission measurements, and the original native editing journey. Exact native
+input must survive Source/Design transitions, history, save, recovery and independent
+reopening. The earlier native loss remains unresolved and must not be inferred fixed
+from hashing, viewport or conversion changes.
+
+## Last executed native input reproduction — 2026-11-15
 
 A fresh private release assembly of committed `486fa51` ran the unchanged
 `--version 3.0.4 --format yaml --edit` journey on the same official Flutter

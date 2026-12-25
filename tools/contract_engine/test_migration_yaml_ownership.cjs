@@ -1,17 +1,30 @@
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
 const {planMigration}=require('./dist/migration.cjs');
-const {analyse}=require('./dist/model.cjs');
+const {analyse,createGraph}=require('./dist/model.cjs');
 const {evaluateSchemas}=require('./dist/schema_evaluation.cjs');
 const {SourceDocument}=require('./dist/document.cjs');
 
 function delivered(review){return {root:review.outputRoot,snapshot:'cold:'+review.identity,
  resources:review.outputs.map(output=>({id:output.id,text:output.text,generation:0}))};}
-async function schemaValues(input,resource,pointer){
- const checked=await evaluateSchemas({...input,runtimeInstances:['null','false','0','"café"','{}','[]'].map(text=>({
+function concrete(graph,resource,pointer){
+ const seen=new Set(),metadata=['title','description','default','example','examples','externalDocs','xml','readOnly','writeOnly','deprecated'];
+ while(true){
+  const identity=JSON.stringify([resource,pointer]);assert(!seen.has(identity),'A Schema forwarder must not form a reference-only cycle');seen.add(identity);
+  assert(graph.scopeAs(resource,pointer,'schema'),'The independent named member and every forwarder retain an actual Schema role');
+  const edge=graph.referenceAs(resource,pointer,'$ref','schema');
+  if(edge){assert.equal(edge.resolution,'resolved');resource=edge.targetResource;pointer=edge.targetPointer;continue;}
+  const doc=graph.docs.get(resource),value=doc.dataNode(pointer).value;
+  if(Array.isArray(value?.allOf)&&value.allOf.length===1&&Object.keys(value).every(name=>name==='allOf'||metadata.includes(name)||name.startsWith('x-'))){pointer+='/allOf/0';continue;}
+  return {doc,pointer};
+ }
+}
+async function schemaValues(input,resource,pointer,values=['null','false','0','"café"','{}','[]']){
+ const checked=await evaluateSchemas({...input,runtimeInstances:values.map(text=>({
   subject:'response-body',location:'application/json',text,schema:{resource,pointer},
  }))});
  assert.equal(checked.complete,true,JSON.stringify(checked.findings));
+ assert(values.length>0);assert.equal(checked.runtimeEvaluations.length,values.length);
  assert(checked.runtimeEvaluations.every(value=>value.complete));return checked.runtimeEvaluations.map(value=>value.valid);
 }
 
@@ -36,7 +49,8 @@ test(`migration preserves untouched YAML ownership ${version} → ${targetVersio
  assert(output.text.startsWith('# Keep organization\r\n'));
  assert(output.text.includes('info: &metadata {title: Alias, version: "1"}\r\n'));
  assert(output.text.includes(tail));
- assert.equal(result.outputs.find(value=>value.id!==result.outputRoot).text,before[1]);
+ const originalModel=result.changes.find(change=>change.resource===model);assert(originalModel,'The original model resource remains a delivered source');
+ assert.equal(result.outputs.find(value=>value.id===originalModel.destination).text,before[1]);
  const resources=result.outputs.map(value=>({id:value.id,text:value.text,generation:0}));
  const captured={root:result.outputRoot,snapshot:'cold-'+version+targetVersion,resources};
  assert.equal(analyse(captured).status,'complete');
@@ -67,7 +81,9 @@ for(const [version,targetVersion,body,pointer]of [
  const output=delivered(result),doc=new SourceDocument(result.outputs.find(value=>value.id===result.outputRoot).text,result.outputRoot);
  assert.equal(doc.dataJson('/x-other'),new SourceDocument(text,root).dataJson('/x-other'));
  assert.equal(analyse(output).status,'complete');
- assert.deepEqual(await schemaValues(output,output.root,'/components/schemas/Value'),await schemaValues(input,root,'/components/schemas/Value'));
+ const expected=version==='3.0.4'?[true,false,false,true,false,false]:Array(6).fill(false);
+ assert.deepEqual(await schemaValues(input,root,'/components/schemas/Value'),expected);
+ assert.deepEqual(await schemaValues(output,output.root,'/components/schemas/Value'),expected);
  assert(result.presentationChanges.some(change=>change.resource===root&&change.pointer==='/x-other'));
  assert.equal(input.resources[0].text,text);
 });
@@ -92,9 +108,24 @@ test('unchanged anchored canonical references and schema identities retain their
  const input={root,snapshot:'canonical',targetVersion:'3.2.1',destination:'file:///reviewed/',resources:[{id:root,text,generation:1},{id:model,text:shared,generation:2}]};
  const result=await planMigration(input);
  assert.equal(result.complete,true,JSON.stringify(result.problems));
- assert(result.outputs[0].text.includes('$ref: &reference "https://schemas.invalid/item"'));
- assert(result.outputs[0].text.includes('x-reference: *reference'));
- assert.equal(result.outputs[1].text,shared);
+ const output=result.outputs.find(value=>value.id===result.outputRoot),doc=new SourceDocument(output.text,output.id),packet=delivered(result);
+ assert.equal(doc.dataNode('/x-reference').value,'https://schemas.invalid/item','The literal reference consumer retains its original URI');
+ const sourceReference=new SourceDocument(text,root),originalAnchor=sourceReference.sourceAnchors().find(anchor=>anchor.name==='reference'),
+  alias=doc.nodes.get('/x-reference'),anchor=doc.sourceAnchors().find(anchor=>anchor.name==='reference'&&anchor.node===alias?.alias&&anchor.node.pointer.endsWith('/$ref'));
+ assert(originalAnchor?.range);assert.equal(sourceReference.nodes.get('/x-reference').alias,originalAnchor.node);
+ const retained=anchor?.range&&alias?.alias&&doc.text.slice(...anchor.range)==='&reference'&&doc.text.slice(...alias.range)==='*reference'&&
+  doc.text.slice(...anchor.node.range)===text.slice(...originalAnchor.node.range);
+ assert(retained||result.presentationChanges.some(change=>change.resource===root&&change.pointer==='/x-reference'),
+  'Retain the authored API anchor/alias binding or report its exact original alias occurrence when it expands or changes');
+ const original=result.changes.find(change=>change.resource===model);assert(original);
+ assert.equal(result.outputs.find(value=>value.id===original.destination).text,shared,'The complete original resource retains its authored ID, anchor tokens and exact values');
+ const graph=createGraph(packet).graph,selected=concrete(graph,packet.root,'/components/schemas/Value');
+ assert(graph.isEntryUse(graph.scopeAs(selected.doc.id,selected.pointer,'schema')));assert.equal(selected.doc.dataNode(selected.pointer+'/type').value,'integer');
+ const declarations=result.outputs.flatMap(value=>[...new SourceDocument(value.text,value.id).nodes.values()].filter(node=>node.pointer.endsWith('/$id')&&node.value==='https://schemas.invalid/item'));
+ assert.equal(declarations.length,1,'The original declared Schema ID survives once without being cloned into the converted program');
+ assert.equal(analyse(packet).status,'complete');
+ const exact=['9007199254740993.00','9007199254740992.00'],before=await schemaValues(input,root,'/components/schemas/Value',exact);
+ assert.deepEqual(before,[true,false]);assert.deepEqual(await schemaValues(packet,packet.root,'/components/schemas/Value',exact),before);
  assert.deepEqual(input.resources.map(value=>value.text),[text,shared]);
 });
 
@@ -116,7 +147,12 @@ for(const [label,text,targetVersion,pointer]of [
  if(label==='copied body schema')assert(output.dataNode('/paths/~1x/post/requestBody'));
  if(label==='relocated file locator'){
   const reference=analyse(delivered(result)).references.find(reference=>reference.pointer==='/components/schemas/Value/$ref');
-  assert.equal(reference.resolution,'resolved');assert.equal(reference.targetPointer,'/Item');
+  assert.equal(reference.resolution,'resolved');
+  const graph=createGraph(delivered(result)).graph,selected=concrete(graph,reference.targetResource,reference.targetPointer);
+  assert.equal(selected.doc.dataJson(selected.pointer),new SourceDocument(input.resources[1].text,model).dataJson('/Item'));
+  const expected=[false,false,false,true,false,false];
+  assert.deepEqual(await schemaValues(input,root,'/components/schemas/Value'),expected);
+  assert.deepEqual(await schemaValues(delivered(result),result.outputRoot,'/components/schemas/Value'),expected);
   assert.notEqual(reference.value,before.dataNode(pointer).value);
  }
  assert.deepEqual(input.resources.map(value=>value.text),original);
@@ -130,7 +166,10 @@ test('a changed external shared schema retains its literal owner and validation 
  const output=delivered(result),destination=result.changes.find(change=>change.resource===model).destination;
  const after=new SourceDocument(result.outputs.find(value=>value.id===destination).text,destination);
  assert.equal(after.dataJson('/x-copy'),new SourceDocument(input.resources[1].text,model).dataJson('/x-copy'));
- assert.deepEqual(await schemaValues(output,destination,'/Item'),await schemaValues(input,model,'/Item'));
+ assert.equal(after.text,input.resources[1].text,'The original external file and its aliases are retained as exact authored bytes');
+ const expected=[true,false,false,true,false,false];
+ assert.deepEqual(await schemaValues(input,root,'/components/schemas/Value'),expected);
+ assert.deepEqual(await schemaValues(output,output.root,'/components/schemas/Value'),expected);
  assert(result.presentationChanges.some(value=>value.resource===model&&value.pointer==='/Item'));
  assert.equal(input.resources[1].text,'Item: &value {type: string, nullable: true}\nx-copy: *value\n');
 });

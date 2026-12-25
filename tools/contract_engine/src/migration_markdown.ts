@@ -69,9 +69,6 @@ export function missingMigrationMarkdown(captured:readonly CapturedMarkdown[],ro
         return true;
     }));
 }
-
-type Mapped=(original:SourceLocation,namespace:string,scope:GraphScope)=>readonly SourceLocation[];
-type Target=Readonly<{source:CapturedMarkdown;location:SourceLocation;scope:GraphScope;context:ReferenceGraph;value:string}>;
 const key=(location:SourceLocation)=>JSON.stringify([location.resource,location.pointer]);
 function description(graph:ReferenceGraph,scope:GraphScope) {
     const doc=graph.docs.get(scope.resource)!,value=doc.dataNode(scope.pointer)?.value;
@@ -98,33 +95,6 @@ export function captureMigrationMarkdown(graph:ReferenceGraph,issue:MigrationIss
         }
     }
     return captured;
-}
-
-function targets(captured:readonly CapturedMarkdown[],graph:ReferenceGraph,mapped:Mapped,issue:MigrationIssue,contexts:readonly ReferenceGraph[],namespaces:ReadonlyMap<string,string>):Target[] {
-    const owners=new Map<string,{graph:ReferenceGraph;scope:GraphScope}[]>(),result:Target[]=[];
-    for(const context of contexts)for(const scope of context.entryScopes()){
-        const field=description(context,scope);if(!field)continue;
-        const identity=key({resource:scope.resource,pointer:scope.pointer+'/description'}),values=owners.get(identity)??[];
-        values.push({graph:context,scope});owners.set(identity,values);
-    }
-    for(const source of captured){
-        let matched=false;
-        for(const location of mapped(source.original,source.namespace,source.scope)){
-            const field=graph.docs.get(location.resource)?.dataNode(location.pointer);
-            const candidates=field?owners.get(key(location))??[]:[];
-            const namespace=namespaces.get(source.namespace)??source.namespace;
-            const rendered=candidates.filter(({graph:context})=>context.root===namespace);
-            const matching=rendered.filter(({scope})=>scope.kind===source.scope.kind);
-            const selected=matching.length?matching:rendered;
-            if(!selected.length||typeof field?.value!=='string'){
-                continue;
-            }
-            matched=true;
-            for(const {graph:context,scope}of selected)result.push({source,location,scope,context,value:field.value});
-        }
-        if(!matched)issue({...source.original,original:source.original},'migration.description.context','The original documentation has no proved surviving rendered context','implementation');
-    }
-    return result;
 }
 
 export type PlannedMarkdown=Readonly<{field:RelocationField;source:CapturedMarkdown;kind:string;namespace:string;bases:readonly string[]}>;

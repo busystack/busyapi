@@ -53,8 +53,13 @@ export function checkMigrationServerRoutes(routes:readonly MigrationServerRoute[
  return valid;
 }
 
+export type MigrationServerRouteApplication=Readonly<{
+ context:ReferenceGraph;scope:GraphScope;chain:readonly GraphScope[];
+ routes:readonly MigrationServerRoute[];occurrences:readonly MigrationOutputOccurrence[];
+}>;
 export type MigrationServerPathsOutput=Readonly<{
  context:ReferenceGraph;root:string;paths:MigrationOutputOccurrence;preserved:readonly GraphScope[];
+ applications:readonly MigrationServerRouteApplication[];
 }>;
 
 /** Compose final executable memberships from original route facts. Whole
@@ -84,7 +89,7 @@ export function compileMigrationServerRoutes(domains:readonly MigrationServerDom
   const context=domain.graph,selected=[...changed].filter(id=>groups.get(id)![0].context===context);
   const document=context.docs.get(domain.root)!,pathsScope=context.scopeAs(domain.root,'/paths','path-map')!,original=document.dataNode('/paths')!;
   if(!original){
-   results.push(Object.freeze({context,root:domain.root,paths:{kind:'mapping' as const,fields:new Map(),nativeKind:'path-map'},preserved:Object.freeze([])}));
+   results.push(Object.freeze({context,root:domain.root,paths:{kind:'mapping' as const,fields:new Map(),nativeKind:'path-map'},preserved:Object.freeze([]),applications:Object.freeze([])}));
    continue;
   }
   const fields=new Map<string,MigrationOutputOccurrence>(),omitted=new Set(selected.map(id=>groups.get(id)![0].operation.path)),preserved=new Set<GraphScope>();
@@ -147,10 +152,17 @@ export function compileMigrationServerRoutes(domains:readonly MigrationServerDom
    }
    const captured=context.docs.get(scope.resource)!,node=captured.dataNode(scope.pointer)!;
    fields.set(path,{...capturedMigrationOccurrence(captured,scope.pointer,{context,scope}) as Extract<MigrationOutputOccurrence,{kind:'captured'}>,fields:members,
+    origins:[...seenItems].filter(source=>source!==scope).map(source=>({document:context.docs.get(source.resource)!,pointer:source.pointer,context,scope:source})),
     omitted:new Set([...node.children.keys()].filter(name=>!members.has(name))),nativeKind:'path-item',
     application:{identity:JSON.stringify(['server-route',context.root,path])}});omitted.delete(path);
   }
-  results.push(Object.freeze({context,root:domain.root,paths:{...capturedMigrationOccurrence(document,'/paths',{context,scope:pathsScope}) as Extract<MigrationOutputOccurrence,{kind:'captured'}>,fields,omitted,nativeKind:'path-map'},preserved:Object.freeze([...preserved])}));
+  const applications=selected.flatMap(id=>{
+   const routes=groups.get(id)!,item=routes[0].operation.pathItem,scope=context.scopeAs(item.resource,item.pointer,'path-item')!,view=context.pathItem(scope);
+   if(view.chain.length<2)return [];
+   return [Object.freeze({context,scope,chain:Object.freeze(view.chain.map(at=>context.scopeAs(at.resource,at.pointer,'path-item')!)),
+    routes:Object.freeze(routes),occurrences:Object.freeze([...new Set(routes.map(route=>fields.get(route.path)!))])})];
+  });
+  results.push(Object.freeze({context,root:domain.root,paths:{...capturedMigrationOccurrence(document,'/paths',{context,scope:pathsScope}) as Extract<MigrationOutputOccurrence,{kind:'captured'}>,fields,omitted,nativeKind:'path-map'},preserved:Object.freeze([...preserved]),applications:Object.freeze(applications)}));
  }
  return Object.freeze(results);
 }

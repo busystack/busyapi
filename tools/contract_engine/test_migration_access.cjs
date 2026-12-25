@@ -96,6 +96,6 @@ for(const format of ['yaml','json'])test(`${format} an ignored 3.0 writeOnly ref
  const output=new SourceDocument(converted.resources.find(resource=>resource.id===converted.root).text,converted.root);
  assert.equal(output.dataNode('/definitions/Model/properties/value/writeOnly'),undefined);
  assert(review.outputs.some(file=>[...new SourceDocument(file.text,file.id).nodes.values()].some(node=>
-  node.pointer.endsWith('/x-busyapi-retained-value')&&node.value===true)),'The ignored annotation value remains in reviewed output');
+  node.pointer.endsWith('/writeOnly')&&node.value===true)),'The ignored annotation value remains in reviewed output');
  assert.equal(source.text,before);
 });

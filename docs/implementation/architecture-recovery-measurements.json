@@ -1640,5 +1640,256 @@
       "Unchanged native input/save/history/reopen journey"
     ],
     "diagnostics": "build/diagnostics/architecture-20261115/single-converter-cutover/"
+  },
+  "postCutoverCompilerQualification": {
+    "date": "2026-11-16",
+    "scope": "Final working-tree compiler after e39dc56, with guarded production assets; 18 secondary-entry Swagger failures and native/release qualification remain open. No child commit or release.",
+    "engine": {
+      "directory": "/tmp/busyapi-final-occurrence-review-zkzbvx_6",
+      "identity": "43f933785ac70278ae7bf3dec74143672f6a93a53156c84e90d21d1830fe3237",
+      "sourceFiles": 499,
+      "helpers": 40,
+      "typecheckExit": 0,
+      "buildExit": 0,
+      "suites": 51,
+      "tests": 7883,
+      "pass": 7865,
+      "fail": 18,
+      "cancelled": 0,
+      "skipped": 0,
+      "seconds": 447.974,
+      "guards": {
+        "source": true,
+        "helpers": true,
+        "supportSource": true,
+        "officialRuntime": true
+      },
+      "retainedFailures": {
+        "suites": {
+          "test_migration_object_uses.cjs": 6,
+          "test_migration_document_owners.cjs": 2,
+          "test_migration_entry_routes.cjs": 4,
+          "test_migration_swagger_media.cjs": 4,
+          "test_migration_external_examples.cjs": 2
+        },
+        "shape": "Independently captured, versioned auxiliary Library entry has empty paths and native components.pathItems; target2 has no inactive native Path Item category. Primary executable API use does not grant membership in the auxiliary entry. No role seeding, fake endpoints, missing-target waiver, fallback writer or fixture changes applied."
+      }
+    },
+    "production": {
+      "directory": "/tmp/busyapi-all-target-publication-mwqcu_2j",
+      "sourceIdentity": "b3570a45dbddfdf8385bdfce537d025b97b58b705a15632d4918df731578307f",
+      "engineSourceIdentity": "43f933785ac70278ae7bf3dec74143672f6a93a53156c84e90d21d1830fe3237",
+      "sourceFiles": 1471,
+      "coreMigrationPass": 20,
+      "coreAdmissionPass": 17,
+      "cliJourneysPass": 8,
+      "cliStepsPass": 33,
+      "originalInputsHidden": true,
+      "withAndWithoutManifest": true,
+      "guards": {
+        "source": true,
+        "sourceFiles": 1471,
+        "runtime": true,
+        "cli": true,
+        "packageConfig": true
+      },
+      "earlierFailedCandidateRetained": "/tmp/busyapi-all-target-publication-k1k2idgi (retained Security alias factory failure, no publication)"
+    },
+    "ordinaryCapture": {
+      "newJSONYAMLFamilyControlsPass": 6,
+      "entryContextsPass": 16,
+      "parametersPass": 22,
+      "operationBodyPass": 170,
+      "pathItemPass": 20,
+      "serverContextsPass": 993,
+      "scope": "Entered Operations admit only effective inherited inputs; siblings/parent and overridden Parameters remain unentered. Five tests of removed external planning transport deleted; internal canonical metadata-only admission remains."
+    },
+    "plannedCstWork": {
+      "scope": "Four fresh cold Node processes. Actual 64-operation planMigration per JSON/YAML input; only real dataJson successful returns counted during plan, excluding later independent cold/corpus checks. No timing/RSS claims. Both source/helper cohorts unchanged.",
+      "beforeIdentity": "01a64c64c1a35b98c89c02ba88d23ac155d8a41390fb752cb8b6eb050de740dc",
+      "afterIdentity": "43f933785ac70278ae7bf3dec74143672f6a93a53156c84e90d21d1830fe3237",
+      "json": {
+        "inputSha256": "87ac4ed0314a6d28b82b1e61de595affe3801b66e0a81703c65692dcedc2f045",
+        "exactOutputFiles": 1,
+        "allOutputByteHashesEqual": true,
+        "manifestEqual": true,
+        "before": {
+          "dataJsonCalls": 3019,
+          "returnedUtf16Characters": 252621,
+          "byDocument": {
+            "file:///measure/source/api.json": {
+              "calls": 2505,
+              "returnedUtf16Characters": 246329
+            },
+            "file:///measure/published/openapi.json": {
+              "calls": 514,
+              "returnedUtf16Characters": 6292
+            }
+          }
+        },
+        "after": {
+          "dataJsonCalls": 1926,
+          "returnedUtf16Characters": 25783,
+          "byDocument": {
+            "file:///measure/source/api.json": {
+              "calls": 1412,
+              "returnedUtf16Characters": 19491
+            },
+            "file:///measure/published/openapi.json": {
+              "calls": 514,
+              "returnedUtf16Characters": 6292
+            }
+          }
+        },
+        "removedCalls": 1093,
+        "removedReturnedUtf16Characters": 226838
+      },
+      "yaml": {
+        "inputSha256": "8958ee8d16b3bfcc9148da9de23b3c1ed4e493c0347c4197275ca4e17f7352f4",
+        "exactOutputFiles": 1,
+        "allOutputByteHashesEqual": true,
+        "manifestEqual": true,
+        "before": {
+          "dataJsonCalls": 3019,
+          "returnedUtf16Characters": 252621,
+          "byDocument": {
+            "file:///measure/source/api.yaml": {
+              "calls": 2505,
+              "returnedUtf16Characters": 246329
+            },
+            "file:///measure/published/openapi.yaml": {
+              "calls": 514,
+              "returnedUtf16Characters": 6292
+            }
+          }
+        },
+        "after": {
+          "dataJsonCalls": 2118,
+          "returnedUtf16Characters": 35993,
+          "byDocument": {
+            "file:///measure/source/api.yaml": {
+              "calls": 1604,
+              "returnedUtf16Characters": 29701
+            },
+            "file:///measure/published/openapi.yaml": {
+              "calls": 514,
+              "returnedUtf16Characters": 6292
+            }
+          }
+        },
+        "removedCalls": 901,
+        "removedReturnedUtf16Characters": 216628
+      },
+      "timingOrRSSClaim": false,
+      "guards": {
+        "before": {
+          "source": true,
+          "helpers": true,
+          "sourceCount": 499,
+          "helperCount": 40,
+          "identity": "01a64c64c1a35b98c89c02ba88d23ac155d8a41390fb752cb8b6eb050de740dc"
+        },
+        "after": {
+          "source": true,
+          "helpers": true,
+          "sourceCount": 499,
+          "helperCount": 40,
+          "identity": "43f933785ac70278ae7bf3dec74143672f6a93a53156c84e90d21d1830fe3237"
+        }
+      }
+    },
+    "runtimeFootprint": {
+      "areas": {
+        "lib/": 42100,
+        "packages/busyapi_core/lib/": 34817,
+        "tools/contract_engine/src/": 40375,
+        "packages/busyapi_core/bin/": 1615
+      },
+      "total": 118907,
+      "baselineCommit": "7cc6ab6",
+      "baseline": 118769,
+      "delta": 138,
+      "previousCommit": "0bf8a5a",
+      "previous": 125039,
+      "previousDelta": -6132,
+      "checkpointCommit": "e39dc56",
+      "checkpoint": 118631,
+      "checkpointDelta": 276,
+      "runtimeSourceIdentity": "edbdb1d5765bef30b18a48e2d215a95747f2d881b7ae8864ab7078b65ce10c76",
+      "method": "Tracked runtime source lines in lib, Core lib, engine src and Core bin. Tests/docs/ignored generated files excluded. Historical archive is a separate baseline.",
+      "wholeApplicationNetReduction": false
+    },
+    "qualificationComplete": false,
+    "remaining": [
+      "Resolve independent secondary-entry inactive Path Item catalogs for a global Swagger target without inventing native ownership",
+      "Integrated Flutter/native input/save/history/reopen acceptance under original bounds"
+    ],
+    "diagnostics": "build/diagnostics/architecture-20261115/post-cutover-qualification/"
+  },
+  "admittedCaptureHandoff": {
+    "recordedAtUtc": "2026-12-25",
+    "scope": "16 affected Node-only suites after original multipart application-path correction. Later MockCapture internal-context handoff has whole TypeScript checking only; full four-worker/Core/Flutter/native qualification remains pending.",
+    "wholeTypeScript": "PASS; also passed on live source including subsequent MockCapture handoff",
+    "testHelpers": 40,
+    "suites": 16,
+    "uniqueReportedCases": 2280,
+    "failures": 0,
+    "diagnostics": "build/diagnostics/architecture-20261225/admitted-capture-handoff",
+    "supersededConstructors": {
+      "internalMigrationAndMultipartSitesRemoved": 7,
+      "laterMockStartup": "One admitted context replaces three same-process byte admissions; runtime verification pending"
+    },
+    "probe": {
+      "baselineScope": "Frozen cfae-era source already includes earlier multipart consolidation; no multipart count reduction claimed for this pair",
+      "payloadBytes": 113,
+      "migrationBefore": {
+        "calls": 9,
+        "packets": 7,
+        "available": 7,
+        "decodedBytes": 791
+      },
+      "migrationAfter": {
+        "calls": 4,
+        "packets": 2,
+        "available": 2,
+        "decodedBytes": 226
+      },
+      "multipartFresh": {
+        "calls": 1,
+        "packets": 1,
+        "available": 1,
+        "decodedBytes": 50
+      },
+      "multipartGraphHit": {
+        "calls": 1,
+        "packets": 1,
+        "available": 1,
+        "decodedBytes": 50
+      },
+      "malformedShaOnGraphHit": "rejected",
+      "originalAndDeliveredIndexes": "distinct",
+      "sourceInputsAndHelperGuards": true,
+      "meaning": "Actual constructor invocations and decoded Buffer lengths; no physical string-copy, latency or whole-application memory claim"
+    },
+    "retainedFailures": [
+      "Deleted-planning-Symbol cache assertion removed while explicit occurrence/cache-hit admission controls remain",
+      "Two encoded multipart-to-3.0 positives failed before this handoff too; actual Part application path now selects the existing qualified binary program",
+      "An omitted direct CJS helper Context argument was corrected without changing semantic assertions"
+    ],
+    "runtimeFootprint": {
+      "areas": {
+        "lib/": 42063,
+        "packages/busyapi_core/lib/": 34817,
+        "tools/contract_engine/src/": 40391,
+        "packages/busyapi_core/bin/": 1615
+      },
+      "total": 118886,
+      "baseline7cc6ab6": 118769,
+      "deltaBaseline": 117,
+      "checkpoint0bf8a5a": 125039,
+      "deltaCheckpoint": -6153,
+      "wholeApplicationNetReductionClaimed": false
+    },
+    "nativeOrReleaseQualified": false
   }
 }

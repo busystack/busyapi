@@ -206,7 +206,7 @@ function tupleTailFactors(graph:ReferenceGraph,prefixes:readonly GraphScope[],ta
 
 /** A restricted uniform items schema is faithful when every reachable
  * position has the same assertions and annotations. A closed tail remains a
- * length bound; unreachable positions keep independent material owners. */
+ * length bound; unreachable positions retain independent Schema occurrences. */
 function homogeneousTupleProof(graph:ReferenceGraph,prefixes:readonly GraphScope[],tail:GraphScope|undefined,closed:boolean,maximum:number|undefined):
     UniformTuple|undefined {
     const count=maximum===undefined?prefixes.length:Math.min(prefixes.length,maximum);

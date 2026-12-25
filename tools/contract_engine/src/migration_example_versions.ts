@@ -6,7 +6,7 @@ import type { MigrationIssue } from './migration_schema';
 import { migrationScopeUses } from './migration_documents';
 import { runtimeMediaKind } from './runtime_media';
 import { migrationExampleBytes, migrationModeledExampleBytes } from './migration_examples';
-import type { ExternalExampleResourcePacket } from './external_examples';
+import type { CapturedExampleResources } from './external_examples';
 import { capturedRuntimeMedia } from './runtime_media_owner';
 import { exampleRepresentation } from './example_representation';
 import { xmlCharacters } from './xml_wire';
@@ -55,7 +55,7 @@ type ExternalCapture=(location:SourceLocation,namespace:string)=>Readonly<{base6
  * address or working-document state; both final and staged callers use it. */
 async function proveExampleRepresentation(scope:GraphScope,doc:SourceDocument,pointer:string,
  consumers:readonly Use[],follow:Follow,issue:MigrationIssue,external:ExternalCapture,
- exampleResources:readonly ExternalExampleResourcePacket[]):Promise<ExampleRepresentation> {
+ exampleResources:CapturedExampleResources):Promise<ExampleRepresentation> {
  const values=new Map<string,unknown>(),names=new Map<string,string>(),omitted=new Set<string>(),history:{name:string;label:string}[]=[];
  const result:ExampleRepresentation=Object.freeze({values,names,omitted,history});
  const value=doc.dataNode(pointer)!.value,data=doc.dataNode(pointer+'/dataValue'),serialized=doc.dataNode(pointer+'/serializedValue');
@@ -87,7 +87,7 @@ async function proveExampleRepresentation(scope:GraphScope,doc:SourceDocument,po
      if(use.graph.scopeAs(use.owner.resource,parent,'header')||parameter&&use.graph.docs.get(parameter.resource)!.dataNode(parameter.pointer+'/in')?.value==='header'){header=true;break;}
      parent=parent.slice(0,parent.lastIndexOf('/'));
     }
-    bytes.push(await migrationModeledExampleBytes(use.graph,use.media!,raw,media.schema,header,exampleResources,media.itemSchema));
+    bytes.push(await migrationModeledExampleBytes(use.graph,exampleResources,use.media!,raw,media.schema,header,media.itemSchema));
    }
    if(serialized&&consumers.some((use,index)=>!bytes[index].equals(migrationExampleBytes(serialized.value,use.media!)))){
     issue(scope,'migration.example.paired-bytes','The independently authored data and serialized choices select different bytes; preserving both still needs independently owned older Examples','unavailable-proof');return result;
@@ -163,7 +163,7 @@ async function proveExampleRepresentation(scope:GraphScope,doc:SourceDocument,po
    const parent=use.media&&use.owner.pointer.slice(0,use.owner.pointer.lastIndexOf('/content/'));
    const owner=use.media?use.graph.scopeAs(use.owner.resource,parent!,'parameter'):use.owner.kind==='parameter'?use.owner:undefined;
    if(!owner)return;
-   const value=await decodeMigrationParameterExample(use.graph,owner,serialized.value);
+   const value=await decodeMigrationParameterExample(use.graph,owner,serialized.value,exampleResources);
    return value&&(use.media?migrationFormExampleWire(use.graph,use.owner,use.media,value):migrationParameterExampleWire(use.graph,owner,value))===serialized.value?value:undefined;
   }));
   const decodedIdentities=decoded.some(value=>value===undefined)?undefined:
@@ -215,7 +215,7 @@ export type MigrationExampleOutput=Readonly<{
  * opaque captured CST, including exact numbers, comments and authored style;
  * only an established wire inverse creates a new literal value. */
 export async function compileMigrationExampleOutput(originalGraphs:readonly ReferenceGraph[],target:string,issue:MigrationIssue,
- external:ExternalCapture,exampleResources:readonly ExternalExampleResourcePacket[]=[]):Promise<readonly MigrationExampleOutput[]> {
+ external:ExternalCapture,exampleResources:CapturedExampleResources):Promise<readonly MigrationExampleOutput[]> {
  if(target==='3.2')return [];
  const follow=exampleFollower(),uses=new Map<ReferenceGraph,Map<string,Use[]>>(),outputs:MigrationExampleOutput[]=[];
  for(const {example,use}of exampleConsumers(originalGraphs,follow)){

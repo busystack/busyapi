@@ -13,9 +13,16 @@ function shared(version,format,target,rule={contentType:'text/plain; charset=utf
  input.resources[0].text=encode(value);return {input,value,encode};
 }
 function terminal(graph,resource,pointer,kind='media'){
+ const seen=new Set();
  for(let depth=0;depth<128;depth++){
+  const key=JSON.stringify([resource,pointer]);assert(!seen.has(key),'A fixture owner must not acquire a forwarding cycle');seen.add(key);
+  if(kind==='schema'){const scope=graph.scopeAs(resource,pointer,'schema');assert(scope&&graph.isEntryUse(scope),'Every Schema forwarder remains an actual native Schema');}
   const edge=graph.referenceAs(resource,pointer,'$ref',kind);
-  if(!edge)return {resource,pointer};assert.equal(edge.resolution,'resolved');resource=edge.targetResource;pointer=edge.targetPointer;
+  if(edge){assert.equal(edge.resolution,'resolved');resource=edge.targetResource;pointer=edge.targetPointer;continue;}
+  const value=graph.docs.get(resource).dataNode(pointer)?.value;
+  if(kind==='schema'&&Array.isArray(value?.allOf)&&value.allOf.length===1&&Object.keys(value).every(name=>name==='allOf'||
+   ['title','description','default','example','examples','externalDocs','xml','readOnly','writeOnly','deprecated'].includes(name)||name.startsWith('x-'))){pointer+='/allOf/0';continue;}
+  return {resource,pointer};
  }
  assert.fail('A fixture owner must terminate');
 }
@@ -169,14 +176,36 @@ module.exports=function register(group){
 
  if(group==='owners')test('R3d1b4 final occurrence proofs reject activating JSON rules or stealing a projected schema',async()=>{
   const {input}=shared('3.2.1','json','3.1.2'),{result,cold,graph:baseline}=await review(input),source=createGraph(input).graph;
-  const {prepareNamedMultipart,proveMigrationPositionalEncoding}=require('./dist/migration_invariants.cjs');await prepareNamedMultipart([source],'3.1');
-  const original='/components/mediaTypes/Shared/schema',neutral=terminal(baseline,cold.root,at+escape('application/json')+'/schema','schema');
+  const {prepareNamedMultipart,proveMigrationPositionalEncoding}=require('./dist/migration_invariants.cjs');await prepareNamedMultipart([source],'3.1',createGraph(input).exampleResources);
+  const {requestOperation}=require('./dist/execution.cjs'),request=(packet,graph)=>{
+   const operation=graph.operations().find(operation=>operation.path==='/parts'&&operation.method==='post');assert(operation);
+   return requestOperation({...packet,resource:operation.source.resource,pointer:operation.source.pointer,occurrence:operation.occurrence});
+  };
+  const before=request(input,source),after=request(cold,baseline),media=new Map();
+  for(const entry of before.requestBody.content){
+   const delivered=after.requestBody.content.find(value=>value.mediaType===entry.mediaType);assert(delivered);
+   assert(source.scopeAs(entry.source.resource,entry.source.pointer,'media'));assert(baseline.scopeAs(delivered.definition.resource,delivered.definition.pointer,'media'));
+   media.set(JSON.stringify([entry.source.resource,entry.source.pointer]),{resource:delivered.definition.resource,pointer:delivered.definition.pointer});
+  }
+  const original=before.requestBody.content.find(value=>value.mediaType==='application/json').schema,
+   json=after.requestBody.content.find(value=>value.mediaType==='application/json'),neutral=terminal(baseline,json.schema.resource,json.schema.pointer,'schema');
+  const mapped=(location,scope)=>{
+   if(scope.kind==='media')return [media.get(JSON.stringify([location.resource,location.pointer]))].filter(Boolean);
+   if(scope.kind!=='schema'||location.resource!==original.resource||location.pointer!==original.pointer&&!location.pointer.startsWith(original.pointer+'/'))return [];
+   let owner=neutral;
+   for(const token of location.pointer.slice(original.pointer.length).split('/').slice(1)){
+    owner={resource:owner.resource,pointer:owner.pointer+'/'+token};
+    if(baseline.scopeAs(owner.resource,owner.pointer,'schema'))owner=terminal(baseline,owner.resource,owner.pointer,'schema');
+   }
+   return baseline.scopeAs(owner.resource,owner.pointer,'schema')?[owner]:[];
+  };
+  const baselineProblems=[];proveMigrationPositionalEncoding(source,baseline,mapped,(location,code,message,reason)=>baselineProblems.push({location,code,message,reason}));
+  assert.deepEqual(baselineProblems,[],'Actual native correspondence must pass before either targeted mutation');
   for(const mutation of ['encoding','schema']){
    const outputs=result.outputs.map(output=>{if(output.id!==result.outputRoot)return output;const value=JSON.parse(output.text),content=value.paths['/parts'].post.requestBody.content;
     content['application/json'][mutation]=content['multipart/form-data'][mutation];return {...output,text:JSON.stringify(value)};});
    const target=createGraph({root:result.outputRoot,resources:outputs}).graph,problems=[];
-   proveMigrationPositionalEncoding(source,target,location=>[{resource:neutral.resource,
-    pointer:location.pointer.startsWith(original)?neutral.pointer+location.pointer.slice(original.length):location.pointer}],
+   proveMigrationPositionalEncoding(source,target,mapped,
     (location,code,message,reason)=>problems.push({location,code,message,reason}));
    assert(problems.some(problem=>problem.code==='migration.invariant.media-context'),JSON.stringify(problems));
   }

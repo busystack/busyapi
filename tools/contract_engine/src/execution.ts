@@ -127,7 +127,7 @@ export async function requestMultipartPlan(input:any,captured=createGraph(input,
     content.multipart=multipartStructure(captured.graph,content);
   }
   try{
-    const generated=await multipartGeneration(captured.graph,content,input,captured);
+    const generated=await multipartGeneration(content,input,captured);
     return {version:1,snapshot:input.snapshot,identity:plan.identity,...generated};
   }catch(error){
     if(!(error instanceof SourceError)||error.source)throw error;
@@ -216,7 +216,7 @@ export async function mockMultipartBytes(input:any,captured:ReturnType<typeof cr
  const response=plan.responses.find(value=>value.status===String(input.status))??plan.responses.find(value=>value.status===String(input.status)[0]+'XX')??plan.responses.find(value=>value.status==='default');
  const content=selectRequestMedia<Record<string,any>&{mediaType:string}>(response?.content??[],input.mediaType);
  if(!content||!input.mediaType?.toLowerCase().startsWith('multipart/'))throw new SourceError('mock.multipart.owner','Select a captured multipart response');
- const options={...input,direction:'response',files:[]},generated=await multipartGeneration(captured.graph,content,options,captured);
+ const options={...input,direction:'response',files:[]},generated=await multipartGeneration(content,options,captured);
  const base={version:1,snapshot:input.snapshot,identity:plan.identity,producer:schemaProducer.name,producerVersion:schemaProducer.version,configuration:schemaProducer.configuration};
  if(input.inspect)return {...base,tree:generated.tree};
  const {mockMultipartWire}=await import('./mock_multipart_generation');

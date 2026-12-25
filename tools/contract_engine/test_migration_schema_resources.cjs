@@ -87,7 +87,7 @@ test('a referenced fragment retains its identified resource and unused static an
  assert.equal(identity?.length,1,'The authored resource retains one identity');
  const owner=identity[0],use=graph.referenceAs(output.root,'/components/schemas/Use','$ref','schema');
  assert.equal(use.resolution,'resolved');
- const schema=graph.scopeAs(use.targetResource,use.targetPointer,'schema');assert.equal(schema.base,value.$id);
+ const schema=graph.scopeAs(use.targetResource,use.targetPointer,'schema');assert(schema&&graph.isEntryUse(schema),'The converted use selects its actual typed Schema program');
  const spare=graph.anchors.get(value.$id+'#spare');assert.equal(spare?.length,1,'Unused static anchors remain available');
  assert.equal(graph.docs.get(spare[0].resource).dataNode(spare[0].pointer+'/type').value,'string');
  assert.equal(owner.resource,spare[0].resource);

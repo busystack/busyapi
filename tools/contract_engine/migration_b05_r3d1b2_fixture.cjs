@@ -113,7 +113,7 @@ module.exports=function register(group){
   const {input,value,encode}=capture('3.2.1','json','3.1.2',{schema:{type:'array',maxItems:2,items:alternatives(['a','b'])},itemEncoding:{contentType:'text/plain'}});
   value.components={schemas:Object.fromEntries(['a','b'].map((name,index)=>[name,{$ref:'#'+at+'/schema/items/anyOf/'+index+'/properties/'+name}]))};
   input.resources[0].text=encode(value);const {result,cold}=await review(input);
-  const source=createGraph(input).graph,baseline=createGraph(cold).graph;await require('./dist/migration_invariants.cjs').prepareNamedMultipart([source],'3.1');
+  const source=createGraph(input).graph,baseline=createGraph(cold).graph;await require('./dist/migration_invariants.cjs').prepareNamedMultipart([source],'3.1',createGraph(input).exampleResources);
   const neutral=name=>{const edge=baseline.referenceAs(cold.root,'/components/schemas/'+name,'$ref','schema');assert.equal(edge.resolution,'resolved');return {resource:edge.targetResource,pointer:edge.targetPointer};};
   const check=target=>{
    const problems=[];
@@ -132,7 +132,7 @@ module.exports=function register(group){
  if(group==='multipart')test('R3d1b2 actual MIME correspondence preserves per-field octets, Headers and repeat order',async()=>{
   const {input}=capture('3.2.1','json','3.1.2',{schema:{type:'array',maxItems:3,items:alternatives(['a','b'])},itemEncoding:{contentType:'text/plain'}});
   const graph=createGraph(input).graph,{prepareNamedMultipart,NamedMultipartEquivalence,proveNamedMultipartWire}=require('./dist/migration_invariants.cjs');
-  await prepareNamedMultipart([graph],'3.1');const certificate=new NamedMultipartEquivalence(graph).prove(graph.scopeAs(input.root,at,'media'),['multipart/form-data'],'3.1').certificate;
+  await prepareNamedMultipart([graph],'3.1',createGraph(input).exampleResources);const certificate=new NamedMultipartEquivalence(graph).prove(graph.scopeAs(input.root,at,'media'),['multipart/form-data'],'3.1').certificate;
   assert(certificate);
   const a={name:'a',value:'first',headers:[['X-Keep','original']]},b={name:'b',value:'雪'},c={name:'a',value:'second'};
   const inputWire={bytes:bytes([a,b,c]),contentType:'multipart/form-data; boundary=Multi'};

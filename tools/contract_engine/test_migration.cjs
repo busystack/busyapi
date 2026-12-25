@@ -241,7 +241,16 @@ test('3.0 nullable/composition and exact boolean bounds migrate with behavior-se
 });
 test('migration rewrites recursive cross-file references and escaped pointers without rewriting literal payload refs',async()=>{
  const input=capture('openapi: 3.0.4\ninfo: {title: External, version: "1"}\npaths: {}\ncomponents:\n  schemas:\n    Model: {$ref: "model.yaml#/a~1b"}\nx-data: {$ref: "model.yaml#/a~1b"}\n','yaml',[{id:'file:///approved/model.yaml',generation:2,text:'# Keep model\na/b: {type: object, properties: {next: {$ref: "#/a~1b"}}}\n'}]);
- const result=await planMigration(input);assert.equal(result.complete,true,JSON.stringify(result.problems));assert.equal(result.outputs.length,2);assert(result.outputs[0].text.includes('model.yaml#/a~1b'));assert(result.outputs[1].text.includes('# Keep model'));assert(result.outputs.some(output=>output.text.includes('resources/')));
+ const before=input.resources.map(resource=>resource.text),result=await planMigration(input);assert.equal(result.complete,true,JSON.stringify(result.problems));
+ const resources=result.outputs.map(output=>({id:output.id,text:output.text,generation:0})),packet={root:result.outputRoot,snapshot:'escaped-cold',resources},graph=require('./dist/model.cjs').createGraph(packet).graph;
+ assert.equal(analyse(packet).status,'complete');assert(graph.entryReferences().every(reference=>reference.resolution==='resolved'));
+ assert(graph.isEntryUse(graph.scopeAs(packet.root,'/components/schemas/Model','schema')));
+ assert.equal(graph.docs.get(packet.root).dataJson('/x-data'),new SourceDocument(before[0],input.root).dataJson('/x-data'));
+ const original=result.outputs.find(output=>output.id===result.changes.find(change=>change.resource===input.resources[1].id).destination);assert.equal(original.text,before[1]);assert(original.text.includes('# Keep model'));
+ const samples=['{}','{"next":{}}','{"next":1}','null'];
+ const outcomes=async capture=>{const checked=await evaluateSchemas({...capture,runtimeInstances:samples.map(text=>({subject:'response-body',location:text,text,schema:{resource:capture.root,pointer:'/components/schemas/Model'}}))});assert.equal(checked.complete,true,JSON.stringify(checked.findings));assert.equal(checked.runtimeEvaluations.length,samples.length);assert(checked.runtimeEvaluations.every(value=>value.complete));return checked.runtimeEvaluations.map(value=>value.valid);};
+ const expected=[true,true,false,false];assert.deepEqual(await outcomes(input),expected);assert.deepEqual(await outcomes(packet),expected);
+ assert(result.outputs.some(output=>output.path.startsWith('resources/')));assert.deepEqual(input.resources.map(resource=>resource.text),before);
 });
 test('ignored reference siblings require a bound explicit decision, never silent activation or source loss',async()=>{
  const input=capture('openapi: 3.0.4\ninfo: {title: Reference, version: "1"}\npaths: {}\ncomponents:\n  schemas:\n    Value: {type: string}\n    Use: {$ref: "#/components/schemas/Value", type: integer}\n');

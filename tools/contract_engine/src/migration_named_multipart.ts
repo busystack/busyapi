@@ -3,7 +3,7 @@ import { escape, SourceDocument, SourceError, RawJsonValue, valueType } from './
 import { proveFiniteNamedLanguage, multipartFieldName, type FiniteNamedLanguage, type NamedPart } from './migration_multipart_language';
 import { proveFiniteNamedTuples } from './migration_multipart_tuples';
 import { evaluateSchemas } from './schema_evaluation';
-import type { ExternalExampleResourcePacket } from './external_examples';
+import type { CapturedExampleResources } from './external_examples';
 import { pointerFragment, type GraphScope, type ReferenceGraph } from './reference_graph';
 import { MigrationArrayBounds } from './migration_schema_arrays';
 import { MigrationSchemaProofs, migrationExactValueIdentity } from './migration_schema_proofs';
@@ -13,7 +13,7 @@ import { mimeParts, mimeSingleton } from './mime_parts';
 import { MultipartEncoding } from './multipart_encoding';
 import { FormSemantics, formContentType, formLiteralType, type FormShape } from './form_semantics';
 import { runtimeMediaKind } from './runtime_media';
-import { migrationMediaTypes, migrationMediaDefinition, migrationMediaOccurrence, migrationMediaOccurrences } from './migration_media_objects';
+import { migrationMediaTypes, migrationMediaDefinition, migrationMediaOccurrence, migrationMediaOccurrences, type MigrationMediaOccurrence } from './migration_media_objects';
 import type { SourceLocation } from './source_plan';
 import type { MigrationIssue } from './migration_schema';
 import { migrationValueOccurrence, type MigrationOutputOccurrence } from './migration_occurrences';
@@ -107,7 +107,7 @@ export class NamedMultipartEquivalence {
  prove(scope:GraphScope,types:readonly string[],target:string):NamedMultipartProof {
   return finiteCertificates.get(this.graph)?.get(certificateKey(this.graph,scope,target,types))??this.single(migrationMediaDefinition(this.graph,scope),types,target,scope);
  }
- async prepare(occurrence:GraphScope,types:readonly string[],target:string,examples:readonly ExternalExampleResourcePacket[]=[]):Promise<void> {
+ async prepare(occurrence:GraphScope,types:readonly string[],target:string,examples:CapturedExampleResources):Promise<void> {
   const existing=finiteCertificates.get(this.graph)??new Map<string,NamedMultipartProof>();finiteCertificates.set(this.graph,existing);
   const key=certificateKey(this.graph,occurrence,target,types);if(existing.has(key))return;
   const scope=migrationMediaDefinition(this.graph,occurrence),single=this.single(scope,types,target,occurrence);if(single.certificate){existing.set(key,single);return;}
@@ -123,7 +123,7 @@ export class NamedMultipartEquivalence {
   if(symbolic){existing.set(key,symbolic);return;}
   const result=await proveFiniteNamedLanguage(this.graph,schema,item,examples),language=result.language;
   if(!language){
-   const order=await this.fixedOrderCounterexample(schema,item);
+   const order=await this.fixedOrderCounterexample(schema,item,examples);
    existing.set(key,result.restriction?restriction(result.reason):order?restriction('A captured schema-valid named sequence has a forbidden same-field-order-preserving interleaving'):
     single.classification==='target-representation'?single:unavailable(result.reason));return;
   }
@@ -151,7 +151,7 @@ export class NamedMultipartEquivalence {
  }
  /** A witness proves a restriction only; it never supplies name discovery
   * or finite-language completeness. Native evaluation checks both arrays. */
- private async fixedOrderCounterexample(schema:GraphScope,item:GraphScope|undefined):Promise<boolean> {
+ private async fixedOrderCounterexample(schema:GraphScope,item:GraphScope|undefined,examples:CapturedExampleResources):Promise<boolean> {
   const roots=this.positional.parts(schema),maximum=new MigrationArrayBounds(this.graph).maximum(schema);
   if(!roots||maximum===undefined||maximum>2048)return false;
   let minimum=0;for(const root of roots)minimum=Math.max(minimum,this.graph.docs.get(root.resource)!.dataNode(root.pointer)?.value?.minItems??0);
@@ -175,7 +175,7 @@ export class NamedMultipartEquivalence {
   const checked=await evaluateSchemas({...graphInput(this.graph),snapshot:'named-order-counterexample',resources,runtimeInstances:[
    {subject:'request-body',location:'before',text:'['+before.join(',')+']',schema},
    {subject:'request-body',location:'after',text:'['+after.join(',')+']',schema},
-   ...(item?before.map(text=>({subject:'request-body',location:'item',text,schema:item})):[])]});
+   ...(item?before.map(text=>({subject:'request-body',location:'item',text,schema:item})):[])]},undefined,{graph:this.graph,docs:this.graph.docs,family:this.graph.specifications.get(this.graph.root)!.family,exampleResources:examples});
   return checked.complete&&checked.runtimeEvaluations.length===2+(item?before.length:0)&&checked.runtimeEvaluations.every(value=>value.complete)&&
    checked.runtimeEvaluations[0].valid===true&&checked.runtimeEvaluations[1].valid===false&&checked.runtimeEvaluations.slice(2).every(value=>value.valid===true);
  }
@@ -447,7 +447,7 @@ export class NamedMultipartEquivalence {
  }
  /** Exact schema expression over actual neutral reference applications.
   * Final layout alone chooses their addresses; literal values stay raw. */
- schemaOutput(certificate:NamedMultipartCertificate,reference:(scope:GraphScope)=>MigrationOutputOccurrence,target:string):MigrationOutputOccurrence {
+ schemaOutput(certificate:NamedMultipartCertificate,reference:(scope:GraphScope,part:Part)=>MigrationOutputOccurrence,target:string):MigrationOutputOccurrence {
   type Output=MigrationOutputOccurrence;
   const c=certificate,clauses:Output[]=[],v=migrationValueOccurrence;
   const object=(...fields:readonly (readonly [string,Output])[]):Output=>Object.freeze({kind:'mapping',fields:new Map(fields)});
@@ -457,7 +457,7 @@ export class NamedMultipartEquivalence {
    ?target==='3.0'&&part.literalType==='null'
     ?object(['anyOf',array([object(['type',v('string')],['nullable',v(true)],['enum',array([v(null)])])])])
     :object(['type',v(part.literalType)])
-   :object(['allOf',array(part.values.map(reference))]);
+   :object(['allOf',array(part.values.map(scope=>reference(scope,part)))]);
   // Original application lists determine duplicate branches. Output URI
   // spelling and generated working text have no role in this expression.
   const application=(part:Part)=>JSON.stringify([part.literalType,part.values.map(scope=>[scope.resource,scope.pointer,scope.family,scope.base,scope.dialect])]);
@@ -553,23 +553,16 @@ export function projectNamedMultipartValue(doc:SourceDocument,pointer:string,nam
 
 /** Captured graph instances own their proof cache; no global text/resource
  * lookup can reuse evidence across unsaved generations or entry contexts. */
-export async function prepareNamedMultipart(graphs:readonly ReferenceGraph[],target:string,examples:readonly ExternalExampleResourcePacket[]=[],finalTarget=target):Promise<void> {
+export async function prepareNamedMultipart(graphs:readonly ReferenceGraph[],target:string,examples:CapturedExampleResources,inventory?:ReadonlyMap<ReferenceGraph,readonly MigrationMediaOccurrence[]>):Promise<void> {
  if(!['3.0','3.1'].includes(target))return;
  for(const graph of graphs){
   const proof=new NamedMultipartEquivalence(graph);
-  for(const {use:scope,definition,mediaType}of migrationMediaOccurrences(graph))if(scope.family==='3.2'){
+  for(const {use:scope,definition,mediaType}of inventory?.get(graph)??migrationMediaOccurrences(graph))if(scope.family==='3.2'){
    const value=graph.docs.get(definition.resource)!.dataNode(definition.pointer)?.value;
    if(value?.prefixEncoding!==undefined||value?.itemEncoding!==undefined){
     const media=[mediaType];
     await proof.prepare(scope,media,target,examples);
-    // A 3.0 review traverses 3.1. Carry the final tuple certificate through
-    // that hop, including single-name tuples, rather than emitting prefixes
-    // that would need a second unrelated multipart equivalence proof.
-    if(target==='3.1'&&finalTarget==='3.0'){
-     await proof.prepare(scope,media,finalTarget,examples);
-     const final=proof.prove(scope,media,finalTarget);
-     if(!final.certificate||final.certificate.language)finiteCertificates.get(graph)!.set(certificateKey(graph,scope,target,media),final);
-    }
+
    }
   }
  }

@@ -4,7 +4,7 @@ import {FiniteMigrationDomain} from './migration_finite_domain';
 import {MigrationSchemaProofs,migrationExactValueIdentity} from './migration_schema_proofs';
 import {evaluateSchemas} from './schema_evaluation';
 import type {GraphScope,ReferenceGraph} from './reference_graph';
-import type {ExternalExampleResourcePacket} from './external_examples';
+import type {CapturedExampleResources} from './external_examples';
 
 export type NamedPart=Readonly<{name:string;values:readonly GraphScope[];literalType?:string}>;
 export type FiniteNamedTuple=Readonly<{name:string;alternatives:readonly Readonly<{part:NamedPart;values:readonly string[]}>[]}>;
@@ -22,12 +22,12 @@ const exact=(text:string)=>migrationExactValueIdentity(new SourceDocument(text,'
  * filters the complete superset, including const/enum, oneOf, correlations,
  * uniqueness and counts. Enumeration never supplies a bound to the source. */
 export async function proveFiniteNamedLanguage(graph:ReferenceGraph,schema:GraphScope,item:GraphScope|undefined,
- examples:readonly ExternalExampleResourcePacket[]=[]):Promise<NamedLanguageProof> {
+ examples:CapturedExampleResources):Promise<NamedLanguageProof> {
  const candidates=new FiniteMigrationDomain(graph).values(schema);
  if(candidates===undefined)return {reason:'Finite name/value completeness is unavailable: the source domain is unbounded, recursive or exceeds the 2048-value / 8 MiB enumeration budget'};
  const proofs=new MigrationSchemaProofs(graph),roots=proofs.alternatives(schema);
  if(!roots)return {reason:'The finite field constraints have no captured fixed same-instance alternative cover'};
- const resources=graphInput(graph).resources;
+ const resources=graphInput(graph).resources,context={graph,docs:graph.docs,family:graph.specifications.get(graph.root)!.family,exampleResources:examples};
  const accepted:string[]=[];let workBytes=0,states=0;
  const inspect=()=>++states<=50000;
  for(let offset=0;offset<candidates.length;offset+=4){
@@ -39,9 +39,9 @@ export async function proveFiniteNamedLanguage(graph:ReferenceGraph,schema:Graph
   });
   if(instances.length>2048)return {reason:'Finite itemSchema evaluation exceeds the 2048-instance batch budget'};
   workBytes+=resources.reduce((bytes,resource)=>bytes+resource.text.length,0)+instances.reduce((bytes,instance)=>bytes+instance.text.length,0)+
-   examples.reduce((bytes,resource)=>bytes+(resource.state==='available'?resource.byteLength:0),0);
+   examples.byteLength;
   if(workBytes>128*1024*1024)return {reason:'Finite multipart evaluation exceeds the 128 MiB captured-source work budget'};
-  const result=await evaluateSchemas({...graphInput(graph),snapshot:'migration-multipart-domain:'+offset,resources,exampleResources:examples,runtimeInstances:instances});
+  const result=await evaluateSchemas({...graphInput(graph),snapshot:'migration-multipart-domain:'+offset,resources,runtimeInstances:instances},undefined,context);
   if(!result.complete||result.findings.some(finding=>finding.severity==='error')||result.runtimeEvaluations.length!==instances.length||result.runtimeEvaluations.some(value=>!value.complete))
    return {reason:'The canonical evaluator could not establish complete finite multipart source membership'};
   for(const [index,text]of batch.entries())if(result.runtimeEvaluations.filter(value=>value.location==='finite-array-'+index||value.location==='finite-item-'+index).every(value=>value.valid===true))accepted.push(text);

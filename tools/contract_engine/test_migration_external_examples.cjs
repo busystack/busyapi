@@ -50,11 +50,18 @@ for(const format of ['yaml','json'])test(`R3c-3 ${format} whole-query external b
  input.whole.content['application/x-www-form-urlencoded'].examples={Captured:{summary:'Original resource',externalValue:'./wire.bin'}};
  input.exampleResources=[packet('file:///captured/wire.bin',bytes)];input.refresh();
  const before=JSON.stringify(input),review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
- assert.equal(review.exampleOutputs.length,1);assert.equal(review.exampleOutputs[0].source.identity,hash(bytes));assert.equal(review.exampleOutputs[0].base64,bytes.toString('base64'));
+ assert.deepEqual(review.exampleOutputs,[],'Projected native data examples have no surviving external locator to copy');
+ const captured=review.affectedExampleResources.find(resource=>resource.id==='file:///captured/wire.bin');assert(captured);
+ assert.equal(captured.identity,hash(bytes));assert.equal(captured.generation,3);
  const resources=review.outputs.map(output=>({...output,generation:0})),examples=review.exampleOutputs.map(output=>({...packet(output.id,Buffer.from(output.base64,'base64')),generation:0}));
  const cold={root:review.outputRoot,resources,exampleResources:examples,snapshot:'cold-query-external'};
  assert.equal((await evaluateSchemas(cold)).complete,true);const parameters=requestOperation({...cold,resource:cold.root,pointer:'/paths/~1p/get'}).parameters;
  assert.deepEqual(parameters.map(parameter=>parameter.name),['count','q','flag']);assert(parameters.every(parameter=>parameter.examples[0].name==='Captured'));
+ assert.deepEqual(parameters.map(parameter=>Buffer.from(parameter.examples[0].raw,'utf8').toString('base64')),
+  ['9007199254740993.00','["a+b"]','false'].map(text=>Buffer.from(text,'utf8').toString('base64')),'Projected native examples retain exact numeric lexemes and decoded field values');
+ const graph=createGraph(cold).graph;
+ for(const parameter of parameters){const source=parameter.examples[0].source;
+  assert.equal(graph.docs.get(source.resource).dataNode(source.pointer.slice(0,source.pointer.lastIndexOf('/'))+'/summary').value,'Original resource');}
  assert.equal(JSON.stringify(input),before);
  input.exampleResources=[];const refused=await planMigration(input);assert.equal(refused.complete,false);assert.deepEqual(refused.outputs,[]);
  assert(refused.problems.some(problem=>problem.reason==='unavailable-proof'),JSON.stringify(refused.problems));
@@ -348,9 +355,12 @@ test('example routes retain the established 256-mapping publication bound', asyn
   assert.equal(plan.complete, false);assert.deepEqual(plan.outputs, []);assert.deepEqual(plan.exampleOutputs, []);
   assert(plan.problems.some(value => value.code === 'limit.migration.mappings'), JSON.stringify(plan.problems));
 });
-for(const format of ['yaml','json'])test(`R3b ${format} reusable media retain approved external example bytes through Swagger ownership`,async()=>{
- const fixture=require('./migration_b05_r3b_fixture.cjs'),{input}=fixture.capture(format,'3.2.1',{external:true}),before=JSON.stringify(input);
- const result=await planMigration(input);assert.equal(result.complete,true,JSON.stringify(result.problems));assert.deepEqual(result.exampleOutputs,[]);
+for(const format of ['yaml','json'])for(const libraryFragment of [false,true])
+test(`R3b ${format} ${libraryFragment?'fragment media retain approved external example bytes through Swagger ownership':'approved external bytes cannot activate a complete library for Swagger'}`,async()=>{
+ const fixture=require('./migration_b05_r3b_fixture.cjs'),{input}=fixture.capture(format,'3.2.1',{external:true,libraryFragment}),before=JSON.stringify(input);
+ const result=await planMigration(input);
+ if(!libraryFragment){fixture.assertCatalogueRefusal(result,input,before);return;}
+ assert.equal(result.complete,true,JSON.stringify(result.problems));assert.deepEqual(result.exampleOutputs,[]);fixture.assertFragmentBytes(result,input);
  const cold=fixture.reopened(result),graph=createGraph(cold).graph;assert.equal(analyse(cold).complete,true,JSON.stringify(analyse(cold).findings));
  for(const operation of graph.operations()){
   const plan=requestOperation({...cold,resource:operation.source.resource,pointer:operation.source.pointer,occurrence:operation.occurrence});

@@ -3,14 +3,26 @@ import type {GraphScope,ReferenceGraph} from './reference_graph';
 import type {SourceLocation} from './source_plan';
 import type {MigrationNewerObjectsPlan} from './migration_newer_objects';
 import type {MigrationMediaOccurrence} from './migration_media_objects';
+import type {BinaryStep} from './migration_binary';
 import {NamedMultipartEquivalence,namedMultipartFields} from './migration_named_multipart';
 import {migrationAddressOccurrence,migrationReferenceOccurrence,migrationValueOccurrence,
     type MigrationOutputOccurrence} from './migration_occurrences';
 
 export type MigrationNewerOutputEffect=Readonly<{
     context:ReferenceGraph;scope:GraphScope;occurrence?:MigrationMediaOccurrence;
+    named?:MigrationNewerObjectsPlan['media'][number]['named'];
+    item?:MigrationNewerObjectsPlan['media'][number]['item'];
     fields:ReadonlyMap<string,MigrationOutputOccurrence>;omitted:ReadonlySet<string>;
 }>;
+
+/** The selected sequence model applies the item predicate to every value in
+ * the decoded array, in addition to the original whole-content predicate. */
+export function migrationSequenceSchemaOutput(whole:MigrationOutputOccurrence|undefined,item:MigrationOutputOccurrence,namespace:string):MigrationOutputOccurrence {
+    const arraySchema:MigrationOutputOccurrence=Object.freeze({kind:'mapping',nativeKind:'schema',namespaces:new Set([namespace]),fields:new Map([
+        ['type',migrationValueOccurrence('array')],['items',item],
+    ])});
+    return whole?Object.freeze({kind:'mapping',nativeKind:'schema',namespaces:new Set([namespace]),fields:new Map([['allOf',Object.freeze({kind:'array',members:[whole,arraySchema]})]])}):arraySchema;
+}
 export type MigrationNewerOutput=Readonly<{
     effects:readonly MigrationNewerOutputEffect[];
     history:readonly Readonly<{context:ReferenceGraph;source:SourceLocation}>[];
@@ -23,15 +35,14 @@ export type MigrationNewerOutput=Readonly<{
  * Preserved typed candidates are delivered only by the compiler's actual
  * reference/resource-identity closure, not a second ownership registry. */
 export function compileMigrationNewerOutput(plan:MigrationNewerObjectsPlan,callbacks:Readonly<{
-    schema:(context:ReferenceGraph,scope:GraphScope,occurrence?:MigrationMediaOccurrence)=>MigrationOutputOccurrence;
+    schema:(context:ReferenceGraph,scope:GraphScope,occurrence?:MigrationMediaOccurrence,path?:readonly BinaryStep[])=>MigrationOutputOccurrence;
     native:(context:ReferenceGraph,scope:GraphScope,occurrence?:MigrationMediaOccurrence)=>MigrationOutputOccurrence;
 }>):MigrationNewerOutput {
     const effects:MigrationNewerOutputEffect[]=[],history:MigrationNewerOutput['history'][number][]=[],preserved:MigrationNewerOutput['preserved'][number][]=[],pathItems:MigrationNewerOutput['pathItems'][number][]=[];
     const mapping=(fields:Iterable<readonly [string,MigrationOutputOccurrence]>):MigrationOutputOccurrence=>Object.freeze({kind:'mapping',fields:new Map(fields)});
-    const array=(members:readonly MigrationOutputOccurrence[]):MigrationOutputOccurrence=>Object.freeze({kind:'array',members:[...members]});
-    const effect=(context:ReferenceGraph,scope:GraphScope,occurrence?:MigrationMediaOccurrence)=>{
+    const effect=(context:ReferenceGraph,scope:GraphScope,occurrence?:MigrationMediaOccurrence,named?:MigrationNewerOutputEffect['named'],item?:MigrationNewerOutputEffect['item'])=>{
         const fields=new Map<string,MigrationOutputOccurrence>(),omitted=new Set<string>();
-        effects.push(Object.freeze({context,scope,...(occurrence?{occurrence}:{}),fields,omitted}));return {fields,omitted};
+        effects.push(Object.freeze({context,scope,...(occurrence?{occurrence}:{}),...(named?{named}:{}),...(item?{item}:{}),fields,omitted}));return {fields,omitted};
     };
     const origin=(context:ReferenceGraph,scope:GraphScope,pointer=scope.pointer)=>({document:context.docs.get(scope.resource)!,pointer,context,scope});
     const retain=(context:ReferenceGraph,source:SourceLocation)=>history.push(Object.freeze({context,source}));
@@ -67,13 +78,13 @@ export function compileMigrationNewerOutput(plan:MigrationNewerObjectsPlan,callb
             original?.kind==='mapping'?Object.freeze({...original,fields:members}):mapping(members));
     }
     for(const fact of plan.media){
-        const {context,scope,occurrence}=fact,{fields,omitted}=effect(context,scope,occurrence);
-        const schema=(scope:GraphScope)=>callbacks.schema(context,scope,occurrence);
+        const {context,scope,occurrence}=fact,{fields,omitted}=effect(context,scope,occurrence,fact.named?.certificate?fact.named:undefined,fact.item);
+        const schema=(scope:GraphScope,path?:readonly BinaryStep[])=>callbacks.schema(context,scope,occurrence,path);
         const retire=(name:string)=>{omitted.add(name);retain(context,{resource:scope.resource,pointer:scope.pointer+'/'+escape(name)});};
         const named=fact.named?.certificate;
         if(named){
             fields.set('schema',new NamedMultipartEquivalence(context).schemaOutput(named,
-                scope=>migrationReferenceOccurrence(schema(scope)),fact.named!.qualifiedTarget));
+                (scope,part)=>migrationReferenceOccurrence(schema(scope,['item',{property:part.name}])),fact.named!.qualifiedTarget));
             const document=context.docs.get(scope.resource)!;
             for(const name of ['prefixEncoding','itemEncoding'])if(document.dataNode(scope.pointer+'/'+name))retain(context,{resource:scope.resource,pointer:scope.pointer+'/'+name});
             for(const candidate of [named.schema,named.item])if(candidate)preserve(context,candidate,'array-item');
@@ -88,8 +99,7 @@ export function compileMigrationNewerOutput(plan:MigrationNewerObjectsPlan,callb
         }else if(fact.item){
             omitted.add('itemSchema');preserve(context,fact.item.item,'array-item');
             if(fact.item.mode==='sequence'){
-                const arraySchema=mapping([['type',migrationValueOccurrence('array')],['items',schema(fact.item.item)]]);
-                fields.set('schema',fact.item.schema?mapping([['allOf',array([schema(fact.item.schema),arraySchema])]]):arraySchema);
+                fields.set('schema',migrationSequenceSchemaOutput(fact.item.schema?schema(fact.item.schema):undefined,schema(fact.item.item),context.root));
             }
         }
         for(const encoding of fact.encoding){

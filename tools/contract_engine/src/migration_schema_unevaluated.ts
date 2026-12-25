@@ -48,9 +48,9 @@ export type MigrationUnevaluatedOutput=Readonly<{
  * tuple compiler consumes tail directly; no renamed working field becomes its
  * semantic origin. Never-applied children are retired only as applications. */
 export function compileMigrationUnevaluatedOutput(context:ReferenceGraph,scope:GraphScope,target:string,
-    schema:(context:ReferenceGraph,scope:GraphScope)=>MigrationOutputOccurrence):MigrationUnevaluatedOutput|undefined {
+    schema:(context:ReferenceGraph,scope:GraphScope)=>MigrationOutputOccurrence,selected:(field:string)=>boolean=()=>true):MigrationUnevaluatedOutput|undefined {
     if(target!=='2.0'&&target!=='3.0')return;
-    const selections=unevaluatedSelections(context,scope);if(!selections.length)return;
+    const selections=unevaluatedSelections(context,scope).filter(selection=>selected(selection.field));if(!selections.length)return;
     const fields=new Map<string,MigrationOutputOccurrence>(),names=new Map<string,string>(),omitted=new Set<string>();
     const unapplied:MigrationUnevaluatedOutput['unapplied'][number][]=[];let tail:GraphScope|undefined;
     for(const selected of selections){

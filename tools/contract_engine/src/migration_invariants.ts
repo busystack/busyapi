@@ -22,7 +22,7 @@ import {inactiveReservedExpansion} from './migration_object_metadata';
 import {MigrationSchemaProofs} from './migration_schema_proofs';
 import {isNativeFamily} from './specification';
 import {migrationExampleBytes,migrationModeledExampleBytes} from './migration_examples';
-import {CapturedExampleResources,type ExternalExampleResourcePacket} from './external_examples';
+import {graphInput,type createGraph} from './source_capture';
 import {runtimeMediaKind} from './runtime_media';
 import {inactiveMigrationHeader} from './migration_media_schema';
 import type {ParameterWireProfiles} from './migration_parameter_serialization';
@@ -285,20 +285,19 @@ const mediaExampleKey=(media:any,example:any)=>JSON.stringify([media.mediaType,m
     example.source?.resource,example.source?.pointer,example.representation,example.raw]);
 
 type OperationPlans=ReadonlyMap<string,ReturnType<typeof requestOperation>>;
-function capturedOperationPlans(graph:ReferenceGraph,resources:Resource[],exampleResources:readonly ExternalExampleResourcePacket[]):OperationPlans {
+function capturedOperationPlans(captured:ReturnType<typeof createGraph>):OperationPlans {
+    const {graph}=captured;
     const operations=graph.operations().filter(operation=>operation.role==='operation');
     if(!operations.length)return new Map();
-    const captured={graph,docs:graph.docs,family:graph.specifications.get(graph.root)!.family,
-        exampleResources:new CapturedExampleResources(exampleResources)};
-    return new Map(operations.map(operation=>[operation.occurrence,requestOperation({root:graph.root,resources,
-        exampleResources,snapshot:'migration-invariant',resource:operation.source.resource,
+    return new Map(operations.map(operation=>[operation.occurrence,requestOperation({...graphInput(graph),
+        snapshot:'migration-invariant',resource:operation.source.resource,
         pointer:operation.source.pointer,occurrence:operation.occurrence},captured)]));
 }
 
-export async function prepareMigrationRequestProfiles(graph:ReferenceGraph,resources:Resource[],wire?:ParameterWireProfiles,
-    namedTarget?:string,exampleResources:readonly ExternalExampleResourcePacket[]=[]):Promise<ReadonlyMap<string,string>> {
-    const bytes=new Map<string,string>();
-    const plans=capturedOperationPlans(graph,resources,exampleResources);
+export async function prepareMigrationRequestProfiles(captured:ReturnType<typeof createGraph>,wire?:ParameterWireProfiles,
+    namedTarget?:string):Promise<ReadonlyMap<string,string>> {
+    const {graph,exampleResources}=captured,bytes=new Map<string,string>();
+    const plans=capturedOperationPlans(captured);
     // Codec preparations share one canonical evaluator lifetime, so keep them
     // sequential. This is a byte projection of actual choices, not a sample
     // witness for equivalence of the surrounding schemas.
@@ -311,7 +310,7 @@ export async function prepareMigrationRequestProfiles(graph:ReferenceGraph,resou
                 const key=mediaExampleKey(value,example);if(bytes.has(key))continue;
                 if(bytes.size>=20000)throw new SourceError('limit.migration.examples','Modeled example profiles exceed 20000 captured choices');
                 try{
-                    bytes.set(key,(await migrationModeledExampleBytes(graph,value.mediaType,example.raw,value.schema,false,exampleResources,value.itemSchema)).toString('base64'));
+                    bytes.set(key,(await migrationModeledExampleBytes(graph,exampleResources,value.mediaType,example.raw,value.schema,false,value.itemSchema)).toString('base64'));
                 }catch(error){
                     if(!(error instanceof SourceError))throw error;
                     // Existing authored examples can remain incompatible advice.
@@ -322,13 +321,12 @@ export async function prepareMigrationRequestProfiles(graph:ReferenceGraph,resou
             }
         }
     }
-    return migrationRequestProfiles(graph,resources,wire,namedTarget,bytes,exampleResources,plans);
+    return migrationRequestProfiles(captured,wire,namedTarget,bytes,plans);
 }
 
-export function migrationRequestProfiles(graph:ReferenceGraph,resources:Resource[],wire?:ParameterWireProfiles,namedTarget?:string,
-    exampleBytes?:ReadonlyMap<string,string>,exampleResources:readonly ExternalExampleResourcePacket[]=[],
-    prepared?:OperationPlans):ReadonlyMap<string,string> {
-    const plans=prepared??capturedOperationPlans(graph,resources,exampleResources);
+export function migrationRequestProfiles(captured:ReturnType<typeof createGraph>,wire?:ParameterWireProfiles,namedTarget?:string,
+    exampleBytes?:ReadonlyMap<string,string>,prepared?:OperationPlans):ReadonlyMap<string,string> {
+    const {graph}=captured,plans=prepared??capturedOperationPlans(captured);
     const securityBindings=new Map(graph.references.filter(reference=>reference.connection==='security').map(reference=>[
         JSON.stringify([reference.resource,reference.pointer,reference.keyword]),reference]));
     return new Map(graph.operations().filter(operation=>operation.role==='operation').map(operation=>{
@@ -410,8 +408,8 @@ export function migrationRequestProfiles(graph:ReferenceGraph,resources:Resource
 
 /** Stable aggregate used by independent regression controls. Production pairs
  * compare these same profiles by captured identity rather than by sort order. */
-export function migrationRequestSignatures(graph:ReferenceGraph,resources:Resource[]):string[] {
- return [...migrationRequestProfiles(graph,resources).values()].sort();
+export function migrationRequestSignatures(captured:ReturnType<typeof createGraph>):string[] {
+ return [...migrationRequestProfiles(captured).values()].sort();
 }
 
 /** Default certificates are re-derived from the delivered owners, after all

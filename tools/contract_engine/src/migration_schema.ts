@@ -38,12 +38,12 @@ function primitiveSchemaBounds(context:ReferenceGraph,scope:GraphScope,to:string
         if(!active)continue;
         if(!modernFamily(from)&&modernFamily(to)){
             if(value[exclusive]===true&&boundField){
-                fields.push(Object.freeze({kind:'copy',source:boundField.source,output:at(exclusive),captured:doc}),Object.freeze({kind:'omit',source:at(bound)}));
+                fields.push(Object.freeze({kind:'copy',source:boundField.source,output:at(exclusive)}),Object.freeze({kind:'omit',source:at(bound)}));
             }else if(exclusiveField&&value[exclusive]!==true)fields.push(Object.freeze({kind:'omit',source:at(exclusive)}));
         }else if(modernFamily(from)&&!modernFamily(to)&&typeof value[exclusive]==='number'){
             const comparison=boundField?compare(decimal(exclusiveField!.raw),decimal(boundField.raw)):undefined;
             const strict=comparison===undefined||(exclusive==='exclusiveMinimum'?comparison>=0:comparison<=0);
-            if(strict)fields.push(Object.freeze({kind:'copy',source:exclusiveField!.source,output:at(bound),captured:doc}));
+            if(strict)fields.push(Object.freeze({kind:'copy',source:exclusiveField!.source,output:at(bound)}));
             fields.push(Object.freeze({kind:'value',source:at(exclusive),value:strict}));
         }
     }

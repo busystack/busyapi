@@ -8,7 +8,7 @@ import { restrictedBooleanSchema } from './migration_schema_values';
 import { compare, decimal } from './exact_numbers';
 import { schemaContext } from './schema_context';
 import { migrationUnevaluatedMapping } from './migration_schema_unevaluated';
-import type { ExternalExampleResourcePacket } from './external_examples';
+import type { CapturedExampleResources } from './external_examples';
 import { modernFamily } from './specification';
 import { finiteTupleItemApplications } from './migration_schema_tuples';
 import { migrationReferenceOccurrence, migrationValueOccurrence, type MigrationOutputOccurrence, type MigrationSchemaProjection } from './migration_occurrences';
@@ -158,7 +158,7 @@ type FiniteDomainProof=Readonly<{
  * surviving field membership. Evaluated instances always use the same captured
  * source language; a missing proof is never a finite approximation. */
 async function finiteDomainProof(graph:ReferenceGraph,scope:GraphScope,target:string,
-    exampleResources:readonly ExternalExampleResourcePacket[],flatItems:boolean,available:ReadonlySet<string>):Promise<FiniteDomainProof|undefined> {
+    exampleResources:CapturedExampleResources,flatItems:boolean,available:ReadonlySet<string>):Promise<FiniteDomainProof|undefined> {
     if(target!=='2.0'&&target!=='3.0')return;
     const doc=graph.docs.get(scope.resource)!,value=doc.dataNode(scope.pointer)?.value;
     if(!value||typeof value!=='object'||Array.isArray(value)||graph.referenceObject(value,scope))return;
@@ -206,17 +206,17 @@ async function finiteDomainProof(graph:ReferenceGraph,scope:GraphScope,target:st
         if(maximum===undefined||maximum>value.prefixItems.length)return;
     }
     const candidates=new FiniteMigrationDomain(graph).values(scope);if(candidates===undefined)return;
-    const capture=graphInput(graph);
+    const capture=graphInput(graph),context={graph,docs:graph.docs,family:graph.specifications.get(graph.root)!.family,exampleResources};
     const range=doc.dataNode(scope.pointer)!.range;
-    if((capture.resources.reduce((bytes,resource)=>bytes+resource.text.length,0)+exampleResources.reduce((bytes,resource)=>bytes+(resource.state==='available'?resource.byteLength:0),0))*Math.ceil(candidates.length/4)>128*1024*1024)
+    if((capture.resources.reduce((bytes,resource)=>bytes+resource.text.length,0)+exampleResources.byteLength)*Math.ceil(candidates.length/4)>128*1024*1024)
         throw new SourceError('limit.migration.finite-work','Exhaustive finite-domain evaluation exceeds its captured-source work budget',range,'unsupported',{...scope,range});
     const accepted:string[]=[];
     // Small independent batches preserve complete native diagnostics, including
     // negative instances, without treating a truncated finding list as proof.
     for(let offset=0;offset<candidates.length;offset+=4){
-        const batch=candidates.slice(offset,offset+4),checked=await evaluateSchemas({...capture,snapshot:'migration-finite-source:'+offset,exampleResources,runtimeInstances:['request-body','response-body'].flatMap(subject=>batch.map(text=>({subject,location:'finite-domain',text,
+        const batch=candidates.slice(offset,offset+4),checked=await evaluateSchemas({...capture,snapshot:'migration-finite-source:'+offset,runtimeInstances:['request-body','response-body'].flatMap(subject=>batch.map(text=>({subject,location:'finite-domain',text,
                 schema:{resource:scope.resource,pointer:scope.pointer}}))),
-        });
+        },undefined,context);
         if(!checked.complete||checked.findings.some(value=>value.severity==='error')||checked.runtimeEvaluations.length!==batch.length*2||checked.runtimeEvaluations.some(value=>!value.complete))
             throw new SourceError('migration.proof.finite-incomplete','The exhaustive finite-domain source evaluation did not complete',range,'unsupported',{...scope,range});
         for(const [index,text]of batch.entries()){
@@ -243,7 +243,7 @@ export type MigrationFiniteDomainOutput=Readonly<{
  * metadata and independent interpretations remain with the generic compiler;
  * the finite certificate does not replace an entire original Schema target. */
 export async function compileMigrationFiniteDomainOutput(graph:ReferenceGraph,scope:GraphScope,target:string,
-    exampleResources:readonly ExternalExampleResourcePacket[],callbacks:Readonly<{
+    exampleResources:CapturedExampleResources,callbacks:Readonly<{
         schema:(context:ReferenceGraph,scope:GraphScope,projection?:MigrationSchemaProjection)=>MigrationOutputOccurrence;
     }>,flatItems=false):Promise<MigrationFiniteDomainOutput|undefined> {
     const document=graph.docs.get(scope.resource)!,node=document.dataNode(scope.pointer);
@@ -268,7 +268,8 @@ export async function compileMigrationFiniteDomainOutput(graph:ReferenceGraph,sc
         mapping([['enum',exact('['+branch.values.join(',')+']')]]),migrationReferenceOccurrence(callbacks.schema(graph,branch.schema))
     ])]])))]]));
     else if(proof.uniformItems)fields.set('items',mapping([]));
-    if(fields.has('items'))omitted.delete('items');
+    const items=fields.get('items');
+    if(items){fields.set('items',Object.freeze({...items,nativeKind:'schema'}));omitted.delete('items');}
     const candidates=Object.freeze([...preserved]);
     return Object.freeze({fields,omitted,conjunctions:Object.freeze([assertion]),preserved:candidates,retained:Object.freeze(retained),
         replacement:Object.freeze({context:graph,application:scope,scopes:Object.freeze([...replaced]),

@@ -21,9 +21,25 @@ for(const version of ['3.1.0','3.1.1','3.1.2','3.2.0','3.2.1'])for(const format 
  const doc=new SourceDocument(result.outputs.find(o=>o.id===target.root).text,target.root);
  assert.equal(doc.dataJson('/x-literal'),new SourceDocument(text,root).dataJson('/x-literal'));
  assert.equal(doc.dataNode('/definitions/'+stem+'/type').value,'boolean');
- const graph=require('./dist/model.cjs').createGraph(target).graph,reference=graph.referenceAs(target.root,'/definitions/Tail','$ref','schema');
- assert.equal(reference.resolution,'resolved');assert.notEqual(reference.targetPointer,'/definitions/'+stem);
- assert.equal(graph.docs.get(reference.targetResource).dataNode(reference.targetPointer).kind,'object');
+ const graph=require('./dist/model.cjs').createGraph(target).graph;
+ let independentOwner=graph.scopeAs(target.root,'/definitions/Tail','schema');assert(independentOwner,'The independent named member remains a native Schema');assert(graph.isEntryUse(independentOwner));
+ const visited=new Set();
+ while(true){
+  const identity=JSON.stringify([independentOwner.resource,independentOwner.pointer]);
+  assert(!visited.has(identity),'The independent Schema must not become a reference-only cycle');visited.add(identity);
+  const reference=graph.referenceAs(independentOwner.resource,independentOwner.pointer,'$ref','schema');
+  if(!reference){
+   const value=graph.docs.get(independentOwner.resource).dataNode(independentOwner.pointer).value;
+   const metadata=['title','description','default','example','examples','externalDocs','xml','readOnly','writeOnly','deprecated'];
+   if(!Array.isArray(value?.allOf)||value.allOf.length!==1||!Object.keys(value).every(name=>name==='allOf'||metadata.includes(name)||name.startsWith('x-')))break;
+   independentOwner=graph.scopeAs(independentOwner.resource,independentOwner.pointer+'/allOf/0','schema');
+   assert(independentOwner,'A single allOf forwarder must contain an actual native Schema');assert(graph.isEntryUse(independentOwner));continue;
+  }
+  assert.equal(reference.resolution,'resolved');
+  assert.notDeepEqual([reference.targetResource,reference.targetPointer],[target.root,'/definitions/'+stem]);
+  independentOwner=graph.scopeAs(reference.targetResource,reference.targetPointer,'schema');assert(independentOwner);assert(graph.isEntryUse(independentOwner));
+ }
+ assert.equal(graph.docs.get(independentOwner.resource).dataNode(independentOwner.pointer).kind,'object');
  assert.equal(input.resources[0].text,text);
 });
 test('a proved unbounded order-sensitive type tail reports the actual Swagger vocabulary limitation',async()=>{

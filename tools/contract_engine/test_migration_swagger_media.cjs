@@ -439,9 +439,12 @@ ${external ? '' : 'parameters:\n  Body: ' + JSON.stringify(body)}
     assert(problem.range[1] > problem.range[0]);
   });
 }
-for(const format of ['yaml','json'])test(`R3b ${format} media specialize request, response, Parameter and Header occurrences independently`,async()=>{
- const fixture=require('./migration_b05_r3b_fixture.cjs'),{input}=fixture.capture(format,'3.2.1',{scalarContexts:true}),before=JSON.stringify(input);
- const result=await planMigration(input);assert.equal(result.complete,true,JSON.stringify(result.problems));const cold=fixture.reopened(result);
+for(const format of ['yaml','json'])for(const libraryFragment of [false,true])
+test(`R3b ${format} ${libraryFragment?'fragment media specialize request, response, Parameter and Header occurrences independently':'a complete media library retains its precise Swagger restriction'}`,async()=>{
+ const fixture=require('./migration_b05_r3b_fixture.cjs'),{input}=fixture.capture(format,'3.2.1',{scalarContexts:true,libraryFragment}),before=JSON.stringify(input);
+ const result=await planMigration(input);
+ if(!libraryFragment){fixture.assertCatalogueRefusal(result,input,before);return;}
+ assert.equal(result.complete,true,JSON.stringify(result.problems));fixture.assertFragmentBytes(result,input);const cold=fixture.reopened(result);
  for(const packet of [input,cold]){
   const graph=createGraph(packet).graph;assert.equal(graph.operations().length,2);
   for(const operation of graph.operations()){
@@ -455,27 +458,36 @@ for(const format of ['yaml','json'])test(`R3b ${format} media specialize request
  assert.equal(JSON.stringify(input),before);
 });
 for(const format of ['yaml','json'])for(const intermediate of ['3.1.2','3.0.4'])
-test(`R3b ${format} inactive ${intermediate} holders stay inactive on a subsequent Swagger review`,async()=>{
- const fixture=require('./migration_b05_r3b_fixture.cjs'),{input}=fixture.capture(format),first=await planMigration({...input,targetVersion:intermediate});
+for(const libraryFragment of intermediate==='3.1.2'?[false,true]:[false])
+test(`R3b ${format} ${libraryFragment?'fragment consumers survive':'inactive holders retain their restriction after'} ${intermediate} on a subsequent Swagger review`,async()=>{
+ const fixture=require('./migration_b05_r3b_fixture.cjs'),{input}=fixture.capture(format,'3.2.1',{libraryFragment}),before=JSON.stringify(input),first=await planMigration({...input,targetVersion:intermediate});
  assert.equal(first.complete,true,JSON.stringify(first.problems));const middle=fixture.reopened(first),graph=createGraph(middle).graph;
+ const fragment=libraryFragment?fixture.assertFragmentBytes(first,input):undefined;
  assert.equal(graph.operations().length,2);assert(!graph.operations().some(op=>op.role==='callback'));
  for(const operation of graph.operations()){
   const plan=requestOperation({...middle,resource:operation.source.resource,pointer:operation.source.pointer,occurrence:operation.occurrence});
   assert.deepEqual(plan.requestBody.content.map(media=>media.mediaType),['application/json']);
   assert.deepEqual(plan.responses[0].content.map(media=>media.mediaType),['application/vnd.count+json']);
  }
- const last=await planMigration({...middle,targetVersion:'2.0',destination:'file:///r3b-composed/'});
+ const middleBefore=JSON.stringify(middle),last=await planMigration({...middle,targetVersion:'2.0',destination:'file:///r3b-composed/'});
  if(intermediate==='3.0.4'){
   // Once delivered as a native Callback definition, its independent callback
   // category is authored input to the next review. No hidden sidecar contract
   // authorizes treating it as disposable or inventing an invocation.
   assert.equal(last.complete,false);assert.deepEqual(last.outputs,[]);
   assert(last.problems.some(p=>p.code==='migration.components.callbacks'&&p.reason==='target-representation'),JSON.stringify(last.problems));
+ }else if(!libraryFragment){
+  const output=first.outputs.find(output=>output.id===first.changes.find(change=>change.resource===input.resources[1].id).destination);
+  const library=middle.resources.find(resource=>resource.id===new URL(output.path,'file:///cold/r3b/').href);
+  assert(library);fixture.assertCatalogueRefusal(last,middle,middleBefore,library);
  }else{
   assert.equal(last.complete,true,JSON.stringify(last.problems));const cold=fixture.reopened(last);
+  const library=middle.resources.find(resource=>resource.id===new URL(fragment.path,'file:///cold/r3b/').href);
+  assert(library);fixture.assertFragmentBytes(last,middle,library);
   const {migrationRequestSignatures}=require('./dist/migration_invariants.cjs');
-  assert.deepEqual(migrationRequestSignatures(createGraph(cold).graph,cold.resources),migrationRequestSignatures(createGraph(input).graph,input.resources));
+  assert.deepEqual(migrationRequestSignatures(createGraph(cold)),migrationRequestSignatures(createGraph(input)));
  }
+ assert.equal(JSON.stringify(input),before);assert.equal(JSON.stringify(middle),middleBefore);
 });
 
 for(const format of ['yaml','json'])for(const targetVersion of ['3.1.2','3.0.4'])
@@ -485,7 +497,7 @@ test(`R3b ${format} an unbound ${targetVersion} Response holder supplies no exec
  input.resources[1].text=fixture.render(objects,format);
  const result=await planMigration({...input,targetVersion});assert.equal(result.complete,true,JSON.stringify(result.problems));
  const cold=fixture.reopened(result),{migrationRequestSignatures}=require('./dist/migration_invariants.cjs');
- assert.deepEqual(migrationRequestSignatures(createGraph(cold).graph,cold.resources),migrationRequestSignatures(createGraph(input).graph,input.resources));
+ assert.deepEqual(migrationRequestSignatures(createGraph(cold)),migrationRequestSignatures(createGraph(input)));
  const graph=createGraph(cold).graph;
  assert.equal(graph.operations().length,2);
  const library=result.outputs.find(output=>output.text.includes('R3b library'));

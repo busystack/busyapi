@@ -14,6 +14,11 @@ const key = (target: {resource:string;pointer:string}) => JSON.stringify([target
 export const missingRequiredPathParameter=(value:{in?:unknown;required?:unknown}):boolean=>
     value.in==='path'&&value.required!==true;
 
+export function operationPathItem(graph:ReferenceGraph,resource:string,pointer:string){
+    const tokens=segments(pointer);tokens.splice(tokens.at(-2)==='additionalOperations'?-2:-1);
+    return graph.scopeAs(resource,tokens.length?'/'+tokens.map(escape).join('/'):'','path-item');
+}
+
 export function parameterStyle(family:SpecificationFamily,location:string,value:{style?:unknown;explode?:unknown}) {
     const style=typeof value.style==='string'?value.style:location==='query'||location==='cookie'?'form':'simple';
     const defaultExplode=(location==='query'||location==='cookie')&&(value.style===undefined||value.style==='form'||family==='3.2'&&value.style==='cookie');
@@ -71,13 +76,7 @@ export class ParameterSemantics {
         return {...result,entries:result.entries.map(entry=>({...entry,inherited}))};
     }
     operation(resource:string,pointer:string,path?:GraphTarget) {
-        if(!path) {
-            const tokens=segments(pointer);
-            tokens.splice(tokens.at(-2)==='additionalOperations'?-2:-1);
-            const parent=tokens.length?'/'+tokens.map(escape).join('/'):'';
-            const scope=this.graph.scopeAs(resource,parent,'path-item');
-            if(scope?.kind==='path-item')path=scope;
-        }
+        path??=operationPathItem(this.graph,resource,pointer);
         const view=path?this.graph.pathItem(path):undefined,field=view?.fields.get('parameters');
         const inherited=field?this.list({resource:field.resource,pointer:field.pointer.slice(0,-'/parameters'.length),kind:'path-item'},true):{entries:[],valid:true,complete:!view||view.chainComplete&&!view.conflicts.includes('parameters')};
         if(view&&!view.chainComplete)inherited.complete=false;

@@ -12,15 +12,24 @@ import {migrationServerSignature} from './migration_servers';
 import {swaggerServers} from './swagger_servers';
 import type {MigrationOperationBodyOutput} from './migration_operation';
 import type {MigrationEncodingOutput} from './migration_encoding';
+import type {MigrationNewerOutputEffect} from './migration_newer_output';
 import type {MigrationMediaOccurrence} from './migration_media_objects';
 import type {MigrationParameterOutput} from './migration_parameter_serialization';
 import type {MigrationContentOutput} from './migration_schema_content';
 import type {MigrationBinaryOutput} from './migration_binary';
 import type {MigrationFlatNativeOutput,MigrationNativeMediaOutput} from './migration_downgrade';
 import type {MigrationFormDataOutput} from './migration_form_downgrade';
+import type {MigrationSchemaReferenceBinding} from './migration_occurrences';
 import type {MigrationSecurityDefinition} from './migration_security_flows';
 import type {MigrationMediaExamplesOutput} from './migration_object_metadata';
+import {inactiveMigrationHeader} from './migration_media_schema';
 import {ParameterSemantics} from './parameter_semantics';
+import type {MigrationConditionalComplement} from './migration_conditions_output';
+import {migrationValueJson} from './migration_emission';
+import type {MigrationTuple} from './migration_schema_tuples';
+import type {MigrationServerRouteApplication} from './migration_server_routes';
+import {compare,decimal} from './exact_numbers';
+import type {ExternalExampleResourcePacket} from './external_examples';
 
 type Context=ReturnType<typeof createGraph>;
 export type DocumentContext=Context;
@@ -119,14 +128,12 @@ export function sharedNativeSecurityDefinition(graph:ReferenceGraph,scope:GraphS
  * neither an OpenAPI Object nor a schema use. Distinct contexts require
  * specialization unless their actual use has a shared representation proof.
  * Named connections are proved separately against each entry's namespace. */
-export function migrationDocumentContexts(input:{root:string;resources:Resource[]},primary:Context,issue:MigrationIssue,deferSpecialization=false,intent:'ordinary'|'planner'='planner'):readonly DocumentContext[] {
+export function migrationDocumentContexts(input:{root:string;resources:Resource[];exampleResources?:readonly ExternalExampleResourcePacket[]},primary:Context,intent:'ordinary'|'planner'='planner'):readonly DocumentContext[] {
     const contexts=[primary];
     for(const root of [...primary.graph.specifications.keys()].sort()){
         if(root===input.root)continue;
-        contexts.push(createGraph({...input,root},intent));
+        contexts.push(createGraph({...input,root},intent,primary.exampleResources));
     }
-    if(!deferSpecialization)for(const [root,scopes]of migrationContextDifferences(contexts))for(const scope of scopes.values())
-        issue({...scope,decisionKey:root},'migration.documents.context','This shared source has different captured contexts; independent entry owners are required','implementation');
     return contexts;
 }
 
@@ -219,11 +226,17 @@ export type MigrationConnectionSubstitution=Readonly<{
     {kind:'security-flow';definition:MigrationSecurityDefinition}|
     {kind:'media-envelope';occurrence:MigrationMediaOccurrence}|
     {kind:'media-declaration';declaration:GraphScope;chain:readonly GraphScope[]}|
+    {kind:'named-multipart-application';effect:MigrationNewerOutputEffect}|
+    {kind:'server-route-application';application:MigrationServerRouteApplication}|
     {kind:'example-literal';chain:readonly GraphScope[];proof:MigrationMediaExamplesOutput['literalProofs'][number]}|
     {kind:'native-declaration';replacement:NonNullable<MigrationFlatNativeOutput['replacement']>|MigrationNativeMediaOutput['replacement']|MigrationFormDataOutput['replacement'];occurrence?:MigrationMediaOccurrence}|
     {kind:'parameter-serialization';fact:MigrationParameterOutput}|
     {kind:'parameter-application';fact:MigrationParameterOutput;occurrence?:MigrationMediaOccurrence}
 )>;
+export type MigrationConditionalComplementLocation=Readonly<{
+    proof:MigrationConditionalComplement;output:SourceLocation;complement:SourceLocation;
+}>;
+export type MigrationUnreachableTuple=Readonly<{fact:MigrationTuple;output:SourceLocation}>;
 export type MigrationInactiveContent=Readonly<{
     context:ReferenceGraph;application:GraphScope;scope:GraphScope;
     proof:MigrationContentOutput['unapplied'][number]['proof']|MigrationBinaryOutput['unapplied'][number]['proof'];
@@ -233,7 +246,7 @@ export type MigrationInactiveContent=Readonly<{
  * selects the original definition. Prove its relocated physical owner for
  * every source entry, including names that intentionally vary by entry. Before
  * a family conversion/omission, ownership separation also proves static edges. */
-export function proveMigrationConnections(source:ReferenceGraph,target:ReferenceGraph,mapped:(location:SourceLocation,scope:GraphScope|undefined)=>readonly SourceLocation[],issue:MigrationIssue,includeStatic=false,conversion?:Readonly<{family:string;kind:(reference:GraphReference)=>string;ignoredBodies?:readonly MigrationOperationBodyOutput['proof'][];inactiveEncodings?:readonly NonNullable<MigrationEncodingOutput['inactiveResponse']>[];substitutions?:readonly MigrationConnectionSubstitution[];inactiveContent?:readonly MigrationInactiveContent[]} >):void {
+export function proveMigrationConnections(source:ReferenceGraph,target:ReferenceGraph,mapped:(location:SourceLocation,scope:GraphScope|undefined)=>readonly SourceLocation[],issue:MigrationIssue,includeStatic=false,conversion?:Readonly<{family:string;kind:(reference:GraphReference)=>string;ignoredBodies?:readonly MigrationOperationBodyOutput['proof'][];inactiveEncodings?:readonly NonNullable<MigrationEncodingOutput['inactiveResponse']>[];substitutions?:readonly MigrationConnectionSubstitution[];inactiveContent?:readonly MigrationInactiveContent[];conditionalComplements?:readonly MigrationConditionalComplementLocation[];unreachableTuples?:readonly MigrationUnreachableTuple[];schemaReferenceBindings?:(reference:GraphReference)=>readonly MigrationSchemaReferenceBinding[]} >):void {
     let work=0;
     const inspect=()=>{if(++work>2000000)throw new SourceError('limit.migration.owners','Connection ownership proof exceeds 2000000 captured states');};
     const identity=(field:SourceLocation,kind:string,connection:string|undefined)=>JSON.stringify([
@@ -298,6 +311,26 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
         return selected.every(substitution=>{
             inspect();
             if(!substitution.outputs.length||new Set(substitution.outputs.map(at=>JSON.stringify([at.resource,at.pointer]))).size!==substitution.outputs.length)return false;
+            if(substitution.kind==='server-route-application'){
+                const {application}=substitution,{scope,chain,routes}=application,index=chain.indexOf(owner);
+                if(conversion!.family!=='2.0'||reference.kind!=='path-item'||application.context!==source||
+                    scope.resource!==source.root||scope.kind!=='path-item'||!scope.pointer.startsWith('/paths/')||
+                    source.scopeAs(scope.resource,scope.pointer,'path-item')!==scope||!source.isEntryUse(scope)||
+                    chain[0]!==scope||index<0||chain[index+1]!==captured||!capturedChain(chain,'path-item')||!routes.length||
+                    substitution.outputs.length!==new Set(routes.map(route=>route.path)).size)return false;
+                const view=source.pathItem(scope);
+                return routes.every(route=>{
+                    inspect();const operation=route.operation,field=view.fields.get(operation.method),
+                        original=source.scopeAs(operation.source.resource,operation.source.pointer,'operation'),
+                        output=substitution.outputs.find(at=>at.resource===target.root&&at.pointer==='/paths/'+escape(route.path)),
+                        item=output&&target.scopeAs(output.resource,output.pointer,'path-item');
+                    if(route.context!==source||operation.pathItem.resource!==scope.resource||operation.pathItem.pointer!==scope.pointer||
+                        !original||field?.resource!==original.resource||field.pointer!==original.pointer||
+                        item?.family!=='2.0'||!target.isEntryUse(item))return false;
+                    const delivered=target.pathItem(item).fields.get(operation.method);
+                    return delivered!==undefined&&mapped(original,original).some(at=>at.resource===delivered.resource&&at.pointer===delivered.pointer);
+                });
+            }
             if(substitution.kind==='example-literal'){
                 const {chain,proof}=substitution,index=chain.indexOf(owner);
                 if(conversion!.family!=='2.0'||reference.kind!=='example'||index<0||chain[index+1]!==captured||
@@ -313,6 +346,54 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
                     const scope=schema??response;
                     return scope?.family==='2.0'&&target.isEntryUse(scope)&&target.docs.get(at.resource)?.dataNode(at.pointer)!==undefined;
                 });
+            }
+            if(substitution.kind==='named-multipart-application'){
+                const {effect}=substitution,proof=effect.named,certificate=proof?.certificate,occurrence=effect.occurrence;
+                if(!proof||!certificate||!proof.equivalent||!occurrence||effect.context!==source||reference.kind!=='schema'||!captured||
+                    !['3.0','3.1'].includes(conversion!.family)||proof.qualifiedTarget!==conversion!.family||
+                    effect.scope!==occurrence.definition||effect.scope.family!=='3.2'||
+                    source.scopeAs(effect.scope.resource,effect.scope.pointer,'media')!==effect.scope||
+                    occurrence.entry!==source.root||source.scopeAs(occurrence.use.resource,occurrence.use.pointer,'media')!==occurrence.use||
+                    !source.isEntryUse(occurrence.use)||occurrence.context.kind!=='request-body'||
+                    source.scopeAs(occurrence.context.resource,occurrence.context.pointer,'request-body')!==occurrence.context||
+                    occurrence.use.resource!==occurrence.context.resource||occurrence.use.pointer!==occurrence.context.pointer+'/content/'+escape(occurrence.mediaType)||
+                    occurrence.chain[0]!==occurrence.use||occurrence.chain.at(-1)!==effect.scope||!capturedChain(occurrence.chain,'media')||
+                    !effect.fields.has('schema')||effect.omitted.has('schema')||substitution.outputs.length!==1)return false;
+                const schema=source.scopeAs(effect.scope.resource,effect.scope.pointer+'/schema','schema'),
+                    item=source.scopeAs(effect.scope.resource,effect.scope.pointer+'/itemSchema','schema');
+                if(certificate.schema!==schema||certificate.item!==item||occurrence.schema!==schema||occurrence.itemSchema!==item)return false;
+                if(schema&&certificate.roots[0]!==schema)return false;
+                let application=owner===schema||owner===item;
+                const parents=source.schemaParentsOf(owner),admitted=new Set<GraphScope>(schema?[schema]:[]);
+                for(const root of certificate.roots){
+                    inspect();if(!admitted.has(root)||source.scopeAs(root.resource,root.pointer,'schema')!==root)return false;
+                    const edge=source.referenceAs(root.resource,root.pointer,'$ref','schema');
+                    if(edge?.resolution==='resolved'&&!edge.connection){
+                        const reached=source.scopeAs(edge.targetResource!,edge.targetPointer!,'schema');if(reached)admitted.add(reached);
+                    }
+                    const allOf=source.docs.get(root.resource)!.dataNode(root.pointer+'/allOf');
+                    if(allOf?.kind==='array')for(const index of allOf.children.keys()){
+                        inspect();const child=source.scopeAs(root.resource,root.pointer+'/allOf/'+index,'schema');
+                        if(child&&source.schemaParentsOf(child).includes(root))admitted.add(child);
+                    }
+                    if(root===owner){application=true;continue;}
+                    if(root.resource!==owner.resource||!owner.pointer.startsWith(root.pointer+'/')||!parents.includes(root))continue;
+                    const tail=owner.pointer.slice(root.pointer.length),document=source.docs.get(root.resource)!;
+                    if(tail==='/items'&&document.dataNode(root.pointer+'/items')!==undefined||
+                        /^\/prefixItems\/(?:0|[1-9][0-9]*)$/.test(tail)&&document.dataNode(root.pointer+'/prefixItems')?.kind==='array'&&
+                        document.dataNode(root.pointer+'/prefixItems')!.children.has(tail.slice('/prefixItems/'.length)))application=true;
+                }
+                if(!application)return false;
+                const at=substitution.outputs[0];if(!at.pointer.endsWith('/schema'))return false;
+                const parent=at.pointer.slice(0,-'/schema'.length);
+                if(!mapped(occurrence.use,occurrence.use).some(output=>output.resource===at.resource&&output.pointer===parent))return false;
+                const media=target.scopeAs(at.resource,parent,'media'),
+                    output=target.scopeAs(at.resource,at.pointer,'schema');
+                // This record binds the existing array-to-named certificate
+                // to its emitted Media Schema. Final positional/Named proofs
+                // still establish the complete language and wire mapping.
+                return media?.family===conversion!.family&&output?.family===conversion!.family&&
+                    target.isEntryUse(media)&&target.isEntryUse(output);
             }
             const native=substitution.kind==='native-declaration'?substitution.replacement:undefined;
             const kind=native?native.proof.kind==='flat-native-declaration'?native.application.kind:native.proof.kind==='native-response'?'response':'parameter':
@@ -385,6 +466,54 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
                 });
         });
     };
+    const replacedConditional=(reference:GraphReference,captured:GraphScope|undefined,targets:readonly SourceLocation[]):boolean=>{
+        if(conversion?.family!=='2.0'||reference.kind!=='schema'||reference.keyword!=='$ref'||reference.connection||!captured||!targets.length||
+            source.referenceAs(reference.resource,reference.pointer,'$ref','schema')!==reference)return false;
+        const owner=source.referenceOwner(reference);
+        return (conversion.conditionalComplements??[]).some(({proof,output,complement})=>{
+            inspect();const {application,plan,predicateScopes}=proof;
+            if(proof.context!==source||!owner||application.kind!=='schema'||
+                source.scopeAs(application.resource,application.pointer,'schema')!==application||!source.isEntryUse(application)||
+                owner.resource!==application.resource||owner.pointer!==application.pointer+'/if'||
+                predicateScopes.length<2||predicateScopes.length>129||predicateScopes[0]!==owner||predicateScopes[1]!==captured||
+                plan.predicateScopes!==predicateScopes||plan.selected!=='else'||!plan.complement||!plan.exactComplement||
+                plan.assertCondition||plan.projected||plan.erase||
+                !predicateScopes.every(scope=>source.scopeAs(scope.resource,scope.pointer,'schema')===scope)||
+                proof.complement.kind!=='mapping'||proof.complement.application)return false;
+            // The original application and complement must be actual active
+            // Schema occurrences in this output. A complete original target
+            // remains required above; no missing target is certified here.
+            const root=target.scopeAs(output.resource,output.pointer,'schema'),replacement=target.scopeAs(complement.resource,complement.pointer,'schema');
+            if(root?.family!=='2.0'||replacement?.family!=='2.0'||!target.isEntryUse(root)||!target.isEntryUse(replacement)||
+                complement.resource!==output.resource||!complement.pointer.startsWith(output.pointer+'/allOf/')||
+                !/^\/allOf\/(?:0|[1-9][0-9]*)$/.test(complement.pointer.slice(output.pointer.length))||
+                !mapped(application,application).some(at=>at.resource===output.resource&&at.pointer===output.pointer))return false;
+            const doc=target.docs.get(complement.resource)!,node=doc.dataNode(complement.pointer);
+            return node?.children.size===proof.complement.fields.size&&[...proof.complement.fields].every(([name,member])=>{
+                inspect();return member.kind==='value'&&doc.dataNode(complement.pointer+'/'+escape(name))!==undefined&&
+                    doc.dataJson(complement.pointer+'/'+escape(name))===migrationValueJson(member.value);
+            });
+        });
+    };
+    const unreachableTuple=(reference:GraphReference,targets:readonly SourceLocation[]):boolean=>{
+        if(conversion?.family!=='2.0'||reference.kind!=='schema'||reference.keyword!=='$ref'||reference.connection||!targets.length||
+            source.referenceAs(reference.resource,reference.pointer,'$ref','schema')!==reference)return false;
+        const owner=source.referenceOwner(reference);
+        return (conversion.unreachableTuples??[]).some(({fact,output})=>{
+            inspect();const scope=fact.scope;
+            if(fact.context!==source||fact.target!=='2.0'||fact.provedMaximum!==0||!fact.uniform||fact.uniform.selected||
+                source.scopeAs(scope.resource,scope.pointer,'schema')!==scope||!source.isEntryUse(scope)||
+                !owner||owner.resource!==scope.resource||source.scopeAs(owner.resource,owner.pointer,'schema')!==owner||
+                !(fact.prefixes.some((child,index)=>child===owner&&owner.pointer===scope.pointer+'/'+fact.keyword+'/'+index)||
+                    fact.tail.scope===owner&&['items','additionalItems','unevaluatedItems'].some(field=>owner.pointer===scope.pointer+'/'+field))||
+                !mapped(scope,scope).some(at=>at.resource===output.resource&&at.pointer===output.pointer))return false;
+            const delivered=target.scopeAs(output.resource,output.pointer,'schema'),doc=target.docs.get(output.resource);
+            // The existing tuple bound proves that no item application runs.
+            // Require the same bound on the actual delivered neutral program.
+            return delivered?.family==='2.0'&&target.isEntryUse(delivered)&&doc?.dataNode(output.pointer+'/maxItems')!==undefined&&
+                compare(decimal(doc.dataJson(output.pointer+'/maxItems')),decimal('0'))===0;
+        });
+    };
     for(const reference of source.entryReferences()){
         inspect();
         if((!reference.connection&&reference.keyword!=='$dynamicRef'&&!(includeStatic&&reference.keyword==='$ref'))||reference.resolution!=='resolved')continue;
@@ -409,13 +538,28 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
         // The accepted omission retires only this original native application.
         // An independently delivered field still proves its actual endpoint.
         if(!fields.length&&ignoredScopes.has(source.referenceOwner(reference)!))continue;
+        const owner=source.referenceOwner(reference);
+        if(!fields.length&&conversion?.family==='2.0'&&reference.keyword==='$ref'&&!reference.connection&&
+            reference.kind==='header'&&owner?.kind==='header'&&inactiveMigrationHeader(source,owner))continue;
         if(reference.keyword==='$ref'&&!reference.connection&&inactiveContent.has(source.referenceOwner(reference)!)&&
             !originalFields.some(at=>target.docs.get(at.resource)?.dataNode(at.pointer)))continue;
         if(!originalFields.some(at=>target.docs.get(at.resource)?.dataNode(at.pointer))&&substituted(reference,captured))continue;
+        if(!originalFields.some(at=>target.docs.get(at.resource)?.dataNode(at.pointer))&&replacedConditional(reference,captured,targets))continue;
+        if(!originalFields.some(at=>target.docs.get(at.resource)?.dataNode(at.pointer))&&unreachableTuple(reference,targets))continue;
+        const intended=reference.kind==='schema'&&reference.keyword==='$ref'&&!reference.connection?
+            conversion?.schemaReferenceBindings?.(reference)??[]:[];
         if(!fields.length||fields.some(field=>{
             const connection=connectionAt(field);
             if(!connection||connection.resolution!=='resolved')return true;
             const actual=canonical({resource:connection.targetResource!,pointer:connection.targetPointer!});
+            const qualified=intended.filter(binding=>binding.field.resource===field.resource&&binding.field.pointer===field.pointer);
+            // A qualified field has one actual selected application target;
+            // a different field's partial program is not an alternative.
+            if(qualified.length){
+                const scope=target.scopeAs(actual.resource,actual.pointer,'schema');
+                return !scope||!target.isEntryUse(scope)||scope.family!==conversion!.family||
+                    qualified.some(binding=>binding.target.resource!==actual.resource||binding.target.pointer!==actual.pointer);
+            }
             return !targets.some(target=>target.resource===actual.resource&&target.pointer===actual.pointer);
         }))issue({...field,original:field},'migration.invariant.connection','The migrated entry does not retain this reference or implicit name\'s captured target','implementation');
         if(!reference.connection&&reference.keyword==='$dynamicRef')for(const field of fields){

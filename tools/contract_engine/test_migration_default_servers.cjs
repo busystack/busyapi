@@ -134,7 +134,7 @@ test(`B05-R3a ${version} ${format} splits methods with opaque segments, inherite
  const cold={root:result.outputRoot,snapshot:'r3a-cold',resources:result.outputs.map(output=>({id:output.id,text:output.text,generation:0}))};
  assert.equal(analyse(cold).complete,true,JSON.stringify(analyse(cold).findings));
  const sourceGraph=createGraph(input).graph,graph=createGraph(cold).graph;
- assert.deepEqual(migrationRequestSignatures(sourceGraph,resources),migrationRequestSignatures(graph,cold.resources));
+ assert.deepEqual(migrationRequestSignatures(createGraph(input)),migrationRequestSignatures(createGraph(cold)));
  assert.deepEqual(graph.operations().map(operation=>[operation.method,operation.path]).sort(),[
   ['get','/one%2Fv/items/{id}'],['get','/root/inherited'],['post','/two/items/{id}']].sort());
  for(const operation of graph.operations()){

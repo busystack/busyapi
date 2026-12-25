@@ -1,6 +1,6 @@
 
 import { escape, SourceDocument, SourceError, RawJsonValue } from './document';
-import type { ExternalExampleResourcePacket } from './external_examples';
+import type { CapturedExampleResources } from './external_examples';
 import { type GraphScope, type ReferenceGraph } from './reference_graph';
 import { ParameterSemantics, parameterStyle, type ParameterOccurrence } from './parameter_semantics';
 import { migrationOperationUses, type MigrationOperationUse } from './migration_operation_contexts';
@@ -100,16 +100,16 @@ const emptyTextDomain=(owner:Declaration,values:Domain)=>plainQueryMedia(owner)&
 
 /** Enumeration is an exhaustive superset. The original exact evaluator, under
  * the captured request dialect, filters it. Exhaustion abandons the proof. */
-async function domain(graph:ReferenceGraph,owner:Declaration,examples:readonly ExternalExampleResourcePacket[],budget:ParameterProofBudget):Promise<Domain|undefined> {
+async function domain(graph:ReferenceGraph,owner:Declaration,examples:CapturedExampleResources,budget:ParameterProofBudget):Promise<Domain|undefined> {
  if(!owner.schema)return;
  const candidates=budget.candidates(graph,owner.schema);if(!candidates)return;
- const resources=graphInput(graph).resources;
- budget.admit(candidates.length,(resources.reduce((size,item)=>size+item.text.length,0)+examples.reduce((size,item)=>size+(item.state==='available'?item.byteLength:0),0))*Math.ceil(candidates.length/4));
+ const resources=graphInput(graph).resources,captured={graph,docs:graph.docs,family:graph.specifications.get(graph.root)!.family,exampleResources:examples};
+ budget.admit(candidates.length,(resources.reduce((size,item)=>size+item.text.length,0)+examples.byteLength)*Math.ceil(candidates.length/4));
  const accepted:string[]=[];
  for(let offset=0;offset<candidates.length;offset+=4){
-  const batch=candidates.slice(offset,offset+4),result=await evaluateSchemas({...graphInput(graph),exampleResources:examples,
+  const batch=candidates.slice(offset,offset+4),result=await evaluateSchemas({...graphInput(graph),
    snapshot:'migration-parameter-domain:'+offset,runtimeInstances:batch.map(text=>({subject:'request-parameter',location:'finite-domain',text,
-    schema:{resource:owner.schema!.resource,pointer:owner.schema!.pointer}}))});
+    schema:{resource:owner.schema!.resource,pointer:owner.schema!.pointer}}))},undefined,captured);
   if(!result.complete||result.runtimeEvaluations.length!==batch.length||result.runtimeEvaluations.some(value=>!value.complete)||result.findings.some(value=>value.severity==='error'))return;
   for(const [index,text]of batch.entries())if(result.runtimeEvaluations[index].valid)accepted.push(text);
  }
@@ -236,20 +236,21 @@ export function migrationFormExampleWire(graph:ReferenceGraph,at:GraphScope,medi
 /** Example inversion shares native parameter attribution and exact evaluation.
  * Ambiguous valid interpretations never establish a migration certificate. */
 export async function decodeMigrationParameterExample(graph:ReferenceGraph,at:GraphScope,text:string,
- examples:readonly ExternalExampleResourcePacket[]=[]):Promise<string|undefined> {
+ examples:CapturedExampleResources):Promise<string|undefined> {
  const owner=declaration(graph,at);if(!owner?.schema)return;
+ const captured={graph,docs:graph.docs,family:graph.specifications.get(graph.root)!.family,exampleResources:examples};
  if(owner.value.in==='querystring'){
   if(owner.wholeForm)return decodeMigrationRawQuery(graph,at,text,examples);
   if(text!==''||!plainQueryMedia(owner))return;
   const decoded=decodeRuntimeMedia(text,'file:///migration-empty-text.json',owner.media).document.dataJson('');
-  const checked=await evaluateSchemas({...graphInput(graph),exampleResources:examples,snapshot:'migration-empty-text',
-   runtimeInstances:[{subject:'request-parameter',location:'empty-text',text:decoded,schema:owner.schema}]});
+  const checked=await evaluateSchemas({...graphInput(graph),snapshot:'migration-empty-text',
+   runtimeInstances:[{subject:'request-parameter',location:'empty-text',text:decoded,schema:owner.schema}]},undefined,captured);
   return checked.complete&&checked.runtimeEvaluations.length===1&&checked.runtimeEvaluations[0].complete&&checked.runtimeEvaluations[0].valid?decoded:undefined;
  }
  const accepted=new Map<string,string>();
  const evaluate=parameterSerializationEvaluator(graph,async instances=>{
   const grouped=instances.map(instance=>[instance.text,...instance.alternatives??[]].map(text=>({...instance,text,alternatives:undefined}))),candidates=grouped.flat();
-  const checked=await evaluateSchemas({...graphInput(graph),exampleResources:examples,snapshot:'migration-example-inverse',runtimeInstances:candidates});
+  const checked=await evaluateSchemas({...graphInput(graph),snapshot:'migration-example-inverse',runtimeInstances:candidates},undefined,captured);
   for(const [index,result]of checked.runtimeEvaluations.entries())if(result.complete&&result.valid){
    const candidate=candidates[index];
    const raw=candidate.mediaType?decodeRuntimeMedia(candidate.text,'file:///migration-example-inverse.json',candidate.mediaType,candidate.mediaBase64).document.dataJson(''):candidate.text;
@@ -291,14 +292,14 @@ function equalWire(before:Declaration,after:Declaration,values:Domain):boolean {
  * evaluator for every emitted representation. Component equality above covers
  * member permutations and numeric spellings; this check also retains runtime
  * field attribution, media decoding and the original request schema owner. */
-async function wireLanguage(graph:ReferenceGraph,owner:Declaration,values:Domain,examples:readonly ExternalExampleResourcePacket[],budget:ParameterProofBudget):Promise<boolean> {
+async function wireLanguage(graph:ReferenceGraph,owner:Declaration,values:Domain,examples:CapturedExampleResources,budget:ParameterProofBudget):Promise<boolean> {
  const texts=values.map(raw=>wire(owner,raw)?.text);if(texts.some(text=>text===undefined))return false;
- const emitted=[...new Set(texts.filter(text=>text!==''))] as string[],resources=graphInput(graph).resources;
- budget.admit(emitted.length,(resources.reduce((size,item)=>size+item.text.length,0)+examples.reduce((size,item)=>size+(item.state==='available'?item.byteLength:0),0))*Math.ceil(emitted.length/4));
+ const emitted=[...new Set(texts.filter(text=>text!==''))] as string[],resources=graphInput(graph).resources,captured={graph,docs:graph.docs,family:graph.specifications.get(graph.root)!.family,exampleResources:examples};
+ budget.admit(emitted.length,(resources.reduce((size,item)=>size+item.text.length,0)+examples.byteLength)*Math.ceil(emitted.length/4));
  for(let offset=0;offset<emitted.length;offset+=4){
-  const batch=emitted.slice(offset,offset+4),result=await evaluateSchemas({...graphInput(graph),exampleResources:examples,
+  const batch=emitted.slice(offset,offset+4),result=await evaluateSchemas({...graphInput(graph),
    snapshot:'migration-parameter-wire:'+offset,runtimeInstances:batch.map(text=>({subject:'request-parameter',location:'finite-wire',text,
-    parameter:{resource:owner.scope.resource,pointer:owner.scope.pointer}}))});
+    parameter:{resource:owner.scope.resource,pointer:owner.scope.pointer}}))},undefined,captured);
   if(!result.complete||result.runtimeEvaluations.length!==batch.length||result.runtimeEvaluations.some(value=>!value.complete||!value.valid)||
    result.findings.some(value=>value.severity==='error'))return false;
  }
@@ -312,7 +313,7 @@ type RepeatedField=Readonly<{name:string;schema:GraphScope;values:Domain;require
  * conditions and property counts into the projected enum. The original
  * schema remains a typed allocator owner, including independent references. */
 async function repeatedField(graph:ReferenceGraph,owner:Declaration,values:Domain,
- examples:readonly ExternalExampleResourcePacket[],budget:ParameterProofBudget):Promise<RepeatedField|undefined> {
+ examples:CapturedExampleResources,budget:ParameterProofBudget):Promise<RepeatedField|undefined> {
  if(!owner.wholeForm||!owner.schema||!values.length)return;
  const parts=new MigrationSchemaProofs(graph).conjuncts(owner.schema),fields=new Map<string,GraphScope>();
  for(const part of parts){
@@ -475,7 +476,7 @@ export type MigrationRawQuery=Readonly<{data:string;selections:readonly Readonly
  * Noncanonical escapes, interleaved repeated fields, missing '=' and empty
  * separators consequently cannot acquire an accidental normalization proof. */
 export async function decodeMigrationRawQuery(source:ReferenceGraph,before:SourceLocation,text:string,
- examples:readonly ExternalExampleResourcePacket[]=[]):Promise<string|undefined> {
+ examples:CapturedExampleResources):Promise<string|undefined> {
  const first=declaration(source,before);
  if(!first?.wholeForm||!first.mediaOwner||!first.schema||
   /[^\x21-\x7e]|#|%(?![\da-f]{2})/iu.test(text))return;
@@ -485,15 +486,15 @@ export async function decodeMigrationRawQuery(source:ReferenceGraph,before:Sourc
   const doc=decoded.document,names=[...new Set(decoded.fieldOrder)];
   if(names.length!==doc.dataNode('')!.children.size||names.some(name=>!doc.dataNode('/'+escape(name))))return;
   const raw='{'+names.map(name=>JSON.stringify(name)+':'+doc.dataJson('/'+escape(name))).join(',')+'}';
-  const checked=await evaluateSchemas({...graphInput(source),exampleResources:examples,
-   snapshot:'migration-raw-query',runtimeInstances:[{subject:'request-parameter',location:'saved-query',text:raw,schema:first.schema}]});
+  const checked=await evaluateSchemas({...graphInput(source),
+   snapshot:'migration-raw-query',runtimeInstances:[{subject:'request-parameter',location:'saved-query',text:raw,schema:first.schema}]},undefined,{graph:source,docs:source.docs,family:source.specifications.get(source.root)!.family,exampleResources:examples});
   if(!checked.complete||checked.runtimeEvaluations.length!==1||!checked.runtimeEvaluations[0].complete||!checked.runtimeEvaluations[0].valid||checked.findings.some(note=>note.severity==='error'))return;
   return raw;
  }catch(error){if(error instanceof SourceError||error instanceof URIError)return;throw error;}
 }
 
 export async function projectMigrationRawQuery(source:ReferenceGraph,before:SourceLocation,target:ReferenceGraph,
- after:readonly SourceLocation[],text:string,examples:readonly ExternalExampleResourcePacket[]=[]):Promise<MigrationRawQuery|undefined> {
+ after:readonly SourceLocation[],text:string,examples:CapturedExampleResources):Promise<MigrationRawQuery|undefined> {
  const raw=await decodeMigrationRawQuery(source,before,text,examples),last=after.map(at=>declaration(target,at));
  if(raw===undefined||!last.length||!last.every((owner):owner is Declaration=>!!owner))return;
  const doc=new SourceDocument(raw,'file:///migration-decoded-query.json',true,'json'),names=[...doc.dataNode('')!.children.keys()];
@@ -530,7 +531,7 @@ export function sameMigrationParameterValue(source:ReferenceGraph,before:SourceL
 }
 
 async function parameterExamples(graph:ReferenceGraph,before:Declaration,after:readonly Declaration[],values:Domain,
- examples:readonly ExternalExampleResourcePacket[],fields?:readonly string[],singleton=false,emptyText=false):Promise<ParameterExampleProjection> {
+ examples:CapturedExampleResources,fields?:readonly string[],singleton=false,emptyText=false):Promise<ParameterExampleProjection> {
  const permitted=new Set(values.map(exactIdentity));
  return migrationParameterExampleProjection(graph,{parameter:before.scope,schema:before.schema!,media:before.mediaOwner,mediaType:before.media},{
   decode:text=>decodeMigrationParameterExample(graph,before.scope,text,examples),
@@ -593,7 +594,7 @@ export type MigrationParameterOutputPlan=Readonly<{
  * target members. All enums remain exact JSON tokens; captured Schema and
  * Example owners are never replaced with parsed output or working locations. */
 async function parameterOutput(graph:ReferenceGraph,scope:GraphScope,target:string,issue:MigrationIssue,
- examples:readonly ExternalExampleResourcePacket[],budget:ParameterProofBudget):Promise<MigrationParameterOutput|undefined> {
+ examples:CapturedExampleResources,budget:ParameterProofBudget):Promise<MigrationParameterOutput|undefined> {
  const authored=graph.docs.get(scope.resource)!.dataNode(scope.pointer)!.value;
  const reserved=target==='2.0'&&authored?.in==='query'&&authored.allowReserved===true&&!authored.content&&typeof authored.$ref!=='string';
  if(!reserved&&(scope.family!=='3.2'||typeof authored?.$ref==='string'||authored?.in!=='querystring'&&!(authored?.in==='cookie'&&authored?.style==='cookie')))return;
@@ -758,7 +759,7 @@ async function parameterOutput(graph:ReferenceGraph,scope:GraphScope,target:stri
  * uses. Entry contexts never pool their independently inherited Parameter
  * meanings, and collisions are judged from complete intended member names. */
 export async function planMigrationParameterOutput(originalGraphs:readonly ReferenceGraph[],target:string,issue:MigrationIssue,
- examples:readonly ExternalExampleResourcePacket[]=[]):Promise<MigrationParameterOutputPlan> {
+ examples:CapturedExampleResources):Promise<MigrationParameterOutputPlan> {
  const definitions:MigrationParameterOutput[]=[],operations:MigrationParameterOutputPlan['operations'][number][]=[],budget=new ParameterProofBudget();
  if(target==='3.2')return Object.freeze({definitions:Object.freeze(definitions),operations:Object.freeze(operations)});
  const byContext=new Map<ReferenceGraph,Map<string,MigrationParameterOutput>>();let work=0;
@@ -922,7 +923,7 @@ export function compileMigrationParameterMembers(fact:MigrationParameterOutput,t
  * independently referenced owners as well as effective operation parameters. */
 export async function proveMigrationParameterSerialization(source:ReferenceGraph,target:ReferenceGraph,
  mapped:(at:SourceLocation,scope:GraphScope)=>readonly SourceLocation[],issue:MigrationIssue,
- examples:readonly ExternalExampleResourcePacket[]=[],targetExamples:readonly ExternalExampleResourcePacket[]=examples):Promise<Readonly<{before:ParameterWireProfiles;after:ParameterWireProfiles;changes:readonly MigrationParameterChange[]}>> {
+ examples:CapturedExampleResources,targetExamples:CapturedExampleResources):Promise<Readonly<{before:ParameterWireProfiles;after:ParameterWireProfiles;changes:readonly MigrationParameterChange[]}>> {
  const beforeProfiles=new Map<string,string>(),afterProfiles=new Map<string,string>(),budget=new ParameterProofBudget(),changes:MigrationParameterChange[]=[],targetProofs=new MigrationSchemaProofs(target);
  for(const scope of source.entryScopes()){
   if(scope.kind!=='parameter')continue;

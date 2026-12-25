@@ -35,9 +35,15 @@ function fixture(version,format,policy,targetVersion,external=false){
 function delivered(review){return {root:review.outputRoot,snapshot:'cold:'+review.identity,
     resources:review.outputs.map(output=>({id:output.id,text:output.text,generation:0}))};}
 function concrete(graph,resource,pointer){
- const seen=new Set();
- while(true){const edge=graph.referenceAs(resource,pointer,'$ref','schema');if(!edge)return {doc:graph.docs.get(resource),pointer};
-  assert.equal(edge.resolution,'resolved');assert(!seen.has(resource+'#'+pointer));seen.add(resource+'#'+pointer);resource=edge.targetResource;pointer=edge.targetPointer;
+ const seen=new Set(),metadata=['title','description','default','example','examples','externalDocs','xml','readOnly','writeOnly','deprecated'];
+ while(true){
+  const identity=JSON.stringify([resource,pointer]);assert(!seen.has(identity),'A Schema forwarder must not form a reference-only cycle');seen.add(identity);
+  assert(graph.scopeAs(resource,pointer,'schema'),'The independent named member and every forwarder retain an actual Schema role');
+  const edge=graph.referenceAs(resource,pointer,'$ref','schema');
+  if(edge){assert.equal(edge.resolution,'resolved');resource=edge.targetResource;pointer=edge.targetPointer;continue;}
+  const doc=graph.docs.get(resource),value=doc.dataNode(pointer).value;
+  if(Array.isArray(value?.allOf)&&value.allOf.length===1&&Object.keys(value).every(name=>name==='allOf'||metadata.includes(name)||name.startsWith('x-'))){pointer+='/allOf/0';continue;}
+  return {doc,pointer};
  }
 }
 async function outcomes(input,policy){
@@ -68,10 +74,9 @@ test(`${version} ${format} additionalProperties ${policy} retains field and stan
     assert.equal(checked.status,'complete',JSON.stringify(checked.findings));
     assert.deepEqual(await outcomes(output,policy),before);
     const {graph}=createGraph(output),prefix=targetVersion==='2.0'?'/definitions':'/components/schemas';
-    const detached=graph.referenceAs(output.root,prefix+'/Detached','$ref','schema');
-    assert.equal(detached.resolution,'resolved');
-    assert(detached.targetResource!==output.root||detached.targetPointer!==prefix+'/'+input.reserved,'An existing numeric definition must retain its independent owner');
-    assert.equal(graph.docs.get(detached.targetResource).dataNode(detached.targetPointer).kind,'object');
+    const detached=concrete(graph,output.root,prefix+'/Detached');
+    assert(detached.doc.id!==output.root||detached.pointer!==prefix+'/'+input.reserved,'An existing numeric definition must retain its independent owner');
+    assert.equal(detached.doc.dataNode(detached.pointer).kind,'object');
     const doc=graph.docs.get(output.root);
     const model=concrete(graph,output.root,prefix+'/Model');
     assert.equal(model.doc.dataNode(model.pointer+'/additionalProperties').value,policy);
@@ -94,11 +99,10 @@ test(`${format} a referenced external boolean field has a target-owned definitio
     assert.equal(review.complete,true,JSON.stringify(review.problems));
     const output=delivered(review);assert.deepEqual(await outcomes(output,policy),before);
     const {graph}=createGraph(output),prefix=targetVersion==='2.0'?'/definitions':'/components/schemas';
-    const model=graph.referenceAs(output.root,prefix+'/Model','$ref','schema');assert.equal(model.resolution,'resolved');
-    const selected=concrete(graph,model.targetResource,model.targetPointer);
+    const selected=concrete(graph,output.root,prefix+'/Model');
     assert.equal(selected.doc.dataNode(selected.pointer+'/additionalProperties').value,policy);
-    const detached=graph.referenceAs(output.root,prefix+'/Detached','$ref','schema');
-    assert.equal(detached.resolution,'resolved');assert(detached.targetResource!==output.root||detached.targetPointer!==prefix+'/'+input.reserved);
+    const detached=concrete(graph,output.root,prefix+'/Detached');
+    assert(detached.doc.id!==output.root||detached.pointer!==prefix+'/'+input.reserved);
     if(format==='yaml'){
         const copy=review.changes.find(change=>change.resource===input.owner),doc=new SourceDocument(review.outputs.find(output=>output.id===copy.destination).text,copy.destination);
         assert.equal(doc.dataJson('/x-literal'),new SourceDocument(original[1],input.owner).dataJson('/x-literal'));

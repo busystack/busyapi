@@ -7,7 +7,7 @@ import {evaluateSchemas} from './schema_evaluation';
 import {NamedMultipartEquivalence,namedMultipartFields,projectNamedMultipartValue} from './migration_named_multipart';
 import {migrationConfiguredOperations,type MigrationConfigurationProjection,type MigrationServerSelectionContext} from './migration_server_configuration';
 import type {MigrationIssue} from './migration_schema';
-import type {ExternalExampleResourcePacket} from './external_examples';
+import type {CapturedExampleResources} from './external_examples';
 
 type SavedMultipartInstance=Readonly<{subject:'request-body';location:string;text:string;schema:SourceLocation}>;
 const instance=(text:string,schema:SourceLocation,location='saved-multipart'):SavedMultipartInstance=>({subject:'request-body',location,text,schema});
@@ -17,7 +17,7 @@ const instance=(text:string,schema:SourceLocation,location='saved-multipart'):Sa
  * authentication, Servers and environments retain their original exact data.
  * Ambiguous inverses or unavailable file bytes remain explicit blockers. */
 export async function projectMigrationMultipartConfiguration(entries:readonly MigrationServerSelectionContext[],configuration:SourceDocument|undefined,
- issue:MigrationIssue,examples:readonly ExternalExampleResourcePacket[]=[]):Promise<MigrationConfigurationProjection[]> {
+ issue:MigrationIssue,examples:CapturedExampleResources,targetExamples:CapturedExampleResources):Promise<MigrationConfigurationProjection[]> {
  if(!configuration)return [];
  const result:MigrationConfigurationProjection[]=[];let workBytes=0;
  for(const test of configuration.dataNode('/tests')?.children.values()??[]){
@@ -66,7 +66,7 @@ export async function projectMigrationMultipartConfiguration(entries:readonly Mi
     workBytes+=[...graph.docs.values()].reduce((bytes,doc)=>bytes+doc.text.length,0)+instances.reduce((bytes,value)=>bytes+value.text.length,0);
     if(workBytes>128*1024*1024)throw new SourceError('limit.migration.positional-encoding','Saved multipart inverse evaluation exceeds its 128 MiB captured-source work budget');
     const checked=await evaluateSchemas({...graphInput(graph),snapshot:'migration-multipart-saved-proof',
-     exampleResources:examples,runtimeInstances:instances});
+     runtimeInstances:instances},undefined,{graph,docs:graph.docs,family:graph.specifications.get(graph.root)!.family,exampleResources:graph===entry.source?examples:targetExamples});
     return checked.complete&&checked.runtimeEvaluations.length===instances.length&&checked.runtimeEvaluations.every(value=>value.complete&&value.valid===true);
    };
    const sourceInstances=[...(c.schema?[instance(original,c.schema)]:[]),

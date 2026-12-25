@@ -3,13 +3,13 @@ import {ParameterSemantics} from './parameter_semantics';
 import type {MigrationIssue} from './migration_schema';
 import {migrationConfiguredOperations,type MigrationConfigurationProjection,type MigrationServerSelectionContext} from './migration_server_configuration';
 import {projectMigrationRawQuery,sameMigrationParameterValue,sameMigrationQueryFields} from './migration_parameter_serialization';
-import type {ExternalExampleResourcePacket} from './external_examples';
+import type {CapturedExampleResources} from './external_examples';
 
 /** Location moves and certified field extraction preserve exact values,
  * field order, unrelated selections and environment bindings remain captured.
  * The final parameter invariant has already proved the complete owner codec. */
 export async function projectMigrationParameterConfiguration(entries:readonly MigrationServerSelectionContext[],configuration:SourceDocument|undefined,
- issue:MigrationIssue,examples:readonly ExternalExampleResourcePacket[]=[]):Promise<MigrationConfigurationProjection[]> {
+ issue:MigrationIssue,examples:CapturedExampleResources):Promise<MigrationConfigurationProjection[]> {
  if(!configuration)return [];
  const result:MigrationConfigurationProjection[]=[];
  for(const test of configuration.dataNode('/tests')?.children.values()??[]){

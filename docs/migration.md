@@ -208,6 +208,10 @@ level; fragments can remain under `resources/`. Each API can therefore open
 within its normal containing-directory access boundary. The output project
 registers all captured complete descriptions; unrelated project roots outside
 the captured graph are not migrated.
+A complete description with an inactive reusable Path Item catalog cannot be
+converted to Swagger merely because another captured API uses that catalog.
+Each published entry must retain its own native meaning. Unversioned dependency
+fragments keep their data and acquire semantic roles from their actual consumers.
 Comments and organization are retained where the mappings permit; restructuring
 is visible in the review. Explicit schema/document identities can still require
 their captured mappings.

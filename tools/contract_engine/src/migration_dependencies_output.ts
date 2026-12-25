@@ -82,8 +82,8 @@ export function compileMigrationGuardOutput(context:ReferenceGraph,projection:Gu
         }
         for(const reference of references){
             omitted.add(field(reference.field));
-            conjunctions.push(mapping([['$ref',migrationAddressOccurrence(reference.target.occurrence,
-                {document:original,pointer:reference.field,context,scope:plan.scope})]]));
+            conjunctions.push(mapping([['$ref',Object.freeze({...migrationAddressOccurrence(reference.target.occurrence,
+                {document:original,pointer:reference.field,context,scope:plan.scope}),application:Object.freeze({identity:'guard-reference',guard:plan})})]]));
             recipe.push(['reference',reference.field,reference.target.identity]);
         }
         for(const {application,parts}of applications){
@@ -94,9 +94,10 @@ export function compileMigrationGuardOutput(context:ReferenceGraph,projection:Gu
             recipe.push(['application',application.kind,parts.map(part=>part.identity),application.literal]);
         }
         const qualifier='guard:'+createHash('sha256').update(JSON.stringify([context.root,identity(plan.scope),target,[...omitted].sort(),recipe,plan.terminal])).digest('hex');
-        if(plan.terminal)return {occurrence:Object.freeze({...migrationGuardLiteral(plan.terminal,target),nativeKind:'schema'}),identity:qualifier};
+        if(plan.terminal)return {occurrence:Object.freeze({...migrationGuardLiteral(plan.terminal,target),nativeKind:'schema',
+            origin:{document:original,pointer:plan.scope.pointer,context,scope:plan.scope,complete:false},application:Object.freeze({identity:qualifier,guard:plan})}),identity:qualifier};
         if(conjunctions.length)fields.set('allOf',array(conjunctions));
-        return {occurrence:schema(context,plan.scope,Object.freeze({identity:qualifier,omitted:Object.freeze([...omitted]),fields})),identity:qualifier};
+        return {occurrence:schema(context,plan.scope,Object.freeze({identity:qualifier,guard:plan,omitted:Object.freeze([...omitted]),fields})),identity:qualifier};
     };
     return project(projection).occurrence;
 }

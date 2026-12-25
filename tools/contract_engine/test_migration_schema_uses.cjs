@@ -31,6 +31,20 @@ async function migrate(input){
  assert.deepEqual(input.resources.map(resource=>resource.text),before);
  return {review,output};
 }
+function terminalSchema(graph,resource,pointer){
+ const seen=new Set(),metadata=['title','description','default','example','examples','externalDocs','xml','readOnly','writeOnly','deprecated'];
+ while(true){
+  const identity=JSON.stringify([resource,pointer]);assert(!seen.has(identity),'A Schema forwarder must not form a reference-only cycle');seen.add(identity);
+  const scope=graph.scopeAs(resource,pointer,'schema');assert(scope,'The named member and every forwarder retain an actual Schema role');
+  const reference=graph.referenceAs(resource,pointer,'$ref','schema');
+  if(reference){assert.equal(reference.resolution,'resolved');resource=reference.targetResource;pointer=reference.targetPointer;continue;}
+  const value=graph.docs.get(resource).dataNode(pointer).value;
+  if(Array.isArray(value?.allOf)&&value.allOf.length===1&&Object.keys(value).every(name=>name==='allOf'||metadata.includes(name)||name.startsWith('x-'))){
+   pointer+='/allOf/0';continue;
+  }
+  return scope;
+ }
+}
 for(const format of ['yaml','json'])for(const keyword of ['dependentRequired','dependentSchemas'])
 test(`${format} ${keyword} dictionary and independent schema retain distinct consumers`,async()=>{
  const dictionary=keyword==='dependentRequired'?{required:['value']}:{not:{required:['value']}};
@@ -44,9 +58,8 @@ test(`${format} ${keyword} dictionary and independent schema retain distinct con
  for(const name of keyword==='dependentSchemas'?['Model','Dictionary','Child']:['Model','Dictionary'])
   assert.deepEqual(await outcomes(output,'/components/schemas/'+name,values),await outcomes(input,'/components/schemas/'+name,values),name);
  const {graph}=createGraph(output);
- const reference=graph.referenceAs(output.root,'/components/schemas/Dictionary','$ref','schema');
- assert.equal(reference.resolution,'resolved');
- assert(graph.scopeAs(reference.targetResource,reference.targetPointer,'schema'),'The independent dictionary resolves to a real Schema owner');
+ const dictionaryOwner=terminalSchema(graph,output.root,'/components/schemas/Dictionary');
+ assert(graph.isEntryUse(dictionaryOwner),'The independent dictionary retains a selected native Schema owner');
 });
 for(const format of ['yaml','json'])for(const version of ['3.1.2','3.2.1'])
 test(`${version} ${format} literal schema identity, exact data and Markdown retain separate ownership`,async()=>{
@@ -61,8 +74,8 @@ test(`${version} ${format} literal schema identity, exact data and Markdown reta
  assert.deepEqual(await outcomes(output,'/components/schemas/Value',['9007199254740992','9007199254740993','9007199254740994','null','false','{}']),
   await outcomes(input,'/components/schemas/Value',['9007199254740992','9007199254740993','9007199254740994','null','false','{}']));
  assert(review.presentationChanges.length>0);
- const reference=createGraph(output).graph.referenceAs(output.root,'/components/schemas/Value','$ref','schema');
- const definition=new SourceDocument(output.resources.find(resource=>resource.id===reference.targetResource).text,reference.targetResource).dataNode(reference.targetPointer).value;
+ const graph=createGraph(output).graph,owner=terminalSchema(graph,output.root,'/components/schemas/Value');
+ const definition=graph.docs.get(owner.resource).dataNode(owner.pointer).value;
  assert.equal(definition.exclusiveMinimum,true);
  const rendered=new Parser().parse(definition.description).firstChild.firstChild;
  assert.equal(rendered.type,'link');assert.equal(rendered.destination,'file:///approved/guide');assert.equal(rendered.firstChild.literal,'Guide');
@@ -125,15 +138,14 @@ test(`${version} ${format} ${identified?'identified':'inherited'} dynamic resour
  assert.deepEqual(strict,[false,false,false,true,false,true,false]);
  const {output}=await migrate(input);
  for(const name of ['Value','Strict'])assert.deepEqual(await outcomes(output,'/components/schemas/'+name,samples),await outcomes(input,'/components/schemas/'+name,samples),name);
- const doc=new SourceDocument(output.resources.find(resource=>resource.id===output.root).text,output.root);
- assert.equal(doc.dataJson('/components/schemas/Model/default'),original);
- const {graph}=createGraph(output),reference=graph.referenceAs(output.root,'/components/schemas/Value','$ref','schema');
- const target=graph.scopeAs(reference.targetResource,reference.targetPointer,'schema');
+ const {graph}=createGraph(output),model=terminalSchema(graph,output.root,'/components/schemas/Model');
+ assert.equal(graph.docs.get(model.resource).dataJson(model.pointer+'/default'),original);
+ const target=terminalSchema(graph,output.root,'/components/schemas/Value');
  assert.equal(target.base,'https://schemas.invalid/'+(identified?'node':'model'));
  const nested=graph.referenceAs(target.resource,target.pointer+'/properties/next','$dynamicRef','schema');
- assert(nested.dynamic);assert.equal(nested.value,target.base+'#node');
- assert.equal(graph.docs.get(output.root).dataNode('/components/schemas/Model/$id').value,'https://schemas.invalid/model');
- if(!identified)assert(reference.targetPointer.startsWith('/components/schemas/Model/$defs/'));
+ assert(nested.dynamic);assert.equal(nested.resolution,'resolved');assert.equal(nested.dynamic.anchor,'node');assert.equal(nested.targetUri,target.base);
+ assert.equal(terminalSchema(graph,output.root,'/components/schemas/Model').base,'https://schemas.invalid/model');
+ if(!identified){const owner=graph.scopeAs(target.resource,target.resourcePointer,'schema');assert(owner,'The inherited dynamic target belongs to a real Schema resource');assert.equal(owner.base,target.base);}
 });
 for(const format of ['yaml','json'])for(const targetVersion of ['3.1.2','3.0.4','2.0'])test(`${format} static anchors use the resource-preserving owner before conversion to ${targetVersion}`,async()=>{
  const input=capture(format,{
@@ -175,9 +187,8 @@ test('resource holders do not leak earlier generated definitions into another sc
  input.resources[0].text=JSON.stringify(document).replaceAll('"EXACT"','9007199254740993.00');
  input.targetVersion='3.1.2';
  const {output}=await migrate(input),{graph}=createGraph(output);
- const reference=graph.referenceAs(output.root,'/components/schemas/Metadata','$ref','schema');
- const copy=graph.docs.get(reference.targetResource);
- assert.equal(copy.dataJson(reference.targetPointer+'/schema'),'{"type":"string"}');
+ const metadata=terminalSchema(graph,output.root,'/components/schemas/Metadata'),copy=graph.docs.get(metadata.resource);
+ assert.equal(copy.dataJson(metadata.pointer+'/schema'),'{"type":"string"}');
  const root=graph.docs.get(output.root);
  assert.equal(root.dataJson('/x-data'),new SourceDocument(input.resources[0].text,input.root).dataJson('/x-data'));
  assert.deepEqual(await outcomes(output,'/components/schemas/Data',['9007199254740993','9007199254740992']),[true,false]);

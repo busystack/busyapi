@@ -2,13 +2,18 @@ import {RawJsonValue} from './document';
 import type {GraphScope,ReferenceGraph} from './reference_graph';
 import type {MigrationIssue} from './migration_schema';
 import {conditionalSourceContext,conditionalMappingFailure} from './migration_schema_conditions';
-import {capturedConditionalPlan,conditionalPlan,type GuardProjection} from './migration_guard_projection';
-import {migrationReferenceOccurrence,migrationValueOccurrence,type MigrationOutputOccurrence} from './migration_occurrences';
+import {capturedConditionalPlan,conditionalPlan,type ConditionPlan,type GuardProjection} from './migration_guard_projection';
+import {migrationReferenceOccurrence,migrationValueOccurrence,type MigrationOutputOccurrence,type MigrationSchemaProjection} from './migration_occurrences';
 import type {MigrationBinaryRepresentation} from './migration_binary';
+
+export type MigrationConditionalComplement=Readonly<{
+    context:ReferenceGraph;application:GraphScope;predicateScopes:readonly GraphScope[];
+    plan:ConditionPlan;complement:MigrationOutputOccurrence;
+}>;
 
 export type MigrationConditionsOutput=Readonly<{
     omitted:ReadonlySet<string>;conjunctions:readonly MigrationOutputOccurrence[];
-    preserved:readonly GraphScope[];
+    preserved:readonly GraphScope[];replacement?:MigrationConditionalComplement;
 }>;
 
 /** Conditional assertions and annotations are planned from the original
@@ -20,7 +25,7 @@ export function compileMigrationConditionsOutput(context:ReferenceGraph,scope:Gr
         independent:(scope:GraphScope)=>boolean;
         schema:(context:ReferenceGraph,scope:GraphScope)=>MigrationOutputOccurrence;
         project:(context:ReferenceGraph,projection:GuardProjection)=>MigrationOutputOccurrence;
-        raw?:MigrationBinaryRepresentation;
+        raw?:MigrationBinaryRepresentation;application?:MigrationSchemaProjection;
     }>):MigrationConditionsOutput|undefined {
     if(target!=='2.0'&&target!=='3.0')return;
     const document=context.docs.get(scope.resource)!,value=document.dataNode(scope.pointer)?.value;
@@ -32,7 +37,8 @@ export function compileMigrationConditionsOutput(context:ReferenceGraph,scope:Gr
     }));
     const mapping=(fields:Iterable<readonly [string,MigrationOutputOccurrence]>):MigrationOutputOccurrence=>Object.freeze({kind:'mapping',fields:new Map(fields)});
     const array=(members:readonly MigrationOutputOccurrence[]):MigrationOutputOccurrence=>Object.freeze({kind:'array',members:[...members]});
-    const result=():MigrationConditionsOutput=>Object.freeze({omitted,conjunctions:Object.freeze(conjunctions),
+    let replacement:MigrationConditionalComplement|undefined;
+    const result=():MigrationConditionsOutput=>Object.freeze({omitted,conjunctions:Object.freeze(conjunctions),...(replacement?{replacement}:{}),
         preserved:Object.freeze([...captured].filter(([name])=>!used.has(name)).map(([,scope])=>scope))});
     if(!Object.hasOwn(value,'if'))return result();
     // Legacy raw bytes use a string carrier. Original JSON type guards do
@@ -56,7 +62,13 @@ export function compileMigrationConditionsOutput(context:ReferenceGraph,scope:Gr
         if(plan.complement){
             const members=new Map(Object.entries(plan.complement).map(([name,value])=>[name,migrationValueOccurrence(value)]));
             if(plan.exactComplement)members.set(plan.exactComplement.field,migrationValueOccurrence(new RawJsonValue(plan.exactComplement.raw)));
-            conjunctions.push(mapping(members));
+            const complement=mapping(members);conjunctions.push(complement);
+            // This predicate was applied and equivalently replaced. Its
+            // original fixed edge is not a never-applied content assertion.
+            if(target==='2.0'&&plan.selected==='else'&&plan.exactComplement&&plan.predicateScopes&&
+                !plan.assertCondition&&!plan.projected&&!plan.erase&&source&&!source.assumptions.length&&!source.guard&&
+                !raw?.originalRaw&&!callbacks.application)replacement=Object.freeze({context,application:scope,
+                    predicateScopes:plan.predicateScopes,plan,complement});
         }
         return result();
     }

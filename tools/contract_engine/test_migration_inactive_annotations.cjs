@@ -66,9 +66,9 @@ test(`${version} ${format} an independently referenced false annotation retains 
     const input=fixture(version,format,true),original=input.resources[0].text;
     const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
     const output=delivered(review),{graph}=createGraph(output);
-    const reference=graph.referenceAs(output.root,'/definitions/False','$ref','schema');
-    assert.equal(reference.resolution,'resolved');assert(graph.scopeAs(reference.targetResource,reference.targetPointer,'schema'));
-    assert.notEqual(reference.targetPointer,'/definitions/'+input.reserved,'The captured false owner cannot reuse the authored numeric schema');
+    const owner=graph.scopeAs(output.root,'/definitions/False','schema'),reserved=graph.scopeAs(output.root,'/definitions/'+input.reserved,'schema');
+    assert(owner&&graph.isEntryUse(owner));assert(reserved&&graph.isEntryUse(reserved));assert.notEqual(owner,reserved);
+    assert.equal(analyse(output).status,'complete');
     const doc=new SourceDocument(output.resources[0].text,output.root);
     assert.equal(doc.dataNode('/definitions/'+input.reserved+'/type').value,'number');
     assert.equal(doc.dataNode('/definitions/Model/properties/'+escape(input.name)+'/writeOnly'),undefined);

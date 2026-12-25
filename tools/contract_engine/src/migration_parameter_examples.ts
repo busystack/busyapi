@@ -1,5 +1,5 @@
 import { SourceDocument, SourceError, RawJsonValue, escape } from './document';
-import { CapturedExampleResources, type ExternalExampleResourcePacket } from './external_examples';
+import type { CapturedExampleResources } from './external_examples';
 import { exampleRepresentation } from './example_representation';
 import { externalParameterText } from './serialized_parameter_examples';
 import { schemaExampleCandidates } from './schema_examples';
@@ -25,8 +25,8 @@ const exact=(raw:string)=>migrationExactValueIdentity(new SourceDocument(raw,'fi
  * index. This is a migration projection; it owns neither acquisition nor a
  * serializer, schema evaluator, reference index or resource allocation. */
 export async function migrationParameterExampleProjection(graph:ReferenceGraph,context:Context,codec:Codec,
- packets:readonly ExternalExampleResourcePacket[]=[],fieldCount=1):Promise<ParameterExampleProjection> {
- const captured=new CapturedExampleResources(packets),choices:Choice[]=[];
+ captured:CapturedExampleResources,fieldCount=1):Promise<ParameterExampleProjection> {
+ const choices:Choice[]=[];
  let explicit=false,work=0;
  const fail=(message:string):never=>{throw new SourceError('migration.parameter.example-proof',message,[0,0],'unsupported');};
  const follow=(start:SourceLocation):Readonly<{target:SourceLocation;chain:readonly SourceLocation[]}>=>{
@@ -181,8 +181,7 @@ export function compileMigrationParameterExamples(graph:ReferenceGraph,projectio
  * original capture, then checks every destination field and metadata owner.
  * A schema/domain certificate alone cannot admit lost or changed examples. */
 export function sameMigrationParameterExamples(source:ReferenceGraph,projection:ParameterExampleProjection,
- target:ReferenceGraph,outputs:readonly SourceLocation[],packets:readonly ExternalExampleResourcePacket[]=[]):boolean {
- const captured=new CapturedExampleResources(packets);
+ target:ReferenceGraph,outputs:readonly SourceLocation[],captured:CapturedExampleResources):boolean {
  return outputs.length===projection.fields.length&&outputs.every((output,index)=>{
   let doc=target.docs.get(output.resource)!;const values=projection.fields[index];
   if(target.scopeAs(output.resource,output.pointer,'parameter')?.family==='2.0')

@@ -106,18 +106,21 @@ type ConstantApplicatorSelection=Readonly<{
         equivalent?:GraphScope;truth?:readonly (boolean|undefined)[]}>[];
 }>;
 
-/** The same original assertion/annotation proof drives final output and the
- * staged adapter. A child is selected by its typed application, never by a
- * current pointer or by a schema invented during conversion. */
+/** Original assertion/annotation proofs select typed child applications for
+ * final output. Selection never depends on rewritten source coordinates. */
 function constantApplicatorSelection(graph:ReferenceGraph,scope:GraphScope,options:Readonly<{
     independent:(scope:GraphScope)=>boolean;projected?:boolean;selected?:(field:string)=>boolean;
 }>):ConstantApplicatorSelection|undefined {
     const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;
-    const fields=(['allOf','anyOf','oneOf','not'] as const).filter(field=>Object.hasOwn(value??{},field));
-    if(!fields.length||options.selected&&Object.keys(value??{}).some(field=>!options.selected!(field)))return;
+    const fields=(['allOf','anyOf','oneOf','not'] as const).filter(field=>Object.hasOwn(value??{},field)&&(!options.selected||options.selected(field)));
+    if(!fields.length)return;
+    const partial=options.selected&&Object.keys(value??{}).some(field=>!options.selected!(field));
     const conditional=conditionalContext(graph,scope)||options.projected,proofs=new MigrationSchemaProofs(graph);
     const retained=proofs.conjuncts(scope),presence=new MigrationPropertyPresence(graph);
-    const contextual=conditional?(conditionalApplicatorContext(graph,scope,options.independent)??{
+    // A qualified occurrence can omit assertions from this original Schema.
+    // Its selected applicators may use child-local proofs, never the removed
+    // parent assertions as a domain, truth or presence assumption.
+    const contextual=conditional&&!partial?(conditionalApplicatorContext(graph,scope,options.independent)??{
         guard:{domains:proofs.domains(scope),present:(name:string)=>retained.some(part=>{
             const body=graph.docs.get(part.resource)!.dataNode(part.pointer)?.value;
             return !graph.referenceObject(body,part)&&body?.required?.includes(name)&&requiredInBothDirections(graph,part,name);
@@ -128,12 +131,12 @@ function constantApplicatorSelection(graph:ReferenceGraph,scope:GraphScope,optio
         const child=graph.scopeAs(scope.resource,scope.pointer+'/'+field+'/'+index,'schema');
         return child&&proofs.annotationsInactiveIn(child,contextual!.guard.domains);
     }));
-    const originalConstant=conditional?constantCondition(graph,scope):constantSchemaAssertion(graph,scope);
+    const originalConstant=partial?undefined:conditional?constantCondition(graph,scope):constantSchemaAssertion(graph,scope);
     const constant=originalConstant??(contextualTruth===false?false:contextualTruth===true&&childrenInactive()?true:undefined);
     const applications:ConstantApplicatorSelection['applications'][number][]=[];
     if(constant===undefined){
         if(!conditional)return;
-        for(const keyword of ['anyOf','oneOf'] as const)if(Array.isArray(value?.[keyword])){
+        for(const keyword of ['anyOf','oneOf'] as const)if(fields.includes(keyword)&&Array.isArray(value?.[keyword])){
             const children:GraphScope[]=value[keyword].map((_:unknown,index:number)=>graph.scopeAs(scope.resource,scope.pointer+'/'+keyword+'/'+index,'schema'));
             if(children.some(child=>!child))continue;
             const falseInContext=(child:GraphScope)=>proofs.validationConstant(child)===false||

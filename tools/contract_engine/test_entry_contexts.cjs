@@ -148,3 +148,27 @@ test('an independent native schema does not activate a physical containing schem
  const result=await evaluateSchemas({...input,runtimeInstances:['7','0'].map(text=>({subject:'response-body',location:text,text,schema:{resource:raw,pointer}}))});
  assert.equal(result.complete,true,JSON.stringify(result.findings));assert.deepEqual(result.runtimeEvaluations.map(value=>value.valid),[true,false]);
 });
+
+for(const version of ['3.0.4','3.1.2','3.2.1'])for(const format of ['json','yaml'])
+test(`${version} ${format} an operationRef admits only its effective inherited inputs`,()=>{
+ const YAML=require('yaml'),root='file:///inherited/a.'+format,library='file:///inherited/b.'+format;
+ const parameter=(name,type)=>({name,in:'query',schema:{type}}),response={204:{description:'Empty'}};
+ const values=[{openapi:version,info:{title:'Entry',version:'1'},paths:{},components:{links:{Use:{operationRef:'b.'+format+'#/paths/~1p/post'}}}},
+  {openapi:version,info:{title:'Library',version:'1'},paths:{'/p':{servers:[{url:'https://api.invalid/v'}],parameters:[parameter('kept','integer'),parameter('overridden','string')],
+   post:{parameters:[parameter('overridden','boolean')],responses:response},get:{responses:{200:{description:'Unentered',content:{'application/json':{schema:{type:'number'}}}}}}}}}];
+ const input={root,snapshot:'effective-inputs',resources:values.map((value,index)=>({id:[root,library][index],generation:1,text:format==='json'?JSON.stringify(value):YAML.stringify(value)}))},
+  original=input.resources.map(resource=>resource.text),graph=createGraph(input).graph;
+ const entered=(pointer,kind)=>{const scope=graph.scopeAs(library,pointer,kind);assert(scope);return graph.isEntryUse(scope);};
+ assert.equal(graph.operations().length,0);
+ assert.equal(entered('/paths/~1p','path-item'),false);
+ assert.equal(entered('/paths/~1p/post','operation'),true);
+ assert.equal(entered('/paths/~1p/parameters/0','parameter'),true);
+ assert.equal(entered('/paths/~1p/parameters/0/schema','schema'),true);
+ assert.equal(entered('/paths/~1p/servers','server-array'),true);
+ assert.equal(entered('/paths/~1p/parameters/1','parameter'),false);
+ assert.equal(entered('/paths/~1p/parameters/1/schema','schema'),false);
+ assert.equal(entered('/paths/~1p/get','operation'),false);
+ assert.equal(entered('/paths/~1p/get/responses/200/content/application~1json/schema','schema'),false);
+ assert.equal(analyse(input).status,'complete');
+ assert.deepEqual(input.resources.map(resource=>resource.text),original);
+});

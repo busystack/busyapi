@@ -64,6 +64,8 @@ export function planNewerObjects(graphs:readonly ReferenceGraph[],families:reado
     const source=field(scope,name),schema=graph.scopeAs(source.resource,source.pointer,'schema');retired.push(source);
     if(schema&&graph.isEntryUse(schema))preserve.push(Object.freeze({scope:schema,layout:'array-item'}));
    };
+   if(target==='2.0'&&scope.kind==='components'&&Object.keys(value.callbacks??{}).length)
+    issue(field(scope,'callbacks'),'migration.components.callbacks','Swagger has no reusable Callback Object category','target-representation');
    if(scope.kind==='root'&&['2.0','3.0'].includes(target)){
     if(!Object.hasOwn(value,'paths'))values.push({source:field(scope,'paths'),value:{}});
     if(Object.hasOwn(value,'webhooks')){
@@ -162,6 +164,8 @@ export function planNewerObjects(graphs:readonly ReferenceGraph[],families:reado
   };
   const planMedia=(scope:GraphScope,types:readonly string[],occurrence?:MigrationMediaOccurrence)=>{
    const value=graph.docs.get(scope.resource)!.dataNode(scope.pointer)?.value;if(!value||typeof value!=='object')return;
+   const application=occurrence&&key(occurrence.use)!==key(occurrence.definition)?occurrence.use:undefined;
+   const modelLocation=(name?:string)=>application??(name?field(scope,name):scope);
    const qualifiedTarget=target==='2.0'?'3.1':target;
    const named=scope.kind==='media'&&['3.0','3.1'].includes(qualifiedTarget)&&(value.prefixEncoding!==undefined||value.itemEncoding!==undefined)&&
     types.some(type=>type.split(';')[0].trim().toLowerCase()==='multipart/form-data')?
@@ -172,11 +176,11 @@ export function planNewerObjects(graphs:readonly ReferenceGraph[],families:reado
     if(!itemScope){issue(field(scope,'itemSchema'),'migration.media.item-owner','No captured item Schema Object is available','unavailable-proof');return;}
     if(!types.length||types.every((type,index)=>!type.includes('*')&&['json','text'].includes(kinds[index])))item={mode:'inactive',item:itemScope};
     else if(kinds.some((kind,index)=>!['json-lines','json-sequence','event-stream'].includes(kind)&&!types[index].split(';')[0].trim().toLowerCase().startsWith('multipart/'))){
-     issue(field(scope,'itemSchema'),'migration.media.item-model','No captured sequential media model establishes an equivalent older whole-content array schema for this item constraint','unavailable-proof');return;
+     issue(modelLocation('itemSchema'),'migration.media.item-model','No captured sequential media model establishes an equivalent older whole-content array schema for this item constraint','unavailable-proof');return;
     }else item={mode:'sequence',schema:graph.scopeAs(scope.resource,scope.pointer+'/schema','schema'),item:itemScope};
    }
    if(scope.kind==='media'&&types.some(type=>type.includes('*'))&&(value.prefixEncoding!==undefined||value.itemEncoding!==undefined)){
-    issue(scope,'migration.encoding.media-context','A media range does not establish one positional multipart interpretation','unavailable-proof');return;
+    issue(modelLocation(),'migration.encoding.media-context','A media range does not establish one positional multipart interpretation','unavailable-proof');return;
    }
    const inactiveMedia=scope.kind==='media'&&(!types.length||types.every(type=>!type.includes('*')&&!type.split(';')[0].trim().toLowerCase().startsWith('multipart/')&&type.split(';')[0].trim().toLowerCase()!=='application/x-www-form-urlencoded'));
    const encoding:MigrationNewerEncoding[]=[];
@@ -191,7 +195,7 @@ export function planNewerObjects(graphs:readonly ReferenceGraph[],families:reado
     if(empty&&!defaultModel||inactive||positional?.equivalent){
      const source=field(scope,name),preserve=(inactive||positional?.equivalent)&&!empty?preserveChildren(source):Object.freeze([]);
      encoding.push(Object.freeze({source,empty,inactive,positional,preserve}));
-    }else issue(field(scope,name),'migration.encoding.'+name,named?.reason??positional?.reason??'No captured part-shape certificate maps these positional or nested encoding instructions into the older named Encoding representation',named?.classification??positional?.classification??'unavailable-proof');
+    }else issue(modelLocation(name),'migration.encoding.'+name,named?.reason??positional?.reason??'No captured part-shape certificate maps these positional or nested encoding instructions into the older named Encoding representation',named?.classification??positional?.classification??'unavailable-proof');
    }
    if(item||named||encoding.length)media.push(Object.freeze({context:graph,scope,occurrence,types:Object.freeze([...types]),...(item?{item:Object.freeze(item)}:{}),named,encoding:Object.freeze(encoding)}));
   };
