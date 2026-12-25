@@ -88,11 +88,9 @@ void main() {
             () => tester.tap(find.widgetWithText(BusyApiDialogButton, label)),
           );
           Future<void> finishAction() async {
-            var done = false;
-            await tester.runAsync(() async {
-              pending!.then((_) => done = true);
-            });
-            await waitFor(() => done);
+            await runWidgetIo(tester, () => pending!);
+            expect(failures, isEmpty);
+            await tester.pumpAndSettle();
           }
 
           try {

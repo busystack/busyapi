@@ -118,11 +118,9 @@ void main() {
           }
 
           Future<void> finish() async {
-            var done = false;
-            await tester.runAsync(() async {
-              pending!.then((_) => done = true);
-            });
-            await waitFor(() => done);
+            await runWidgetIo(tester, () => pending!);
+            expect(errors, isEmpty);
+            await tester.pumpAndSettle();
           }
 
           final file = File('${temp.path}/root.${json ? 'json' : 'yaml'}');

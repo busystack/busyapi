@@ -164,11 +164,9 @@ void main() {
           expect(controller.buffer!.text, source);
           expect(file.readAsStringSync(), source);
           await applyDialog();
-          var done = false;
-          await tester.runAsync(() async {
-            pending!.then((_) => done = true);
-          });
-          await ready(() => done);
+          await runWidgetIo(tester, () => pending!);
+          expect(failures, isEmpty);
+          await tester.pumpAndSettle();
           final accepted = controller.buffer!.text;
           expect(accepted, contains('9007199254740993.00'));
           final body = jsonDecode(accepted.substring(accepted.indexOf('{')));

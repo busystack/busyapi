@@ -150,9 +150,9 @@ void main() {
             expect(apply.onPressed, isNotNull);
             await button('Apply');
           }
-          var done = false;
-          pending!.then((_) => done = true);
-          await until(() => done);
+          await runWidgetIo(tester, () => pending!);
+          expect(errors, isEmpty);
+          await tester.pumpAndSettle();
           expect(b.bytes(), original);
           expect(c.root, root.uri.toString());
           if (!policy) {

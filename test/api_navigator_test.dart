@@ -77,11 +77,9 @@ void main() {
           }
 
           Future<void> settleAction() async {
-            var done = false;
-            await tester.runAsync(() async {
-              pending?.then((_) => done = true);
-            });
-            await waitFor(() => done);
+            await runWidgetIo(tester, () => pending!);
+            expect(errors, isEmpty);
+            await tester.pumpAndSettle();
           }
 
           try {

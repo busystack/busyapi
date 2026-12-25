@@ -162,9 +162,9 @@ void main() {
                 find.widgetWithText(BusyApiDialogButton, 'Cancel'),
               ),
             );
-            var done = false;
-            pending!.then((_) => done = true);
-            await until(() => done);
+            await runWidgetIo(tester, () => pending!);
+            expect(errors, isEmpty);
+            await tester.pumpAndSettle();
             expect(
               c.project!.store.get(config.uri.toString()).text,
               originalConfig,

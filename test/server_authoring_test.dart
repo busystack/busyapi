@@ -135,11 +135,9 @@ void main() {
               () => tester.testTextInput.receiveAction(TextInputAction.done),
             );
             await waitFor(() => pending != null);
-            var applied = false;
-            await tester.runAsync(() async {
-              pending!.then((_) => applied = true);
-            });
-            await waitFor(() => applied);
+            await runWidgetIo(tester, () => pending!);
+            expect(failures, isEmpty);
+            await tester.pumpAndSettle();
             await tester.runAsync(c.analyse);
             await waitFor(
               () =>

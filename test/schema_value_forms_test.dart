@@ -86,13 +86,9 @@ void main() {
           }
 
           Future<void> finishAction() async {
-            var finished = false;
-            await tester.runAsync(() async {
-              pending!.then<void>((_) {
-                finished = true;
-              });
-            });
-            await ready(() => finished);
+            await runWidgetIo(tester, () => pending!);
+            expect(failures, isEmpty);
+            await tester.pumpAndSettle();
           }
 
           Future<void> apply() async {

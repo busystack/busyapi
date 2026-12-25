@@ -132,9 +132,10 @@ void main() {
             await tester.runAsync(() => tester.tap(target));
             await tester.pump();
             if (pending != null) {
-              var done = false;
-              pending!.whenComplete(() => done = true);
-              await ready(() => done);
+              await runWidgetIo(tester, () => pending!);
+              expect(errors, isEmpty);
+              await tester.pumpAndSettle();
+              expect(tester.takeException(), isNull);
             }
           }
 

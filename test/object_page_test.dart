@@ -264,11 +264,9 @@ void main() {
           }
 
           Future<void> settleAction(String phase) async {
-            var done = false;
-            await tester.runAsync(() async {
-              pending!.then((_) => done = true);
-            });
-            await waitFor(() => done, phase: phase);
+            await runWidgetIo(tester, () => pending!);
+            expect(failures, isEmpty, reason: phase);
+            await tester.pumpAndSettle();
           }
 
           Future<void> openValue() async {
@@ -456,11 +454,9 @@ void main() {
         Future<void> settleAction() async {
           final action = pending;
           if (action == null) return;
-          var completed = false;
-          await tester.runAsync(() async {
-            action.then((_) => completed = true);
-          });
-          await waitFor(() => completed);
+          await runWidgetIo(tester, () => action);
+          expect(actionErrors, isEmpty);
+          await tester.pumpAndSettle();
         }
 
         try {

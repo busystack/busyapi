@@ -223,11 +223,9 @@ void main() {
             await tester.runAsync(() async {
               tester.widget<BusyApiSwitchRow>(toggle).onChanged(true);
             });
-            var done = false;
-            await tester.runAsync(() async {
-              pending!.then((_) => done = true);
-            });
-            await waitFor(() => done);
+            await runWidgetIo(tester, () => pending!);
+            expect(errors, isEmpty);
+            await tester.pump();
             dynamic value;
             await tester.runAsync(() async {
               final item = await c.project!.inspectObject(
@@ -303,11 +301,9 @@ void main() {
               ),
             ),
           );
-          var done = false;
-          await tester.runAsync(() async {
-            pending!.then((_) => done = true);
-          });
-          await waitFor(() => done);
+          await runWidgetIo(tester, () => pending!);
+          expect(errors, isEmpty);
+          await tester.pump();
           final accepted = c.buffer!.text;
           dynamic value;
           String? exactValue;

@@ -165,11 +165,9 @@ void main() {
             }
 
             Future<void> complete() async {
-              var done = false;
-              await tester.runAsync(() async {
-                pending!.then((_) => done = true);
-              });
-              await waitFor(() => done);
+              await runWidgetIo(tester, () => pending!);
+              expect(errors, isEmpty);
+              await tester.pumpAndSettle();
             }
 
             Future<void> button(String label) => tester.runAsync(

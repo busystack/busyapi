@@ -223,11 +223,9 @@ void main() {
                     find.widgetWithText(BusyApiDialogButton, 'Apply'),
                   ),
                 );
-                var done = false;
-                await tester.runAsync(() async {
-                  pending!.then((_) => done = true);
-                });
-                await waitFor(() => done);
+                await runWidgetIo(tester, () => pending!);
+                expect(errors, isEmpty);
+                await tester.pumpAndSettle();
                 final accepted = c.buffer!.text,
                     parsed = jsonDecode(c.buffer!.text);
                 expect(parsed['paths']['/pets']['get']['parameters'], [
@@ -305,11 +303,9 @@ void main() {
               () =>
                   tester.tap(find.widgetWithText(BusyApiDialogButton, 'Apply')),
             );
-            var finished = false;
-            await tester.runAsync(() async {
-              pending!.then((_) => finished = true);
-            });
-            await waitFor(() => finished);
+            await runWidgetIo(tester, () => pending!);
+            expect(errors, isEmpty);
+            await tester.pumpAndSettle();
             final accepted = c.buffer!.text,
                 after = jsonDecode(accepted) as Map;
             if (response) {
