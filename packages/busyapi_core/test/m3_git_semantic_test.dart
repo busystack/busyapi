@@ -6,6 +6,21 @@ import 'package:test/test.dart';
 
 import 'test_support.dart';
 
+class _HistoricalAcquisitionEngine extends EngineProcess {
+  _HistoricalAcquisitionEngine()
+    : super(executable: runtimeNode, helper: runtimeHelper);
+  final methods = <String>[];
+  @override
+  Future<Map<String, dynamic>> request(
+    String method,
+    Map<String, Object?> params, {
+    String? requestId,
+  }) {
+    methods.add(method);
+    return super.request(method, params, requestId: requestId);
+  }
+}
+
 void main() {
   late Directory temp;
   late EngineProcess engine;
@@ -35,6 +50,294 @@ void main() {
     await engine.close();
     await temp.delete(recursive: true);
   });
+
+  for (final kind in ['schema', 'self']) {
+    for (final relative in [false, true]) {
+      test(
+        'historical acquisition preserves physical and declared $kind identities after cold clone relative=$relative',
+        () async {
+          final directory = await Directory('${temp.path}/repository').create();
+          await git(directory.path, ['init', '-b', 'history']);
+          await git(directory.path, [
+            'config',
+            'user.name',
+            'Historical aliases',
+          ]);
+          await git(directory.path, [
+            'config',
+            'user.email',
+            'history@example.invalid',
+          ]);
+          final source = File('${directory.path}/openapi.json'),
+              model = File('${directory.path}/model.json'),
+              child = File('${directory.path}/child.json');
+          final rootRetrieval = File('${temp.path}/published/openapi.json').uri
+                  .toString(),
+              retrieval = kind == 'self'
+                  ? rootRetrieval
+                  : File('${temp.path}/published/model.json').uri.toString(),
+              declared = relative
+                  ? (kind == 'self'
+                        ? 'declared-api.json'
+                        : 'declared-model.json')
+                  : (kind == 'self'
+                        ? 'https://contracts.invalid/native/api.json'
+                        : 'https://schemas.invalid/models/model.json'),
+              identity = Uri.parse(retrieval).resolve(declared).toString(),
+              childIdentity = Uri.parse(identity)
+                  .resolve('child.json')
+                  .toString();
+          final original = jsonEncode({
+            'openapi': '3.2.1',
+            if (kind == 'self') r'$self': declared,
+            'info': {'title': 'Historical identities', 'version': '1'},
+            'paths': <String, Object?>{},
+            'components': {
+              'schemas': {
+                'Use': {r'$ref': kind == 'self' ? 'child.json' : retrieval},
+              },
+            },
+          });
+          final modelText = jsonEncode({
+            r'$id': declared,
+            r'$ref': 'child.json',
+            'type': 'integer',
+          });
+          const childText = '{"type":"integer","enum":[9007199254740993.00]}';
+          await source.writeAsString(original);
+          if (kind == 'schema') await model.writeAsString(modelText);
+          await child.writeAsString(childText);
+          await File('${directory.path}/unrelated.txt')
+              .writeAsString('not acquired');
+          final selected = kind == 'self' ? 'openapi.json' : 'model.json';
+          final mappings = <String, String>{
+            identity: selected,
+            retrieval: selected,
+            if (kind == 'schema') rootRetrieval: 'openapi.json',
+            childIdentity: 'child.json',
+          };
+          final config =
+              'version: 1\nroots: [{name: Main, path: openapi.json}]\nresourceMappings:\n${mappings.entries.map((entry) => '  ${jsonEncode(entry.key)}: ${entry.value}\n').join()}';
+          await File('${directory.path}/busyapi.yaml').writeAsString(config);
+          await git(directory.path, ['add', '.']);
+          await git(directory.path, [
+            'commit',
+            '-m',
+            'Physical retrieval plus declared identities',
+          ]);
+          final repository = (await GitRepository.discover(directory.path))!;
+          expect(repository.trusted, false);
+          await source.writeAsString(
+            'working bytes are intentionally not the committed contract',
+          );
+          final before = (await git(directory.path, [
+            'status',
+            '--porcelain=v2',
+          ])).stdout;
+          final historicalEngine = _HistoricalAcquisitionEngine();
+          addTearDown(historicalEngine.close);
+          Future<void> check(GitRepository owner) async {
+            final start = historicalEngine.methods.length, reads = <String>{};
+            final captured = await owner.historicalSnapshot(
+              revision: 'HEAD',
+              projectBoundary: owner.info.root,
+              rootPath: 'openapi.json',
+              engine: historicalEngine,
+              onBlobRead: (path, bytes) => reads.add(path),
+            );
+            final methods = historicalEngine.methods.sublist(start);
+            expect(
+              methods.where((method) => method == 'analyse'),
+              hasLength(1),
+            );
+            expect(
+              methods.where((method) => method == 'acquireSources').length,
+              greaterThanOrEqualTo(kind == 'self' ? 2 : 3),
+            );
+            expect(methods.last, 'analyse');
+            expect(reads, {
+              'busyapi.yaml',
+              'openapi.json',
+              if (kind == 'schema') 'model.json',
+              'child.json',
+            });
+            expect(
+              captured.analysis['complete'],
+              true,
+              reason: '${captured.analysis}',
+            );
+            expect(captured.analysis['snapshot'], captured.snapshot.identity);
+            expect(
+              captured.snapshot.resources.singleWhere(
+                (resource) => (resource['id'] as String).endsWith('/$selected'),
+              )['aliases'],
+              [retrieval, identity],
+            );
+            expect(
+              captured.snapshot.resources.singleWhere(
+                (resource) =>
+                    (resource['id'] as String).endsWith('/openapi.json'),
+              )['text'],
+              original,
+            );
+            expect(
+              captured.snapshot.resources.singleWhere(
+                (resource) =>
+                    (resource['id'] as String).endsWith('/child.json'),
+              )['text'],
+              childText,
+            );
+            if (kind == 'schema')
+              expect(
+                captured.snapshot.resources.singleWhere(
+                  (resource) =>
+                      (resource['id'] as String).endsWith('/model.json'),
+                )['text'],
+                modelText,
+              );
+            final result = await historicalEngine.request('evaluateSchemas', {
+              ...captured.snapshot.toJson(),
+              'runtimeInstances': [
+                for (final text in [
+                  '9007199254740993',
+                  '9007199254740992',
+                  '"wrong"',
+                ])
+                  {
+                    'subject': 'response-body',
+                    'location': text,
+                    'text': text,
+                    'schema': {
+                      'resource': captured.snapshot.root,
+                      'pointer': '/components/schemas/Use',
+                    },
+                  },
+              ],
+            });
+            expect(result['complete'], true, reason: '$result');
+            final outcomes = (result['runtimeEvaluations'] as List).cast<Map>();
+            expect(outcomes, hasLength(3));
+            expect(outcomes.map((outcome) => outcome['complete']), [
+              true,
+              true,
+              true,
+            ]);
+            expect(outcomes.map((outcome) => outcome['valid']), [
+              true,
+              false,
+              false,
+            ]);
+            expect(owner.trusted, false);
+          }
+
+          await check(repository);
+          expect(
+            await source.readAsString(),
+            'working bytes are intentionally not the committed contract',
+          );
+          expect(
+            (await git(directory.path, ['status', '--porcelain=v2'])).stdout,
+            before,
+          );
+          final clone = Directory('${temp.path}/cold-clone');
+          await git(temp.path, [
+            'clone',
+            '--no-local',
+            directory.path,
+            clone.path,
+          ]);
+          final reopened = (await GitRepository.discover(clone.path))!;
+          await check(reopened);
+          expect(
+            await File('${clone.path}/openapi.json').readAsString(),
+            original,
+          );
+          expect(
+            await File('${clone.path}/busyapi.yaml').readAsString(),
+            config,
+          );
+        },
+      );
+    }
+  }
+  for (final mode in [
+    'unrelated',
+    'literal-id',
+    'legacy-id',
+    'restricted-id',
+  ]) {
+    test(
+      'historical configured identities reject $mode without changing Git state',
+      () async {
+        await git(temp.path, ['init', '-b', 'history']);
+        await git(temp.path, ['config', 'user.name', 'Historical ambiguity']);
+        await git(temp.path, [
+          'config',
+          'user.email',
+          'history@example.invalid',
+        ]);
+        const retrieval = 'https://a.invalid/source.json',
+            identity = 'https://z.invalid/model.json';
+        final native = mode == 'literal-id',
+            selected = native ? 'openapi.json' : 'model.json';
+        final original = jsonEncode({
+          'openapi': mode == 'restricted-id' ? '3.0.4' : '3.2.1',
+          'info': {'title': 'Ambiguity', 'version': '1'},
+          'paths': <String, Object?>{},
+          if (native) r'$id': identity,
+          if (!native)
+            'components': {
+              'schemas': {
+                'Use': {r'$ref': retrieval},
+              },
+            },
+        });
+        await File('${temp.path}/openapi.json').writeAsString(original);
+        if (!native)
+          await File('${temp.path}/model.json').writeAsString(
+            jsonEncode({
+              'type': 'integer',
+              if (mode == 'legacy-id') 'id': identity,
+              if (mode == 'restricted-id') r'$id': identity,
+            }),
+          );
+        await File('${temp.path}/busyapi.yaml').writeAsString(
+          'version: 1\nroots: [{name: Main, path: openapi.json}]\nresourceMappings:\n  "$retrieval": $selected\n  "$identity": $selected\n',
+        );
+        await git(temp.path, ['add', '.']);
+        await git(temp.path, ['commit', '-m', 'Ambiguous identity inputs']);
+        final repository = (await GitRepository.discover(temp.path))!;
+        final before = (await git(temp.path, [
+          'status',
+          '--porcelain=v2',
+        ])).stdout;
+        await expectLater(
+          repository.historicalSnapshot(
+            revision: 'HEAD',
+            projectBoundary: temp.path,
+            rootPath: 'openapi.json',
+            engine: engine,
+          ),
+          throwsA(
+            isA<CoreFailure>().having(
+              (error) => error.code,
+              'code',
+              'resource.base.ambiguous',
+            ),
+          ),
+        );
+        expect(repository.trusted, false);
+        expect(
+          (await git(temp.path, ['status', '--porcelain=v2'])).stdout,
+          before,
+        );
+        expect(
+          await File('${temp.path}/openapi.json').readAsString(),
+          original,
+        );
+      },
+    );
+  }
 
   test(
     'unborn repository supports status, reviewed staging and its first commit',
@@ -312,7 +615,9 @@ paths:
           239,
           187,
           191,
-          ...utf8.encode('\ufefftype: object\nproperties: {id: {type: string}}\n'),
+          ...utf8.encode(
+            '\ufefftype: object\nproperties: {id: {type: string}}\n',
+          ),
         ]);
       final contract = File('${repository.path}/openapi.yaml')
         ..writeAsStringSync(_baselineContract);
@@ -344,8 +649,12 @@ paths:
         )['hasBom'],
         true,
       );
-      expect(historical.snapshot.resources.singleWhere((value)=>value['id']==oldSchema.uri.toString())['text'],
-          '\ufefftype: object\nproperties: {id: {type: string}}\n');
+      expect(
+        historical.snapshot.resources.singleWhere(
+          (value) => value['id'] == oldSchema.uri.toString(),
+        )['text'],
+        '\ufefftype: object\nproperties: {id: {type: string}}\n',
+      );
       expect(
         historical.snapshot.resources.map((value) => value['id']),
         isNot(contains(File('${schemas.path}/current.yaml').uri.toString())),

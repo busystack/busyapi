@@ -67,17 +67,28 @@ class _SourceCapture {
     return Map.unmodifiable({
       ...feedback,
       'authoringContext': Map<String, dynamic>.unmodifiable({
-        'owner': owner, 'root': snapshot.root, 'snapshot': snapshot.identity,
-        'revision': revision, 'versions': snapshot._resourceVersions,
+        'owner': owner,
+        'root': snapshot.root,
+        'snapshot': snapshot.identity,
+        'revision': revision,
+        'versions': snapshot._resourceVersions,
         'inputs': List.unmodifiable([
           for (final input in snapshot.allInputs)
             Map<String, Object?>.unmodifiable({
-              for (final name in const ['id', 'generation', 'identity', 'kind', 'state', 'workingIdentity'])
+              for (final name in const [
+                'id',
+                'generation',
+                'identity',
+                'kind',
+                'state',
+                'workingIdentity',
+              ])
                 if (input.containsKey(name)) name: input[name],
             }),
         ]),
         'eligibility': Map<String, dynamic>.unmodifiable({
-          'status': feedback['status'], 'resources': feedback['resources'],
+          'status': feedback['status'],
+          'resources': feedback['resources'],
           'authoring': feedback['authoring'],
         }),
       }),
@@ -158,9 +169,12 @@ class AnalysisSnapshot {
        );
   final String root, identity, sourceIdentity;
   final Map<String, int> _resourceVersions;
-  bool _diskInputsCurrent(BufferStore store) => _versionsCurrent(store, _resourceVersions);
+  bool _diskInputsCurrent(BufferStore store) =>
+      _versionsCurrent(store, _resourceVersions);
   static bool _versionsCurrent(BufferStore store, Map<String, int> versions) =>
-      versions.entries.every((entry) => store.resourceVersion(entry.key) == entry.value);
+      versions.entries.every(
+        (entry) => store.resourceVersion(entry.key) == entry.value,
+      );
   static String _snapshotIdentity(
     String root,
     List<Map<String, Object?>> resources,
@@ -229,10 +243,15 @@ class AnalysisSnapshot {
         for (final resource in exampleResources) resource.toJson(),
       ],
   };
-  bool current(BufferStore store) => _capturedInputsCurrent(store, allInputs, _resourceVersions);
-  static bool _capturedInputsCurrent(BufferStore store,
-      Iterable<Map<String, Object?>> inputs, Map<String, int> versions) =>
-      _versionsCurrent(store, versions) && inputs.every((input) => _inputCurrent(store, input));
+  bool current(BufferStore store) =>
+      _capturedInputsCurrent(store, allInputs, _resourceVersions);
+  static bool _capturedInputsCurrent(
+    BufferStore store,
+    Iterable<Map<String, Object?>> inputs,
+    Map<String, int> versions,
+  ) =>
+      _versionsCurrent(store, versions) &&
+      inputs.every((input) => _inputCurrent(store, input));
 
   bool _examplesCurrent(BufferStore store) => exampleResources.every(
     (resource) => _inputCurrent(store, resource.ownership),
@@ -1171,28 +1190,37 @@ class BusyProject {
       _watchedResourcePaths[path] = id;
       if (_diskWatches.containsKey(directory)) continue;
       try {
-        _diskWatches[directory] = Directory(directory).watch().listen((event) {
-          final paths = [event.path,
-            if (event is FileSystemMoveEvent && event.destination != null) event.destination!];
-          final affected = <String>{};
-          for (final changed in paths) {
-            final exact = _watchedResourcePaths[p.normalize(changed)];
-            if (exact != null) affected.add(exact);
-            if (event.isDirectory) {
-              affected.addAll(_watchedResourcePaths.entries
-                  .where((entry) => p.isWithin(changed, entry.key)).map((entry) => entry.value));
+        _diskWatches[directory] = Directory(directory).watch().listen(
+          (event) {
+            final paths = [
+              event.path,
+              if (event is FileSystemMoveEvent && event.destination != null)
+                event.destination!,
+            ];
+            final affected = <String>{};
+            for (final changed in paths) {
+              final exact = _watchedResourcePaths[p.normalize(changed)];
+              if (exact != null) affected.add(exact);
+              if (event.isDirectory) {
+                affected.addAll(
+                  _watchedResourcePaths.entries
+                      .where((entry) => p.isWithin(changed, entry.key))
+                      .map((entry) => entry.value),
+                );
+              }
             }
-          }
-          if (!_closed && affected.isNotEmpty) {
-            _changedDiskResources.addAll(affected);
-            if (onResourcesRefreshed != null) {
-              unawaited(_reconcileResources(const {}));
+            if (!_closed && affected.isNotEmpty) {
+              _changedDiskResources.addAll(affected);
+              if (onResourcesRefreshed != null) {
+                unawaited(_reconcileResources(const {}));
+              }
             }
-          }
-        }, onError: (Object _) {
-          // The bounded reconciliation path retries missed/unavailable watches.
-          _diskWatches.remove(directory)?.cancel();
-        });
+          },
+          onError: (Object _) {
+            // The bounded reconciliation path retries missed/unavailable watches.
+            _diskWatches.remove(directory)?.cancel();
+          },
+        );
       } on FileSystemException {
         // Missing directories remain in the bounded reconciliation inventory.
       }
@@ -1215,10 +1243,14 @@ class BusyProject {
     return result;
   }
 
-  bool _observeDisk(String id, ({String? identity, int? mode}) actual,
-      {int? expectedVersion}) {
+  bool _observeDisk(
+    String id,
+    ({String? identity, int? mode}) actual, {
+    int? expectedVersion,
+  }) {
     final previous = resourceFingerprints[id];
-    if (expectedVersion != null && store.resourceVersion(id) != expectedVersion) {
+    if (expectedVersion != null &&
+        store.resourceVersion(id) != expectedVersion) {
       // A new capture may reuse an already owned identical fact; old captures
       // retain their original versions and cannot become current again.
       return previous == actual;
@@ -1240,13 +1272,17 @@ class BusyProject {
   }
 
   void acknowledgeDiskPublication(DocumentBuffer buffer, {required int mode}) {
-    _observeDisk(buffer.id, buffer.publishedPresent
-        ? (identity: buffer.diskIdentity, mode: mode)
-        : (identity: null, mode: null));
+    _observeDisk(
+      buffer.id,
+      buffer.publishedPresent
+          ? (identity: buffer.diskIdentity, mode: mode)
+          : (identity: null, mode: null),
+    );
   }
 
-  Map<String, int> _captureDiskVersions(Iterable<String> ids) =>
-      {for (final id in ids) id: store.resourceVersion(id)};
+  Map<String, int> _captureDiskVersions(Iterable<String> ids) => {
+    for (final id in ids) id: store.resourceVersion(id),
+  };
 
   Map<String, String> get approvedResources =>
       Map.unmodifiable(_resourceMappings);
@@ -1616,19 +1652,33 @@ class BusyProject {
     void Function(AnalysisSnapshot snapshot)? onSnapshot,
   }) async {
     for (var attempt = 0; attempt < 3; attempt++) {
-      final capture = await _acquireSource(root, saved: saved,
-          captureEntries: captureEntries, requestId: requestId,
-          cancelled: cancelled, onResourceRefreshed: onResourceRefreshed,
-          onSnapshot: onSnapshot);
+      final capture = await _acquireSource(
+        root,
+        saved: saved,
+        captureEntries: captureEntries,
+        requestId: requestId,
+        cancelled: cancelled,
+        onResourceRefreshed: onResourceRefreshed,
+        onSnapshot: onSnapshot,
+      );
       try {
         if (!schemaEvaluation) {
-          final structural = await _structuralCapture(capture,
-              requestId: requestId, measure: measure);
-          if (cancelled?.call() ?? false) throw CoreFailure('cancelled', 'Snapshot analysis was cancelled');
+          final structural = await _structuralCapture(
+            capture,
+            requestId: requestId,
+            measure: measure,
+          );
+          if (cancelled?.call() ?? false)
+            throw CoreFailure('cancelled', 'Snapshot analysis was cancelled');
           return structural;
         }
-        return await _analyseCapture(capture, requestId: requestId,
-            measure: measure, cancelled: cancelled, onProgress: onProgress);
+        return await _analyseCapture(
+          capture,
+          requestId: requestId,
+          measure: measure,
+          cancelled: cancelled,
+          onProgress: onProgress,
+        );
       } on CoreFailure catch (error) {
         if (error.code != 'snapshot.changed' || attempt == 2) rethrow;
       }
@@ -1648,16 +1698,26 @@ class BusyProject {
     if (previous != null) return previous;
     final snapshot = capture.snapshot, clock = Stopwatch()..start();
     final result = await _requestSource('analyse', {
-      'root': snapshot.root, 'snapshot': snapshot.identity,
+      'root': snapshot.root,
+      'snapshot': snapshot.identity,
       'resources': snapshot.resources,
       if (measure) 'measure': true,
     }, requestId: requestId == null ? null : '$requestId-presentation');
     if (result['snapshot'] != snapshot.identity) {
-      throw CoreFailure('engine.snapshot', 'Analysis returned an unrelated snapshot identity');
+      throw CoreFailure(
+        'engine.snapshot',
+        'Analysis returned an unrelated snapshot identity',
+      );
     }
-    if (_closed || capture.revision != _resourceRevision ||
-        !(capture.saved ? snapshot._diskInputsCurrent(store) : snapshot.current(store))) {
-      throw CoreFailure('snapshot.changed', 'The captured source changed during presentation');
+    if (_closed ||
+        capture.revision != _resourceRevision ||
+        !(capture.saved
+            ? snapshot._diskInputsCurrent(store)
+            : snapshot.current(store))) {
+      throw CoreFailure(
+        'snapshot.changed',
+        'The captured source changed during presentation',
+      );
     }
     lastTimings['presentationUs'] = clock.elapsedMicroseconds;
     if (measure) lastTimings['engine'] = result['timings'];
@@ -1668,10 +1728,15 @@ class BusyProject {
       if (category is Map) category['snapshot'] = snapshot.sourceIdentity;
     }
     return capture.structural ??= capture.feedback({
-      ...result, 'contextSnapshot': snapshot.identity,
-      'snapshot': snapshot.sourceIdentity, 'checkedRoots': [snapshot.root],
-      'unsaved': !capture.saved && snapshot.allInputs.any(
-        (input) => store.buffers[input['id']]?.dirty ?? false),
+      ...result,
+      'contextSnapshot': snapshot.identity,
+      'snapshot': snapshot.sourceIdentity,
+      'checkedRoots': [snapshot.root],
+      'unsaved':
+          !capture.saved &&
+          snapshot.allInputs.any(
+            (input) => store.buffers[input['id']]?.dirty ?? false,
+          ),
     });
   }
 
@@ -1683,91 +1748,101 @@ class BusyProject {
     void Function(Map<String, dynamic> result)? onProgress,
   }) async {
     void ensureActive() {
-      if (_closed) throw CoreFailure('access.closed', 'The analysis owner is closed');
-      if (cancelled?.call() ?? false) throw CoreFailure('cancelled', 'Snapshot analysis was cancelled');
+      if (_closed)
+        throw CoreFailure('access.closed', 'The analysis owner is closed');
+      if (cancelled?.call() ?? false)
+        throw CoreFailure('cancelled', 'Snapshot analysis was cancelled');
     }
+
     ensureActive();
-    final snapshot = capture.snapshot, saved = capture.saved,
+    final snapshot = capture.snapshot,
+        saved = capture.saved,
         resourceRevision = capture.revision;
     final clock = Stopwatch()..start();
     var coherent = true;
     const attempt = 0;
-        final structural = await _structuralCapture(capture, requestId: requestId, measure: measure);
-        ensureActive();
-        final structuralCategory = {
-          'complete': structural['complete'] == true,
-          'producer': 'busyapi',
-          'producerVersion': '0.1.0',
-          'snapshot': snapshot.sourceIdentity,
-          'coverage': structural['coverage']?['openapi'],
-        };
-        if (structural['specification'] is! Map) {
-          return {
-            ...structural,
-            'categories': {
-              ...Map<String, dynamic>.from(
-                structural['categories'] as Map? ?? {},
-              ),
-              'openapi': {
-                ...structuralCategory,
-                'complete': false,
-                'status': 'not-run',
-              },
-            },
-          };
-        }
-        final progress = <String, dynamic>{
-          ...structural,
-          'projection': structural,
-          'projectionComplete': structural['complete'],
+    final structural = await _structuralCapture(
+      capture,
+      requestId: requestId,
+      measure: measure,
+    );
+    ensureActive();
+    final structuralCategory = {
+      'complete': structural['complete'] == true,
+      'producer': 'busyapi',
+      'producerVersion': '0.1.0',
+      'snapshot': snapshot.sourceIdentity,
+      'coverage': structural['coverage']?['openapi'],
+    };
+    if (structural['specification'] is! Map) {
+      return {
+        ...structural,
+        'categories': {
+          ...Map<String, dynamic>.from(structural['categories'] as Map? ?? {}),
+          'openapi': {
+            ...structuralCategory,
+            'complete': false,
+            'status': 'not-run',
+          },
+        },
+      };
+    }
+    final progress = <String, dynamic>{
+      ...structural,
+      'projection': structural,
+      'projectionComplete': structural['complete'],
+      'complete': false,
+      'status': 'checking',
+      'categories': {
+        ...Map<String, dynamic>.from(structural['categories'] as Map? ?? {}),
+        'openapi': {
+          ...structuralCategory,
           'complete': false,
           'status': 'checking',
-          'categories': {
-            ...Map<String, dynamic>.from(
-              structural['categories'] as Map? ?? {},
-            ),
-            'openapi': {
-              ...structuralCategory,
-              'complete': false,
-              'status': 'checking',
-            },
-          },
-        };
-        ensureActive();
-        onProgress?.call(progress);
-        Map<String, dynamic>? evaluated;
-        String? executionFailure;
-        final schemaStart = clock.elapsedMicroseconds;
-        try {
-          evaluated = await _requestSource(
-            'evaluateSchemas',
-            snapshot.toJson(),
-            requestId: requestId == null ? null : '$requestId-schema-$attempt',
-          );
-          ensureActive();
-          _verifySchemaEvaluation(evaluated, snapshot);
-        } on Object catch (e) {
-          ensureActive();
-          executionFailure = e is CoreFailure ? e.code : 'schema.execution';
-          evaluated = null;
-        }
-        // Read-only evaluation uses its acquired bytes. Version invalidation
-        // detects changes without acquiring and analysing the same closure again.
-        coherent = (saved
+        },
+      },
+    };
+    ensureActive();
+    onProgress?.call(progress);
+    Map<String, dynamic>? evaluated;
+    String? executionFailure;
+    final schemaStart = clock.elapsedMicroseconds;
+    try {
+      evaluated = await _requestSource(
+        'evaluateSchemas',
+        snapshot.toJson(),
+        requestId: requestId == null ? null : '$requestId-schema-$attempt',
+      );
+      ensureActive();
+      _verifySchemaEvaluation(evaluated, snapshot);
+    } on Object catch (e) {
+      ensureActive();
+      executionFailure = e is CoreFailure ? e.code : 'schema.execution';
+      evaluated = null;
+    }
+    // Read-only evaluation uses its acquired bytes. Version invalidation
+    // detects changes without acquiring and analysing the same closure again.
+    coherent =
+        (saved
             ? snapshot._diskInputsCurrent(store)
-            : snapshot.current(store)) && resourceRevision == _resourceRevision && !_closed;
-        ensureActive();
-        if (!coherent) {
-          throw CoreFailure('snapshot.changed', 'The captured source changed during analysis');
-        }
-        lastTimings['schemaUs'] = clock.elapsedMicroseconds - schemaStart;
-        lastTimings['totalUs'] = clock.elapsedMicroseconds;
-        return _mergeSchemaEvaluation(
-          snapshot,
-          structural,
-          evaluated,
-          executionFailure,
-        );
+            : snapshot.current(store)) &&
+        resourceRevision == _resourceRevision &&
+        !_closed;
+    ensureActive();
+    if (!coherent) {
+      throw CoreFailure(
+        'snapshot.changed',
+        'The captured source changed during analysis',
+      );
+    }
+    lastTimings['schemaUs'] = clock.elapsedMicroseconds - schemaStart;
+    lastTimings['totalUs'] = clock.elapsedMicroseconds;
+    return _mergeSchemaEvaluation(
+      snapshot,
+      structural,
+      evaluated,
+      executionFailure,
+    );
   }
 
   Future<_SourceCapture> _acquireSource(
@@ -1810,8 +1885,10 @@ class BusyProject {
           resourceMappings = configurationScope.mappings;
       if (configuration != null &&
           (saved || store.buffers[configuration['id']]?.dirty != true))
-        disk[configuration['id'] as String] =
-            (identity: configuration['identity'] as String, mode: configurationScope.mode);
+        disk[configuration['id'] as String] = (
+          identity: configuration['identity'] as String,
+          mode: configurationScope.mode,
+        );
       Future<void> collect(String id) async {
         ensureActive();
         if (Uri.parse(id).scheme != 'file') {
@@ -1862,7 +1939,10 @@ class BusyProject {
           if (!b.dirty && !b.externalConflict) {
             disk[id] = (identity: b.diskIdentity, mode: b.mode);
           } else {
-            resourceFingerprints.putIfAbsent(id, () => (identity: b.diskIdentity, mode: b.mode));
+            resourceFingerprints.putIfAbsent(
+              id,
+              () => (identity: b.diskIdentity, mode: b.mode),
+            );
           }
         } else {
           final version = store.resourceVersion(id);
@@ -1874,7 +1954,10 @@ class BusyProject {
           } on Object {
             final missing = (identity: null, mode: null);
             if (!_observeDisk(id, missing, expectedVersion: version)) {
-              throw CoreFailure('snapshot.changed', 'The source observation was retired during acquisition');
+              throw CoreFailure(
+                'snapshot.changed',
+                'The source observation was retired during acquisition',
+              );
             }
             disk[id] = missing;
             rethrow;
@@ -1883,12 +1966,18 @@ class BusyProject {
           try {
             decoded = DocumentBuffer.decode(path, bytes, mode: mode);
           } on FormatException {
-            _observeDisk(id, (identity: await contentIdentityAsync(bytes), mode: mode), expectedVersion: version);
+            _observeDisk(id, (
+              identity: await contentIdentityAsync(bytes),
+              mode: mode,
+            ), expectedVersion: version);
             rethrow;
           }
           disk[id] = (identity: decoded.diskIdentity, mode: mode);
           if (!_observeDisk(id, disk[id]!, expectedVersion: version)) {
-            throw CoreFailure('snapshot.changed', 'The source observation was retired during acquisition');
+            throw CoreFailure(
+              'snapshot.changed',
+              'The source observation was retired during acquisition',
+            );
           }
           resources[id] = decoded.snapshot();
         }
@@ -1913,7 +2002,10 @@ class BusyProject {
       }
 
       final collectionStart = clock.elapsedMicroseconds;
-      final entryRoots = <String>{root, if (captureEntries) ...roots.map((entry) => entry.id)};
+      final entryRoots = <String>{
+        root,
+        if (captureEntries) ...roots.map((entry) => entry.id),
+      };
       await _resourceBatch(entryRoots, collect);
       final known = (dependencies[root] ?? <String>{})
           .map((id) => resourceMappings[id] ?? id)
@@ -1926,57 +2018,64 @@ class BusyProject {
         try {
           await collect(id);
         } on CoreFailure catch (e) {
-          if (e.code.startsWith('limit.') || e.code == 'snapshot.changed') rethrow;
+          if (e.code.startsWith('limit.') || e.code == 'snapshot.changed')
+            rethrow;
         }
       });
       collection += clock.elapsedMicroseconds - collectionStart;
       late AnalysisSnapshot snapshot;
       final unavailable = <String>{};
       AnalysisSnapshot captureSnapshot() => AnalysisSnapshot(
-          resourceVersions: _captureDiskVersions([...resources.keys, ...exampleResources.keys, ...unavailable, if (configuration != null) configuration['id'] as String]),
-          root: root,
-          resources: resources.values.toList()
-            ..sort((a, b) => (a['id'] as String).compareTo(b['id'] as String)),
-          boundaries: approvedContexts,
-          engineIdentity: engine.assetIdentity,
-          configuration: [if (configuration != null) configuration],
-          exampleResources: exampleResources.values.toList(),
-        );
+        resourceVersions: _captureDiskVersions([
+          ...resources.keys,
+          ...exampleResources.keys,
+          ...unavailable,
+          if (configuration != null) configuration['id'] as String,
+        ]),
+        root: root,
+        resources: resources.values.toList()
+          ..sort((a, b) => (a['id'] as String).compareTo(b['id'] as String)),
+        boundaries: approvedContexts,
+        engineIdentity: engine.assetIdentity,
+        configuration: [if (configuration != null) configuration],
+        exampleResources: exampleResources.values.toList(),
+      );
       for (var depth = 0; depth < 129; depth++) {
         ensureActive();
         _watchSources([...resources.keys, ...unavailable]);
         snapshot = captureSnapshot();
+        final unorderedAliases = configuredAliasResources(
+          snapshot.resources,
+          resourceMappings,
+        );
         final ipcStart = clock.elapsedMicroseconds;
         final result = await _requestSource('acquireSources', {
-          'root': snapshot.root, 'snapshot': snapshot.identity,
+          'root': snapshot.root,
+          'snapshot': snapshot.identity,
           'resources': snapshot.resources,
+          if (unorderedAliases.isNotEmpty) 'unorderedAliases': unorderedAliases,
           if (captureEntries) 'captureEntries': entryRoots.toList()..sort(),
         }, requestId: requestId == null ? null : '$requestId-$depth-$attempt');
         ensureActive();
         ipc += clock.elapsedMicroseconds - ipcStart;
-        if (result['snapshot'] != snapshot.identity) {
-          throw CoreFailure(
-            'engine.snapshot',
-            'Source acquisition returned an unrelated snapshot identity',
-          );
+        final aliasOrders = admitSourceAcquisition(
+          result,
+          root: snapshot.root,
+          snapshot: snapshot.identity,
+          resources: resources,
+          unorderedAliases: unorderedAliases,
+          roots: entryRoots,
+        );
+        for (final order in aliasOrders.entries) {
+          resources[order.key] = {
+            ...resources[order.key]!,
+            'aliases': order.value,
+          };
         }
-        final discoveryReferences = result['references'];
-        if (result['version'] != 1 || result['rootParsed'] is! bool ||
-            result['roots'] is! List || (result['roots'] as List).length > 256 ||
-            (result['roots'] as List).any((value) => value is! String) ||
-            result['rootParsed'] == true && !entryRoots.every((id) => (result['roots'] as List).contains(id)) ||
-            discoveryReferences is! List || discoveryReferences.length > 2000000 ||
-            discoveryReferences.any((value) => value is! Map ||
-              value['resource'] is! String || value['pointer'] is! String ||
-              value['keyword'] is! String || value['kind'] is! String ||
-              value['resolution'] is! String ||
-              value['targetResource'] != null && value['targetResource'] is! String ||
-              value['candidateResources'] != null && (value['candidateResources'] is! List ||
-                (value['candidateResources'] as List).any((candidate) => candidate is! String)))) {
-          throw CoreFailure('engine.source-acquisition', 'The engine returned invalid source acquisition requirements');
-        }
+        final discoveryReferences = result['references'] as List;
         if (result['rootParsed'] == true) {
-          final reached = <String>{root,
+          final reached = <String>{
+            root,
             ...List<String>.from(result['roots'] as List),
           };
           for (final ref in discoveryReferences) {
@@ -1984,11 +2083,16 @@ class BusyProject {
               reached.add(ref['resource'] as String);
             }
             if (ref['targetResource'] is String) {
-              reached.add(ref['targetResource'] as String);
+              final target = ref['targetResource'] as String;
+              reached.add(target);
+              reached.add(resourceMappings[target] ?? target);
             }
-            reached.addAll(
-              List<String>.from(ref['candidateResources'] as List? ?? const []),
-            );
+            for (final candidate in List<String>.from(
+              ref['candidateResources'] as List? ?? const [],
+            )) {
+              reached.add(candidate);
+              reached.add(resourceMappings[candidate] ?? candidate);
+            }
           }
           final obsolete = resources.keys
               .where((id) => !reached.contains(id))
@@ -2004,25 +2108,28 @@ class BusyProject {
         final requestedExamples = <String>{};
         final discovery = result['externalExamples'];
         if (discovery is! List || discovery.length > 20000) {
-          throw CoreFailure('engine.external-examples', 'The engine returned invalid external example acquisition requirements');
+          throw CoreFailure(
+            'engine.external-examples',
+            'The engine returned invalid external example acquisition requirements',
+          );
         }
         for (final value in discovery) {
-            if (value is! Map ||
-                value['version'] != 1 ||
-                value['resource'] is! String ||
-                value['pointer'] is! String ||
-                value['targetResource'] != null &&
-                    value['targetResource'] is! String ||
-                value['targetResource'] == null && value['problem'] is! Map) {
-              throw CoreFailure(
-                'engine.external-examples',
-                'The engine returned invalid external example discovery',
-              );
-            }
-            if (value['targetResource'] case final String target) {
-              requestedExamples.add(target);
-            }
+          if (value is! Map ||
+              value['version'] != 1 ||
+              value['resource'] is! String ||
+              value['pointer'] is! String ||
+              value['targetResource'] != null &&
+                  value['targetResource'] is! String ||
+              value['targetResource'] == null && value['problem'] is! Map) {
+            throw CoreFailure(
+              'engine.external-examples',
+              'The engine returned invalid external example discovery',
+            );
           }
+          if (value['targetResource'] case final String target) {
+            requestedExamples.add(target);
+          }
+        }
         exampleResources.removeWhere((id, resource) {
           final obsolete = !requestedExamples.any(
             (target) => target == id || resource.aliases.contains(target),
@@ -2068,7 +2175,11 @@ class BusyProject {
           final id = target;
           if (!resources.containsKey(id) && !unavailable.contains(id)) {
             final physical = resourceMappings[id] ?? id;
-            (missing[physical] ??= <String>{physical}).add(id);
+            // A captured syntax-invalid source can have an unresolved logical
+            // identity. Reading those same bytes again cannot establish it.
+            if (!resources.containsKey(physical)) {
+              (missing[physical] ??= <String>{physical}).add(id);
+            }
           }
         }
         if (missing.isEmpty) {
@@ -2086,7 +2197,9 @@ class BusyProject {
           try {
             await collect(entry.key);
           } on Object catch (e) {
-            if (e is CoreFailure && (e.code.startsWith('limit.') || e.code == 'snapshot.changed')) rethrow;
+            if (e is CoreFailure &&
+                (e.code.startsWith('limit.') || e.code == 'snapshot.changed'))
+              rethrow;
             unavailable.addAll(entry.value);
           }
         });
@@ -2106,13 +2219,18 @@ class BusyProject {
         final version = store.resourceVersion(e.key);
         ({String? identity, int? mode}) actual = (identity: null, mode: null);
         try {
-          final path = Uri.parse(e.key).toFilePath(), capability = accessFor(path);
-          actual = (identity: await contentIdentityAsync(await capability.read(path)),
-              mode: await capability.mode(path));
+          final path = Uri.parse(e.key).toFilePath(),
+              capability = accessFor(path);
+          actual = (
+            identity: await contentIdentityAsync(await capability.read(path)),
+            mode: await capability.mode(path),
+          );
         } on Object {
           // Captured negative observations have a coherent absence too.
         }
-        if (!_observeDisk(e.key, actual, expectedVersion: version) || actual != e.value) coherent = false;
+        if (!_observeDisk(e.key, actual, expectedVersion: version) ||
+            actual != e.value)
+          coherent = false;
       });
       if (!await _externalExampleInputsCurrent(
         snapshot,
@@ -2150,19 +2268,28 @@ class BusyProject {
         _watchSources(monitored);
         _watchedResourcePaths.removeWhere((_, id) => !monitored.contains(id));
         for (final directory in _diskWatches.keys.toList()) {
-          if (!_watchedResourcePaths.keys.any((path) => p.dirname(path) == directory)) {
+          if (!_watchedResourcePaths.keys.any(
+            (path) => p.dirname(path) == directory,
+          )) {
             unawaited(_diskWatches.remove(directory)!.cancel());
           }
         }
-        final previous = !saved && !captureEntries ? _sourceCaptures[root] : null;
-        final capture = previous != null && previous.revision == resourceRevision &&
-            previous.snapshot.identity == snapshot.identity && previous.snapshot.current(store)
-            ? previous : _SourceCapture(snapshot, resourceRevision, saved, _captureOwner);
+        final previous = !saved && !captureEntries
+            ? _sourceCaptures[root]
+            : null;
+        final capture =
+            previous != null &&
+                previous.revision == resourceRevision &&
+                previous.snapshot.identity == snapshot.identity &&
+                previous.snapshot.current(store)
+            ? previous
+            : _SourceCapture(snapshot, resourceRevision, saved, _captureOwner);
         onSnapshot?.call(capture.snapshot);
         if (!saved && !captureEntries) {
           _sourceCaptures.remove(root);
           _sourceCaptures[root] = capture;
-          while (_sourceCaptures.length > 16) _sourceCaptures.remove(_sourceCaptures.keys.first);
+          while (_sourceCaptures.length > 16)
+            _sourceCaptures.remove(_sourceCaptures.keys.first);
         }
         return capture;
       }
@@ -2317,7 +2444,8 @@ class BusyProject {
       );
       active();
       final snapshot = acquired.snapshot;
-      if (snapshot.root != entry.id || !snapshot.current(store) ||
+      if (snapshot.root != entry.id ||
+          !snapshot.current(store) ||
           acquired.revision != revision)
         throw CoreFailure(
           'search.stale',
@@ -2400,12 +2528,20 @@ class BusyProject {
   }
 
   /// Validate the original capture footprint, independently of cache residency.
-  Map<String, dynamic>? authoringContext(String root, Map<String, dynamic> context) {
-    if (_closed || context['owner'] != _captureOwner || context['root'] != root ||
+  Map<String, dynamic>? authoringContext(
+    String root,
+    Map<String, dynamic> context,
+  ) {
+    if (_closed ||
+        context['owner'] != _captureOwner ||
+        context['root'] != root ||
         context['revision'] != _resourceRevision ||
-        !AnalysisSnapshot._capturedInputsCurrent(store,
-            (context['inputs'] as List).cast<Map<String, Object?>>(),
-            (context['versions'] as Map).cast<String, int>())) return null;
+        !AnalysisSnapshot._capturedInputsCurrent(
+          store,
+          (context['inputs'] as List).cast<Map<String, Object?>>(),
+          (context['versions'] as Map).cast<String, int>(),
+        ))
+      return null;
     return context['eligibility'] as Map<String, dynamic>;
   }
 
@@ -3095,9 +3231,15 @@ class BusyProject {
     if (cancelled?.call() ?? false)
       throw CoreFailure('cancelled', 'Source assistance was cancelled');
     var capture = _sourceCaptures[root];
-    if (capture == null || !capture.snapshot.current(store) || capture.revision != _resourceRevision) {
-      capture = await _acquireSource(root, requestId: requestId,
-          cancelled: cancelled, onResourceRefreshed: onResourceRefreshed);
+    if (capture == null ||
+        !capture.snapshot.current(store) ||
+        capture.revision != _resourceRevision) {
+      capture = await _acquireSource(
+        root,
+        requestId: requestId,
+        cancelled: cancelled,
+        onResourceRefreshed: onResourceRefreshed,
+      );
     }
     final snapshot = capture.snapshot;
     if (!snapshot.resources.any((r) => r['id'] == resource)) {
@@ -3162,7 +3304,8 @@ class BusyProject {
     final AnalysisSnapshot snapshot;
     final int revision;
     if (action == 'folds') {
-      if (_closed) throw CoreFailure('access.closed', 'The source workspace is closed');
+      if (_closed)
+        throw CoreFailure('access.closed', 'The source workspace is closed');
       final source = store.buffers[resource];
       final Map<String, Object?> captured;
       if (source != null) {
@@ -3176,14 +3319,20 @@ class BusyProject {
         _verifyVirtualResource(resource);
         final path = Uri.parse(resource).toFilePath();
         final bytes = await accessFor(path).read(path);
-        captured = {...await DocumentBuffer.decode(path, bytes).snapshotAsync(), 'generation': 0};
+        captured = {
+          ...await DocumentBuffer.decode(path, bytes).snapshotAsync(),
+          'generation': 0,
+        };
       }
       revision = _resourceRevision;
       snapshot = AnalysisSnapshot(root: root, resources: [captured]);
     } else {
       final capture = await _objectCapture(
-        root, resource, requestId: '$requestId-collect',
-        cancelled: cancelled, onResourceRefreshed: onResourceRefreshed,
+        root,
+        resource,
+        requestId: '$requestId-collect',
+        cancelled: cancelled,
+        onResourceRefreshed: onResourceRefreshed,
       );
       snapshot = capture.snapshot;
       revision = capture.revision;
@@ -3404,7 +3553,10 @@ class BusyProject {
         ],
         'provenance': provenance,
       };
-      final (document, provenanceBytes) = await _encodeBundleFiles(output['text'] as String, metadata);
+      final (document, provenanceBytes) = await _encodeBundleFiles(
+        output['text'] as String,
+        metadata,
+      );
       return BundleOutput._(
         this,
         outputAccess,
@@ -3539,7 +3691,9 @@ class BusyProject {
       );
     }
     final snapshot = (await _objectCapture(
-      root, resource, requestId: requestId == null ? null : '$requestId:origin',
+      root,
+      resource,
+      requestId: requestId == null ? null : '$requestId:origin',
       cancelled: cancelled,
     )).snapshot;
     if (snapshot.identity != contextSnapshot ||
@@ -3777,7 +3931,9 @@ class BusyProject {
         'A source file changed after review; no proposed edits were applied',
       );
     }
-    if (plan is FileMovePlan || plan is FileCreationPlan || plan is FileDeletionPlan) {
+    if (plan is FileMovePlan ||
+        plan is FileCreationPlan ||
+        plan is FileDeletionPlan) {
       if (plan is FileMovePlan) await _verifyFileMove(plan);
       if (plan is FileCreationPlan) await _verifyFileCreation(plan);
       if (plan is FileDeletionPlan) await _verifyFileDeletion(plan);
@@ -3835,12 +3991,18 @@ class BusyProject {
       _changedDiskResources.isNotEmpty || _diskRefresh != null;
 
   Future<ResourceRefresh> refreshResources({bool reconcile = true}) {
-    final known = {...resourceFingerprints.keys, ...store.buffers.keys}.toList();
-    final reachable = reconcile ? known.toSet() : <String>{
-      for (var count = 0; count < 16 && count < known.length; count++)
-        known[(_reconcileOffset + count) % known.length],
-    };
-    if (known.isNotEmpty) _reconcileOffset = (_reconcileOffset + 16) % known.length;
+    final known = {
+      ...resourceFingerprints.keys,
+      ...store.buffers.keys,
+    }.toList();
+    final reachable = reconcile
+        ? known.toSet()
+        : <String>{
+            for (var count = 0; count < 16 && count < known.length; count++)
+              known[(_reconcileOffset + count) % known.length],
+          };
+    if (known.isNotEmpty)
+      _reconcileOffset = (_reconcileOffset + 16) % known.length;
     return _reconcileResources(reachable);
   }
 
@@ -3879,7 +4041,9 @@ class BusyProject {
       if (_standardResources.containsKey(id)) return;
       final b = store.buffers[id];
       final conflict = b?.externalConflict, version = store.resourceVersion(id);
-      final before = resourceFingerprints[id] ?? (identity: b?.diskIdentity, mode: b?.mode);
+      final before =
+          resourceFingerprints[id] ??
+          (identity: b?.diskIdentity, mode: b?.mode);
       ({String? identity, int? mode}) actual = (identity: null, mode: null);
       try {
         if (b != null) {
@@ -3888,13 +4052,16 @@ class BusyProject {
           actual = observed;
         } else {
           final path = Uri.parse(id).toFilePath(), capability = accessFor(path);
-          actual = (identity: await contentIdentityAsync(await capability.read(path)),
-              mode: await capability.mode(path));
+          actual = (
+            identity: await contentIdentityAsync(await capability.read(path)),
+            mode: await capability.mode(path),
+          );
         }
       } on Object {
         /* Deletion/inaccessibility has an identity too. */
       }
-      if (b == null && !_observeDisk(id, actual, expectedVersion: version)) return;
+      if (b == null && !_observeDisk(id, actual, expectedVersion: version))
+        return;
       // Source typing can advance a generation while the disk read is in
       // flight. It is already notified by the source owner, not a disk reload.
       // Content changes (including format-only changes) and conflict changes
@@ -3934,16 +4101,17 @@ class BusyProject {
     return _resourceChanges(changed);
   }
 
-  ResourceRefresh _resourceChanges(Set<String> changed) => ResourceRefresh(changed, {
-      for (final entry in dependencies.entries)
-        if (entry.value.any(changed.contains)) entry.key,
-      for (final entry in _exampleDependencies.entries)
-        if (entry.value.any(changed.contains)) entry.key,
-      for (final entry in _policyDependencies.entries)
-        if (entry.value.any(changed.contains)) entry.key,
-      for (final entry in _policyLookupKinds.entries)
-        if (entry.value.keys.any(changed.contains)) entry.key,
-    });
+  ResourceRefresh _resourceChanges(Set<String> changed) =>
+      ResourceRefresh(changed, {
+        for (final entry in dependencies.entries)
+          if (entry.value.any(changed.contains)) entry.key,
+        for (final entry in _exampleDependencies.entries)
+          if (entry.value.any(changed.contains)) entry.key,
+        for (final entry in _policyDependencies.entries)
+          if (entry.value.any(changed.contains)) entry.key,
+        for (final entry in _policyLookupKinds.entries)
+          if (entry.value.keys.any(changed.contains)) entry.key,
+      });
 
   Future<PropertySession?> proposeAndApply(
     String root,
@@ -3985,8 +4153,13 @@ class BusyProject {
         // A proposal uses its inspected capture. Read-only assistance may
         // reacquire invalidated inputs; doing that here would silently rebase
         // pending metadata before the exact commit-boundary disk check.
-        captured = _sourceCaptures[root] ?? await _objectCapture(root, b.id,
-            cancelled: current == null ? null : () => !current());
+        captured =
+            _sourceCaptures[root] ??
+            await _objectCapture(
+              root,
+              b.id,
+              cancelled: current == null ? null : () => !current(),
+            );
       } on CoreFailure catch (failure) {
         if (failure.code == 'cancelled' && current != null && !current()) {
           throw CoreFailure('proposal.stale', 'The edit was retired');
@@ -4050,7 +4223,10 @@ class BusyProject {
         result['snapshot'] != snap.identity ||
         !snap.current(store) ||
         contextRevision != null && contextRevision != _resourceRevision) {
-      throw CoreFailure('proposal.stale', 'Source changed while preparing the edit');
+      throw CoreFailure(
+        'proposal.stale',
+        'Source changed while preparing the edit',
+      );
     }
     final edits = [
       for (final e in result['edits'] as List)
@@ -4058,11 +4234,18 @@ class BusyProject {
     ];
     final range = result['nextRange'];
     final next = range == null ? null : List<int>.from(range as List);
-    final nextLength = b.text.length + edits.fold<int>(
-      0, (length, edit) => length + edit.replacement.length - (edit.end - edit.start),
-    );
-    if (next != null && (next.length != 2 || next[0] < 0 ||
-        next[1] < next[0] || next[1] > nextLength)) {
+    final nextLength =
+        b.text.length +
+        edits.fold<int>(
+          0,
+          (length, edit) =>
+              length + edit.replacement.length - (edit.end - edit.start),
+        );
+    if (next != null &&
+        (next.length != 2 ||
+            next[0] < 0 ||
+            next[1] < next[0] ||
+            next[1] > nextLength)) {
       throw CoreFailure(
         'proposal.range',
         'Accepted edit returned an invalid source target',
@@ -4088,12 +4271,14 @@ class BusyProject {
     final capture = BufferReloadCapture._(this, b);
     final diskPath = b.publishedPath, id = b.id;
     final version = store.resourceVersion(id);
-    bool observationCurrent() => capture.publicationCurrent && store.resourceVersion(id) == version;
+    bool observationCurrent() =>
+        capture.publicationCurrent && store.resourceVersion(id) == version;
     ({String? identity, int? mode})? observed(String? identity, int? mode) {
       if (!observationCurrent()) return null;
       final actual = (identity: identity, mode: mode);
       return _observeDisk(id, actual, expectedVersion: version) ? actual : null;
     }
+
     if (!b.publishedPresent) {
       final path = b.path;
       bool current() => capture.current && !b.publishedPresent;
@@ -4132,11 +4317,7 @@ class BusyProject {
         b.externalConflict = true;
         return observed(identity, mode);
       }
-      final read = DocumentBuffer.decode(
-        b.path,
-        bytes,
-        mode: mode,
-      );
+      final read = DocumentBuffer.decode(b.path, bytes, mode: mode);
       await beforeReload?.call();
       if (!observationCurrent()) return null;
       if (!capture.current || b.dirty) {
@@ -4207,7 +4388,7 @@ class BusyProject {
     store.retireHistory({b.id});
     store.adopt(b, read.text, hasBom: read.hasBom);
     b.baseline = read.text;
-      b.baselineHasBom = read.hasBom;
+    b.baselineHasBom = read.hasBom;
     b.diskIdentity = read.diskIdentity;
     b.mode = read.mode;
     b.externalConflict = false;

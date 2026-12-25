@@ -136,6 +136,35 @@ export function normalizeResourceUris(input:any) {
 }
 const same = (a: GraphTarget, b: GraphTarget) => a.resource === b.resource && a.pointer === b.pointer;
 
+/** Configured aliases are unordered. Resolve URI candidates first, then the
+ * final graph confirms their actual declaration roles before admission. */
+function configuredRetrieval(doc:SourceDocument,values:readonly string[],family:string,schemaRoot:boolean,pendingSchemaRoot=false):string|undefined {
+    const data=doc.root.value;
+    const candidates=(schema:boolean)=>values.filter(retrieval=>{
+        try{
+            let base=resolveUri(retrieval,doc.id).href;
+            const identities=new Set([base]);
+            if(String(data?.openapi).startsWith('3.2.')&&typeof data?.$self==='string'){
+                const uri=resolveUri(data.$self,base);
+                if(uri.hash)throw Error();
+                base=uri.href;identities.add(base);
+            }
+            if(schema&&modernFamily(family)&&typeof data?.$id==='string'){
+                const uri=resolveUri(data.$id,base);
+                if(uri.hash)throw Error();
+                uri.hash='';identities.add(uri.href);
+            }
+            return values.every(value=>identities.has(value));
+        }catch{return false;}
+    });
+    let selected=candidates(schemaRoot);
+    // A native document may acquire a separate root Schema role through an
+    // actual incoming reference. Unknown $id fields cannot displace a choice
+    // already established by the native declaration alone.
+    if(!selected.length&&pendingSchemaRoot)selected=candidates(true);
+    return selected.length===1?selected[0]:undefined;
+}
+
 /** A context-aware, located graph, including embedded JSON Schema resources.
  * Dynamic references retain their static target and possible scope entries.
  * Evaluation must supply its dynamic call stack; navigation cannot choose it.
@@ -404,7 +433,7 @@ export class ReferenceGraph {
      * enclosing schema resource. OAS 3.1.2 §4.3.1 requires complete context
      * discovery before a reference is deemed missing. Rebuild this same graph
      * from proven enclosing occurrences; never guess schema keywords in data. */
-    static capture(docs:ReadonlyMap<string,SourceDocument>,root:string,family:string,aliases:Map<string,string[]>=new Map(),occurrences:GraphTarget[]=[],planning:readonly PlanningOccurrence[]=[]):ReferenceGraph {
+    static capture(docs:ReadonlyMap<string,SourceDocument>,root:string,family:string,aliases:Map<string,string[]>=new Map(),occurrences:GraphTarget[]=[],planning:readonly PlanningOccurrence[]=[],unorderedAliases:ReadonlySet<string>=new Set()):ReferenceGraph {
         if(planning.length>ReferenceGraph.scopeBudget)throw new SourceError('limit.graph.planning','Planning occurrences exceed the captured scope bound');
         const contexts=new Map<string,PlanningOccurrence>();
         for(const occurrence of planning){
@@ -418,10 +447,14 @@ export class ReferenceGraph {
         const seeds=new Map([...occurrences,...contexts.values()].map(target=>[key(target.resource,target.pointer)+':'+target.kind,target]));
         let work=0;
         for(let pass=0;pass<=limits.depth;pass++) {
-            const graph=new ReferenceGraph(docs,root,family,aliases,[...seeds.values()],contexts);
+            const graph=new ReferenceGraph(docs,root,family,aliases,[...seeds.values()],contexts,unorderedAliases);
             work+=graph.scopes.size+graph.roleScopes.size;
             if(work>2*ReferenceGraph.scopeBudget)break;
-            if(!graph.contextChanges.size)return graph;
+            if(!graph.contextChanges.size){
+                for(const resource of unorderedAliases)if(!graph.configuredAliasesMatch(resource,aliases.get(resource)??[]))
+                    throw new SourceError('resource.base.ambiguous','Configured identities do not establish one retrieval base and actual root declarations',docs.get(resource)?.root.range);
+                return graph;
+            }
             const before=seeds.size;
             // A native interpretation can establish schema roots inside data
             // that an enclosing schema treats as an opaque annotation. Admit
@@ -442,7 +475,19 @@ export class ReferenceGraph {
         throw new SourceError('limit.graph.context','The captured schema contexts could not stabilize within the bounded graph budget',range,'unsupported',{resource:root,pointer:'',range});
     }
 
-    constructor(readonly docs: ReadonlyMap<string, SourceDocument>, readonly root: string, readonly family: string, aliases: Map<string, string[]> = new Map(), occurrences: GraphTarget[] = [],planning:ReadonlyMap<string,PlanningOccurrence>=new Map()) {
+    /** The same actual-role admission applies to newly constructed graphs and
+     * exact cached captures. URI candidates alone do not grant declaration roles. */
+    configuredAliasesMatch(resource:string,values:readonly string[]):boolean {
+        const doc=this.docs.get(resource),retrieval=this.retrievals.get(resource),document=this.documentScopes.get(resource);
+        if(!doc||!retrieval||!document)return false;
+        const identities=new Set([retrieval,document.base]);
+        const schema=this.scopeAs(resource,'','schema'),schemaRoot=schema?.baseOrigin==='schema'&&schema.resourcePointer==='';
+        if(schema&&schemaRoot)identities.add(schema.base);
+        return values.every(value=>identities.has(value))&&(values.length<=1||
+            configuredRetrieval(doc,values,schema?.family??document.family,schemaRoot)===retrieval);
+    }
+
+    constructor(readonly docs: ReadonlyMap<string, SourceDocument>, readonly root: string, readonly family: string, aliases: Map<string, string[]> = new Map(), occurrences: GraphTarget[] = [],planning:ReadonlyMap<string,PlanningOccurrence>=new Map(),unorderedAliases:ReadonlySet<string>=new Set()) {
         // Register identities before resolving any edge, so ordering cannot
         // make duplicate identifiers pick an arbitrary physical document.
         for (const doc of docs.values()) {
@@ -464,7 +509,12 @@ export class ReferenceGraph {
             // Unversioned external fragments use the OAS dialect (3.1.2
             // §4.8.24.5 / 3.2.1 §4.24.7), not an entry document's override.
             const defaultDialect = defaultSchemaDialect(documentFamily);
-            const approvedIdentity = aliases.get(doc.id)?.[0];
+            const configured=aliases.get(doc.id)??[];
+            const unordered=unorderedAliases.has(doc.id)&&configured.length>1;
+            const approvedIdentity = unordered
+                ?configuredRetrieval(doc,configured,documentFamily,!specification,!!specification)
+                :configured[0];
+            if(unordered&&!approvedIdentity)throw new SourceError('resource.base.ambiguous','Configured identities do not establish one retrieval base',doc.root.range);
             let base = resolveUri(approvedIdentity??doc.id, doc.id).href;
             this._retrievals.set(doc.id, base);
             if (String(data?.openapi).startsWith('3.2.') && typeof data?.$self === 'string') {

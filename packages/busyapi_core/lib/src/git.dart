@@ -358,14 +358,22 @@ class GitRepository {
 
   Future<GitStatus> status({RunCancellation? cancellation}) async {
     final result = await _command(
-      const ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all'],
+      const [
+        'status',
+        '--porcelain=v2',
+        '-z',
+        '--branch',
+        '--untracked-files=all',
+      ],
       readOnly: true,
       cancellation: cancellation,
     );
     await onPhase?.call('status:captured');
     var commit = info.commit, ahead = 0, behind = 0;
     String? branch = info.branch, upstream;
-    final fields = utf8.decode(result.stdout, allowMalformed: false).split('\u0000');
+    final fields = utf8
+        .decode(result.stdout, allowMalformed: false)
+        .split('\u0000');
     final changes = <GitChange>[];
     for (var index = 0; index < fields.length; index++) {
       final field = fields[index];
@@ -1253,8 +1261,7 @@ class GitRepository {
             );
           final identity = (normalized['uris'] as List)[i] as String;
           final id = Uri.file(path).toString();
-          if (mappings.containsKey(identity) && mappings[identity] != id ||
-              mappings.entries.any((e) => e.value == id && e.key != identity))
+          if (mappings.containsKey(identity) && mappings[identity] != id)
             throw GitFailure(
               'resource.collision',
               'Historical resource mappings are ambiguous',
@@ -1281,24 +1288,39 @@ class GitRepository {
     };
     final unavailable = <String>{};
     late AnalysisSnapshot snapshot;
-    late Map<String, dynamic> analysis;
+    AnalysisSnapshot captureSnapshot() => AnalysisSnapshot(
+      root: rootId,
+      resources: resources.values.toList(),
+      configuration: [if (configuration != null) configuration],
+      engineIdentity: engine.assetIdentity,
+      boundaries: [boundary],
+    );
     for (var depth = 0; ; depth++) {
       cancellation?.throwIfCancelled();
-      snapshot = AnalysisSnapshot(
-        root: rootId,
-        resources: resources.values.toList(),
-        configuration: [if (configuration != null) configuration],
-        engineIdentity: engine.assetIdentity,
-        boundaries: [boundary],
+      snapshot = captureSnapshot();
+      final unorderedAliases = configuredAliasResources(
+        snapshot.resources,
+        mappings,
       );
-      analysis = await engine.request('analyse', snapshot.toJson());
-      if (analysis['snapshot'] != snapshot.identity)
-        throw GitFailure(
-          'git.protocol',
-          'Historical analysis returned an unrelated snapshot',
-        );
+      final acquired = await engine.request('acquireSources', {
+        ...snapshot.toJson(),
+        if (unorderedAliases.isNotEmpty) 'unorderedAliases': unorderedAliases,
+      });
+      final aliasOrders = admitSourceAcquisition(
+        acquired,
+        root: rootId,
+        snapshot: snapshot.identity,
+        resources: resources,
+        unorderedAliases: unorderedAliases,
+      );
+      for (final order in aliasOrders.entries) {
+        resources[order.key] = {
+          ...resources[order.key]!,
+          'aliases': order.value,
+        };
+      }
       final missing = <String>{
-        for (final ref in analysis['references'] as List? ?? [])
+        for (final ref in acquired['references'] as List)
           if (ref['targetResource'] is String &&
               !resources.containsKey(
                 mappings[ref['targetResource']] ?? ref['targetResource'],
@@ -1306,7 +1328,10 @@ class GitRepository {
               !unavailable.contains(ref['targetResource']))
             ref['targetResource'] as String,
       };
-      if (missing.isEmpty) break;
+      if (missing.isEmpty) {
+        snapshot = captureSnapshot();
+        break;
+      }
       if (depth >= 128 || resources.length + missing.length > 2048)
         throw GitFailure(
           'limit.git.resources',
@@ -1337,6 +1362,14 @@ class GitRepository {
             .toList();
         resources[id] = {...source, if (aliases.isNotEmpty) 'aliases': aliases};
       }
+    }
+    // Discovery does not construct feedback for every partial dependency set.
+    final analysis = await engine.request('analyse', snapshot.toJson());
+    if (analysis['snapshot'] != snapshot.identity) {
+      throw GitFailure(
+        'git.protocol',
+        'Historical analysis returned an unrelated snapshot',
+      );
     }
     return GitHistoricalSnapshot(
       commit: commit,

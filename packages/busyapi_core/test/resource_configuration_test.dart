@@ -7,6 +7,323 @@ import 'package:test/test.dart';
 import 'test_support.dart';
 
 void main() {
+  test('configured declaration remains editable during syntax errors and repairs revalidate aliases', () async {
+    final temp = await Directory.systemTemp.createTemp('busyapi-alias-edit-');
+    addTearDown(() => temp.delete(recursive: true));
+    final root = File('${temp.path}/root.json'),
+        model = File('${temp.path}/model.json'),
+        manifest = File('${temp.path}/busyapi.yaml');
+    const retrieval = 'https://z.invalid/contracts/source.json',
+        identity = 'https://z.invalid/contracts/model.json';
+    final original = jsonEncode({
+      'openapi': '3.2.1',
+      'info': {'title': 'Editable', 'version': '1'},
+      'paths': <String, Object?>{},
+      'components': {
+        'schemas': {
+          'Use': {r'$ref': retrieval},
+        },
+      },
+    });
+    const modelText = r'{"$id":"model.json","type":"integer"}';
+    await root.writeAsString(original);
+    await model.writeAsString(modelText);
+    const config =
+        'version: 1\nroots: [{name: Main, path: root.json}]\nresourceMappings:\n  "$retrieval": model.json\n  "$identity": model.json\n';
+    await manifest.writeAsString(config);
+    final engine = EngineProcess(
+      executable: runtimeNode,
+      helper: runtimeHelper,
+    );
+    addTearDown(engine.close);
+    final project = await BusyProject.open(temp.path, engine);
+    addTearDown(project.close);
+    expect((await project.check(project.roots.single.id))['complete'], true);
+    final buffer = await project.buffer(model.uri.toString());
+    project.store.replace(buffer.id, r'{"$id":');
+    AnalysisSnapshot? pending;
+    final feedback = await project.check(
+      project.roots.single.id,
+      onSnapshot: (value) => pending = value,
+    );
+    expect(feedback['complete'], false);
+    expect(
+      (feedback['findings'] as List).any(
+        (finding) =>
+            finding['resource'] == model.uri.toString() &&
+            finding['category'] == 'syntax',
+      ),
+      true,
+      reason: '$feedback',
+    );
+    expect(
+      pending!.resources.singleWhere(
+        (resource) => resource['id'] == buffer.id,
+      )['aliases'],
+      isEmpty,
+    );
+    expect(buffer.text, r'{"$id":');
+    project.store.replace(
+      buffer.id,
+      r'{"$id":"changed.json","type":"integer"}',
+    );
+    await expectLater(
+      project.check(project.roots.single.id),
+      throwsA(
+        isA<CoreFailure>().having(
+          (error) => error.code,
+          'code',
+          'resource.base.ambiguous',
+        ),
+      ),
+    );
+    project.store.replace(buffer.id, modelText);
+    AnalysisSnapshot? repaired;
+    final checked = await project.check(
+      project.roots.single.id,
+      onSnapshot: (value) => repaired = value,
+    );
+    expect(checked['complete'], true, reason: '$checked');
+    expect(
+      repaired!.resources.singleWhere(
+        (resource) => resource['id'] == buffer.id,
+      )['aliases'],
+      [retrieval, identity],
+    );
+    expect(buffer.text, modelText);
+    final primary = await project.buffer(root.uri.toString());
+    for (final changed in [
+      r'{"openapi":',
+      jsonEncode({
+        'info': {'title': 'Missing version', 'version': '1'},
+        'paths': <String, Object?>{},
+      }),
+    ]) {
+      project.store.replace(primary.id, changed);
+      final incomplete = await project.check(project.roots.single.id);
+      expect(incomplete['complete'], false);
+      expect(
+        (incomplete['findings'] as List).any(
+          (finding) =>
+              finding['resource'] == primary.id &&
+              (finding['category'] == 'syntax' ||
+                  finding['code'] == 'version.missing'),
+        ),
+        true,
+        reason: '$incomplete',
+      );
+      expect(primary.text, changed);
+      project.store.replace(primary.id, original);
+      expect((await project.check(project.roots.single.id))['complete'], true);
+    }
+    expect(await root.readAsString(), original);
+    expect(await model.readAsString(), modelText);
+    expect(await manifest.readAsString(), config);
+  });
+  for (final kind in ['schema', 'self']) {
+    for (final relative in [false, true]) {
+      for (final retrievalFirst in [false, true]) {
+        test(
+          'configured $kind identities canonicalize before capture and cold reopen relative=$relative retrievalFirst=$retrievalFirst',
+          () async {
+            final temp = await Directory.systemTemp.createTemp(
+              'busyapi-configured-aliases-',
+            );
+            addTearDown(() => temp.delete(recursive: true));
+            final directory = await Directory('${temp.path}/source').create();
+            final root = File('${directory.path}/root.json'),
+                model = File('${directory.path}/model.json'),
+                child = File('${directory.path}/child.json'),
+                manifest = File('${directory.path}/busyapi.yaml');
+            final retrieval =
+                    'https://${retrievalFirst ? 'a' : 'z'}.invalid/contracts/${relative ? (retrievalFirst ? 'a' : 'z') : 'source'}.json',
+                declared = relative
+                    ? '${retrievalFirst ? 'z' : 'a'}.json'
+                    : 'https://${retrievalFirst ? 'z' : 'a'}.invalid/model.json',
+                identity = Uri.parse(retrieval).resolve(declared).toString(),
+                childIdentity = Uri.parse(identity)
+                    .resolve('child.json')
+                    .toString();
+            final original = jsonEncode({
+              'openapi': '3.2.1',
+              if (kind == 'self') r'$self': declared,
+              'info': {'title': 'Configured aliases', 'version': '1'},
+              'paths': <String, Object?>{},
+              'components': {
+                'schemas': {
+                  'Use': {r'$ref': kind == 'self' ? 'child.json' : retrieval},
+                },
+              },
+            });
+            final modelText = jsonEncode({
+              r'$id': declared,
+              r'$ref': 'child.json',
+              'type': 'integer',
+            });
+            const childText = '{"type":"integer","enum":[9007199254740993.00]}';
+            await root.writeAsString(original);
+            if (kind == 'schema') await model.writeAsString(modelText);
+            await child.writeAsString(childText);
+            final selected = kind == 'self' ? 'root.json' : 'model.json';
+            final mappings = [
+              '${jsonEncode(identity)}: $selected',
+              '${jsonEncode(retrieval)}: $selected',
+              '${jsonEncode(childIdentity)}: child.json',
+            ];
+            final config =
+                'version: 1\nroots: [{name: Main, path: root.json}]\nresourceMappings:\n${mappings.map((row) => '  $row\n').join()}';
+            await manifest.writeAsString(config);
+            final engine = EngineProcess(
+              executable: runtimeNode,
+              helper: runtimeHelper,
+            );
+            addTearDown(engine.close);
+            final project = await BusyProject.open(directory.path, engine);
+            addTearDown(project.close);
+            Future<void> check(BusyProject owner) async {
+              AnalysisSnapshot? snapshot;
+              final checked = await owner.check(
+                owner.roots.single.id,
+                onSnapshot: (value) => snapshot = value,
+              );
+              expect(checked['status'], 'complete', reason: '$checked');
+              expect(checked['complete'], true);
+              expect(checked['snapshot'], snapshot!.sourceIdentity);
+              expect(checked['contextSnapshot'], snapshot!.identity);
+              final packet = snapshot!.resources.singleWhere(
+                (resource) => (resource['id'] as String).endsWith('/$selected'),
+              );
+              expect(packet['aliases'], [retrieval, identity]);
+              expect(snapshot!.toJson().containsKey('unorderedAliases'), false);
+              final evaluated = await engine.request('evaluateSchemas', {
+                ...snapshot!.toJson(),
+                'runtimeInstances': [
+                  for (final text in [
+                    '9007199254740993',
+                    '9007199254740992',
+                    '"wrong"',
+                  ])
+                    {
+                      'subject': 'response-body',
+                      'location': text,
+                      'text': text,
+                      'schema': {
+                        'resource': owner.roots.single.id,
+                        'pointer': '/components/schemas/Use',
+                      },
+                    },
+                ],
+              });
+              expect(evaluated['complete'], true, reason: '$evaluated');
+              final outcomes = (evaluated['runtimeEvaluations'] as List)
+                  .cast<Map>();
+              expect(outcomes, hasLength(3));
+              expect(outcomes.map((outcome) => outcome['complete']), [
+                true,
+                true,
+                true,
+              ]);
+              expect(outcomes.map((outcome) => outcome['valid']), [
+                true,
+                false,
+                false,
+              ]);
+            }
+
+            await check(project);
+            expect(await root.readAsString(), original);
+            if (kind == 'schema') expect(await model.readAsString(), modelText);
+            expect(await child.readAsString(), childText);
+            expect(await manifest.readAsString(), config);
+            await directory.rename('${temp.path}/moved');
+            final reopened = await BusyProject.open(
+              '${temp.path}/moved',
+              engine,
+            );
+            addTearDown(reopened.close);
+            await check(reopened);
+            expect(
+              await File('${temp.path}/moved/root.json').readAsString(),
+              original,
+            );
+            expect(
+              await File('${temp.path}/moved/child.json').readAsString(),
+              childText,
+            );
+            expect(
+              await File('${temp.path}/moved/busyapi.yaml').readAsString(),
+              config,
+            );
+          },
+        );
+      }
+    }
+  }
+  for (final mode in [
+    'unrelated',
+    'literal-id',
+    'legacy-id',
+    'restricted-id',
+  ]) {
+    test(
+      'configured aliases reject $mode without interpreting literal declarations',
+      () async {
+        final temp = await Directory.systemTemp.createTemp(
+          'busyapi-alias-rejection-',
+        );
+        addTearDown(() => temp.delete(recursive: true));
+        final root = File('${temp.path}/root.json'),
+            model = File('${temp.path}/model.json'),
+            manifest = File('${temp.path}/busyapi.yaml');
+        const retrieval = 'https://a.invalid/source.json',
+            identity = 'https://z.invalid/model.json';
+        final native = mode == 'literal-id',
+            selected = native ? 'root.json' : 'model.json';
+        final original = jsonEncode({
+          'openapi': mode == 'restricted-id' ? '3.0.4' : '3.2.1',
+          'info': {'title': 'Ambiguous aliases', 'version': '1'},
+          'paths': <String, Object?>{},
+          if (native) r'$id': identity,
+          if (!native)
+            'components': {
+              'schemas': {
+                'Use': {r'$ref': retrieval},
+              },
+            },
+        });
+        await root.writeAsString(original);
+        final modelText = jsonEncode({
+          'type': 'integer',
+          if (mode == 'legacy-id') 'id': identity,
+          if (mode == 'restricted-id') r'$id': identity,
+        });
+        if (!native) await model.writeAsString(modelText);
+        final config =
+            'version: 1\nroots: [{name: Main, path: root.json}]\nresourceMappings:\n  "$retrieval": $selected\n  "$identity": $selected\n';
+        await manifest.writeAsString(config);
+        final engine = EngineProcess(
+          executable: runtimeNode,
+          helper: runtimeHelper,
+        );
+        addTearDown(engine.close);
+        final project = await BusyProject.open(temp.path, engine);
+        addTearDown(project.close);
+        await expectLater(
+          project.check(project.roots.single.id),
+          throwsA(
+            isA<CoreFailure>().having(
+              (error) => error.code,
+              'code',
+              'resource.base.ambiguous',
+            ),
+          ),
+        );
+        expect(await root.readAsString(), original);
+        if (!native) expect(await model.readAsString(), modelText);
+        expect(await manifest.readAsString(), config);
+      },
+    );
+  }
   for (final version in ['3.1.2', '3.2.1']) {
     for (final json in [false, true]) {
       test(

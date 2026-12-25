@@ -53,14 +53,19 @@ function canonicalCapture(input:any):boolean {
         ids.add(resource.id);return true;
     });
 }
-function sameCapture(context:GraphContext,input:any):boolean {
+function sameCapture(context:GraphContext,input:any,unorderedAliases:ReadonlySet<string>=new Set()):boolean {
     const captured=graphInput(context.graph);
     return captured.root===input.root&&captured.resources.length===input.resources.length&&captured.resources.every((resource,index)=>{
         const current=input.resources[index];
         return resource.id===current.id&&resource.text===current.text&&resource.generation===current.generation&&
             resource.identity===current.identity&&resource.hasBom===current.hasBom&&
             Object.hasOwn(resource,'identity')===Object.hasOwn(current,'identity')&&Object.hasOwn(resource,'hasBom')===Object.hasOwn(current,'hasBom')&&
-            (resource.aliases===undefined?current.aliases===undefined:current.aliases?.length===resource.aliases.length&&resource.aliases.every((alias,index)=>alias===current.aliases[index]));
+            (resource.aliases===undefined?current.aliases===undefined:current.aliases?.length===resource.aliases.length&&
+                (unorderedAliases.has(resource.id)
+                    ?resource.aliases.every(alias=>current.aliases.includes(alias))&&current.aliases.every((alias:string)=>resource.aliases!.includes(alias))&&
+                        resource.aliases.every((alias,index)=>index===0?alias===context.graph.retrievals.get(resource.id):index===1||resource.aliases![index-1]<=alias)&&
+                        context.graph.configuredAliasesMatch(resource.id,current.aliases)
+                    :resource.aliases.every((alias,index)=>alias===current.aliases[index])));
     });
 }
 /** Reuse the exact approved capture, including planner interpretation. */
@@ -92,9 +97,11 @@ export function parseResource(resource:Resource):SourceDocument {
 }
 // Internal contextual views may share the already-admitted byte set. Fresh
 // raw calls still validate packets at the original return boundary, even hits.
-export function createGraph(input: any,intent:'ordinary'|'planner'='planner',capturedExamples?:CapturedExampleResources) {
+export function createGraph(input: any,intent:'ordinary'|'planner'='planner',capturedExamples?:CapturedExampleResources,unorderedAliases:ReadonlySet<string>=new Set()) {
     const reusable=intent==='ordinary'&&canonicalCapture(input);
-    if(reusable)for(const [context,cost]of contextualGraphs)if(sameCapture(context,input)){
+    // Unordered acquisition may reuse only the same exact bytes whose actual
+    // root roles establish the same unique retrieval; ordered aliases stay exact.
+    if(reusable)for(const [context,cost]of contextualGraphs)if(sameCapture(context,input,unorderedAliases)){
         contextualGraphs.delete(context);contextualGraphs.set(context,cost);
         return {...context,exampleResources:capturedExamples??new CapturedExampleResources(input.exampleResources)};
     }
@@ -104,8 +111,10 @@ export function createGraph(input: any,intent:'ordinary'|'planner'='planner',cap
     const declaration = specificationDeclaration(root.root.value);
     if (declaration.status !== 'supported') throw new SourceError(declaration.code, declaration.message, root.dataNode(declaration.pointer)?.range);
     const family = declaration.specification.family;
-    const graph=ReferenceGraph.capture(docs, input.root, family, new Map(input.resources.map((r: Resource) => [r.id, r.aliases ?? []])), input.occurrences);
-    const resources=Object.freeze((input.resources as Resource[]).map(resource=>Object.freeze({...resource,...(resource.aliases?{aliases:Object.freeze([...resource.aliases])}:{} )})));
+    const graph=ReferenceGraph.capture(docs, input.root, family, new Map(input.resources.map((r: Resource) => [r.id, r.aliases ?? []])), input.occurrences,[],unorderedAliases);
+    const resources=Object.freeze((input.resources as Resource[]).map(resource=>Object.freeze({...resource,...(resource.aliases?{aliases:Object.freeze(unorderedAliases.has(resource.id)
+        ?[graph.retrievals.get(resource.id)!,...resource.aliases.filter(alias=>alias!==graph.retrievals.get(resource.id)).sort()]
+        :[...resource.aliases])}:{} )})));
     const occurrences=input.occurrences&&Object.freeze((input.occurrences as GraphTarget[]).map(({resource,pointer,kind})=>Object.freeze({resource,pointer,kind})));
     Object.defineProperty(graph,ownedGraphCapture,{value:Object.freeze({root:input.root,resources,...(occurrences?{occurrences}:{})})});
     if(reusable){

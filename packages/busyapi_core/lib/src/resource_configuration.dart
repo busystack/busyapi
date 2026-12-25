@@ -168,14 +168,8 @@ extension ResourceConfiguration on BusyProject {
               'resource.collision',
               'One configured identity names different local resources',
             );
-          if ({
-            ...mappings,
-            ...approved,
-          }.entries.any((e) => e.value == resource && e.key != identity))
-            throw CoreFailure(
-              'resource.base.ambiguous',
-              'One local resource has different configured retrieval identities',
-            );
+          // Configured keys are an unordered identity set. Acquisition checks
+          // their actual declarations before selecting one retrieval base.
           mappings[identity] = resource;
           if ({...approved, ...mappings}.length > 256)
             throw CoreFailure(
@@ -219,7 +213,10 @@ extension ResourceConfiguration on BusyProject {
       }
       source = await b.snapshotAsync();
       mode = b.mode;
-      resourceFingerprints.putIfAbsent(b.id, () => (identity: b.diskIdentity, mode: b.mode));
+      resourceFingerprints.putIfAbsent(
+        b.id,
+        () => (identity: b.diskIdentity, mode: b.mode),
+      );
     } else if (!await access.missing(path)) {
       final version = store.resourceVersion(_manifestResource);
       final bytes = await access.read(path);
@@ -230,9 +227,19 @@ extension ResourceConfiguration on BusyProject {
         );
       try {
         mode = await access.mode(path);
-        source = await DocumentBuffer.decode(path, bytes, mode: mode).snapshotAsync();
-        if (!_observeDisk(_manifestResource, (identity: source['identity'] as String, mode: mode), expectedVersion: version)) {
-          throw CoreFailure('snapshot.changed', 'The configuration observation was retired during acquisition');
+        source = await DocumentBuffer.decode(
+          path,
+          bytes,
+          mode: mode,
+        ).snapshotAsync();
+        if (!_observeDisk(_manifestResource, (
+          identity: source['identity'] as String,
+          mode: mode,
+        ), expectedVersion: version)) {
+          throw CoreFailure(
+            'snapshot.changed',
+            'The configuration observation was retired during acquisition',
+          );
         }
       } on FormatException {
         throw CoreFailure(

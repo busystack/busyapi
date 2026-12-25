@@ -5,7 +5,7 @@ import {swaggerSchemaRulesRevision,swaggerNativeMetaView} from './swagger_schema
 import {discriminatorContextRevision} from './discriminator_semantics';
 import {multipartProjectionRevision} from './schema_reference_projection';
 import { children, standardOperationMethods, hasSchemaReferenceSiblings } from './contexts';
-import { ReferenceGraph, supportedSchemaDialect, referenceMarkdownContext, schemaRoleContextRevision,type GraphReference } from './reference_graph';
+import { ReferenceGraph, normalizeResourceUris, supportedSchemaDialect, referenceMarkdownContext, schemaRoleContextRevision,type GraphReference } from './reference_graph';
 import { fieldsForScope, removableField, allowsExtensions, componentFamily, componentLocation, authoringFieldRevision, authoringRestrictions } from './authoring';
 import {sameSchemaValueForms, allowsSchemaValue, schemaOccurrenceForms, schemaEntryForms} from './schema_value_forms';
 import type {SchemaValueForms} from './schema_value_forms';
@@ -70,8 +70,8 @@ function sourceDocuments(input:any,context?:ReturnType<typeof createGraph>) {
 }
 function sourceGraph(input:any,docs:ReadonlyMap<string,SourceDocument>,family:string) {
     return isNativeFamily(family)&&docs.size===input.resources.length
-        ?createGraph({root:input.root,resources:input.resources},'ordinary').graph
-        :ReferenceGraph.capture(docs,input.root,family,new Map(input.resources.map((resource:Resource)=>[resource.id,resource.aliases??[]])));
+        ?createGraph({root:input.root,resources:input.resources},'ordinary',undefined,new Set<string>(input.unorderedAliases??[])).graph
+        :ReferenceGraph.capture(docs,input.root,family,new Map(input.resources.map((resource:Resource)=>[resource.id,resource.aliases??[]])),[],[],new Set<string>(input.unorderedAliases??[]));
 }
 const acquisitionReference=(reference:GraphReference)=>({resource:reference.resource,pointer:reference.pointer,keyword:reference.keyword,kind:reference.kind,connection:reference.connection,
     resolution:reference.resolution,targetResource:reference.targetResource,candidateResources:reference.candidateResources});
@@ -118,15 +118,39 @@ function discoverEntries(input:{resources:Resource[];captureEntries:string[]},pr
  * which feedback/evaluation to run after Core has closed this acquisition. */
 export function acquireSources(input:any) {
     if(input.captureEntries!==undefined&&(!Array.isArray(input.captureEntries)||input.captureEntries.length>128||input.captureEntries.some((root:unknown)=>typeof root!=='string')))throw new SourceError('analysis.discovery','Entry discovery requires at most 128 captured entry identities');
+    if(input.unorderedAliases!==undefined&&(!Array.isArray(input.unorderedAliases)||input.unorderedAliases.length>256||new Set(input.unorderedAliases).size!==input.unorderedAliases.length||input.unorderedAliases.some((id:unknown)=>typeof id!=='string'||!input.resources.some((resource:Resource)=>resource.id===id))))throw new SourceError('resource.identity','Invalid configured alias resource set');
+    const unorderedAliases=new Set<string>(input.unorderedAliases??[]);
+    const configured=(input.resources as Resource[]).filter(resource=>unorderedAliases.has(resource.id));
+    if(configured.reduce((sum,resource)=>sum+(resource.aliases?.length??0),0)>256)throw new SourceError('resource.limit','Configured aliases exceed 256 resource identities');
+    for(const resource of configured){
+        const values=resource.aliases;
+        if(!Array.isArray(values)||!values.length||values.some(value=>typeof value!=='string'||value.length>65536)||new Set(values).size!==values.length)throw new SourceError('resource.identity','Invalid configured alias set');
+        const normalized=normalizeResourceUris({values});
+        if(normalized.uris.some((uri:string,index:number)=>uri!==values[index]))throw new SourceError('resource.identity','Configured aliases require canonical absolute identities');
+    }
     const {docs,problems}=sourceDocuments(input),root=docs.get(input.root);
     const findings:any[]=problems.map(({resource,category,code,message,range})=>({resource:resource.id,category,code,...safeFinding(message,''),range:range??[0,0]}));
-    if(!root)return {version:1,snapshot:input.snapshot,rootParsed:false,roots:[input.root],references:[],externalExamples:[],findings};
+    if(!root)return {version:1,snapshot:input.snapshot,rootParsed:false,roots:[input.root],references:[],externalExamples:[],aliasOrders:[],findings};
     const declaration=specificationDeclaration(root.root.value),family=declaration.status==='supported'?declaration.specification.family:'';
     if(declaration.status!=='supported')findings.push({resource:root.id,category:'openapi',code:declaration.code,...safeFinding(declaration.message,declaration.pointer),range:root.dataNode(declaration.pointer)?.range??[0,0]});
-    const graph=sourceGraph(input,docs,family);
+    // A syntax edit can temporarily remove a declaration. Keep its physical
+    // source editable, without turning an unordered key into a semantic base.
+    const primaryPending=declaration.status!=='supported'||problems.some(problem=>problem.resource.id===input.root&&problem.category==='syntax');
+    const pendingAliases=new Set(configured.filter(resource=>primaryPending||problems.some(problem=>problem.resource.id===resource.id&&problem.category==='syntax')).map(resource=>resource.id));
+    const interpreted=pendingAliases.size?{...input,
+        resources:(input.resources as Resource[]).map(resource=>pendingAliases.has(resource.id)?{...resource,aliases:[]}:resource),
+        unorderedAliases:[...unorderedAliases].filter(id=>!pendingAliases.has(id)),
+    }:input;
+    const graph=sourceGraph(interpreted,docs,family);
     for(const issue of graph.issues)findings.push({resource:issue.resource,category:'openapi',code:issue.code,...safeFinding(issue.message,issue.pointer),range:docs.get(issue.resource)?.dataNode(issue.pointer)?.range??[0,0]});
-    const requirements=input.captureEntries?discoverEntries(input,graph):{roots:[input.root],references:graph.entryReferences().map(acquisitionReference),externalExamples:externalExampleRequests(graph)};
-    return {...requirements,version:1,snapshot:input.snapshot,rootParsed:true,findings};
+    const requirements=input.captureEntries?discoverEntries(interpreted,graph):{roots:[input.root],references:graph.entryReferences().map(acquisitionReference),externalExamples:externalExampleRequests(graph)};
+    const aliasOrders=configured.map(resource=>{
+        if(pendingAliases.has(resource.id))return {resource:resource.id,aliases:[]};
+        const retrieval=graph.retrievals.get(resource.id);
+        if(!retrieval)throw new SourceError('resource.base.ambiguous','Configured identities require a parsed resource before selecting a retrieval base');
+        return {resource:resource.id,aliases:[retrieval,...resource.aliases!.filter(value=>value!==retrieval).sort()]};
+    });
+    return {...requirements,version:1,snapshot:input.snapshot,rootParsed:true,aliasOrders,findings};
 }
 export function analyse(input: any, context?: ReturnType<typeof createGraph>) {
     const started = performance.now();

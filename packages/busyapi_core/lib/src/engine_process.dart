@@ -8,6 +8,126 @@ import 'package:path/path.dart' as p;
 
 import 'model.dart';
 
+/// Configuration keys have no retrieval order. Ordinary Engine aliases do.
+List<String> configuredAliasResources(
+  Iterable<Map<String, Object?>> resources,
+  Map<String, String> mappings,
+) => [
+  for (final resource in resources)
+    if ((resource['aliases'] as List? ?? const []).length > 1 &&
+        (resource['aliases'] as List).every(
+          (alias) => mappings[alias] == resource['id'],
+        ))
+      resource['id'] as String,
+];
+
+/// Validate acquisition before either live or historical IO adopts its alias
+/// order. The returned metadata belongs in a new final immutable snapshot.
+Map<String, List<String>> admitSourceAcquisition(
+  Map<String, dynamic> result, {
+  required String root,
+  required String snapshot,
+  required Map<String, Map<String, Object?>> resources,
+  required List<String> unorderedAliases,
+  Iterable<String>? roots,
+}) {
+  if (result['snapshot'] != snapshot) {
+    throw CoreFailure(
+      'engine.snapshot',
+      'Source acquisition returned an unrelated snapshot identity',
+    );
+  }
+  final references = result['references'];
+  if (result['version'] != 1 ||
+      result['rootParsed'] is! bool ||
+      result['roots'] is! List ||
+      (result['roots'] as List).length > 256 ||
+      (result['roots'] as List).any((value) => value is! String) ||
+      result['rootParsed'] == true &&
+          !(roots ?? [root]).every(
+            (id) => (result['roots'] as List).contains(id),
+          ) ||
+      references is! List ||
+      references.length > 2000000 ||
+      references.any(
+        (value) =>
+            value is! Map ||
+            value['resource'] is! String ||
+            value['pointer'] is! String ||
+            value['keyword'] is! String ||
+            value['kind'] is! String ||
+            value['resolution'] is! String ||
+            value['targetResource'] != null &&
+                value['targetResource'] is! String ||
+            value['candidateResources'] != null &&
+                (value['candidateResources'] is! List ||
+                    (value['candidateResources'] as List).any(
+                      (candidate) => candidate is! String,
+                    )),
+      )) {
+    throw CoreFailure(
+      'engine.source-acquisition',
+      'The engine returned invalid source acquisition requirements',
+    );
+  }
+  final aliasOrders = result['aliasOrders'];
+  if (aliasOrders is! List ||
+      aliasOrders.length !=
+          (result['rootParsed'] == true ? unorderedAliases.length : 0)) {
+    throw CoreFailure(
+      'engine.source-acquisition',
+      'The engine returned invalid configured alias ordering',
+    );
+  }
+  final ordered = <String, List<String>>{};
+  for (final order in aliasOrders) {
+    if (order is! Map ||
+        order['resource'] is! String ||
+        !unorderedAliases.contains(order['resource']) ||
+        ordered.containsKey(order['resource']) ||
+        order['aliases'] is! List) {
+      throw CoreFailure(
+        'engine.source-acquisition',
+        'The engine returned invalid configured alias ordering',
+      );
+    }
+    final id = order['resource'] as String,
+        aliases = order['aliases'] as List,
+        original = resources[id]!['aliases'] as List,
+        findings = result['findings'];
+    final pending =
+        aliases.isEmpty &&
+        findings is List &&
+        findings.any(
+          (finding) =>
+              finding is Map &&
+              ((finding['resource'] == id || finding['resource'] == root) &&
+                      finding['category'] == 'syntax' ||
+                  finding['resource'] == root &&
+                      finding['category'] == 'openapi' &&
+                      const {
+                        'version.missing',
+                        'version.malformed',
+                        'version.conflicting',
+                        'version.unsupported',
+                      }.contains(finding['code'])),
+        );
+    if (!pending &&
+        (aliases.length != original.length ||
+            aliases.any(
+              (alias) => alias is! String || !original.contains(alias),
+            ) ||
+            aliases.toSet().length != aliases.length)) {
+      throw CoreFailure(
+        'engine.source-acquisition',
+        'The engine returned unrelated configured aliases',
+      );
+    }
+    ordered[id] = List<String>.from(aliases);
+  }
+  return ordered;
+}
+
 Future<Map<String, dynamic>> _decodeFrame(Uint8List bytes) async {
   Map<String, dynamic> decode() =>
       jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
@@ -19,40 +139,57 @@ Future<Uint8List> _encodeRequest(Map<String, Object?> value, bool large) async {
   return large ? Isolate.run(encode) : encode();
 }
 
-Future<Map<String,String>> _runtimeAdmission(String helper,bool resourcePackage) =>
-    Isolate.run(() async {
-      final directory = File(helper).parent;
-      if (resourcePackage) {
-        final descriptor = File(p.join(p.dirname(p.dirname(directory.path)), 'loader-runtime.json'));
-        if (await descriptor.length() > 1024 * 1024) throw const FormatException();
-        final value = jsonDecode(await descriptor.readAsString()) as Map;
-        if (value['version'] != 1 || value['producer'] != 'busyapi-resource-package-runtime' ||
-            value['files'] is! Map || value['identity'] != textIdentity(jsonEncode({...value}..remove('identity')))) throw const FormatException();
-        final file = File(helper);
-        if (await file.length() > 64 * 1024 * 1024) throw const FormatException();
-        final identity = contentIdentity(await file.readAsBytes());
-        if (identity != value['files']['libexec/busyapi/engine.cjs']) throw const FormatException();
-        return <String,String>{'engine.cjs': identity};
-      }
-      final receiptFile = File(p.join(directory.path, 'build.json'));
-      if (await receiptFile.length() > 8 * 1024 * 1024) throw const FormatException();
-      final receipt = jsonDecode(await receiptFile.readAsString()) as Map;
-      if (receipt['version'] != 1 || receipt['node'] != '24.15.0' ||
-          jsonEncode(receipt['runtimeEntrypoints']) != jsonEncode(EngineProcess._runtimeEntries)) throw const FormatException();
-      final expected = {
-        'engine.cjs': receipt['helperSha256'], 'conversion-worker.cjs': receipt['conversionHelperSha256'],
-        'policy-worker.cjs': receipt['policyHelperSha256'], 'mock-server.cjs': receipt['mockHelperSha256'],
-      };
-      final files = <String, String>{};
-      for (final name in EngineProcess._runtimeEntries) {
-        final file = File(name == 'engine.cjs' ? helper : p.join(directory.path, name));
-        if (await file.length() > 64 * 1024 * 1024) throw const FormatException();
-        final identity = contentIdentity(await file.readAsBytes());
-        if (identity != expected[name]) throw const FormatException();
-        files[name] = identity;
-      }
-      return files;
-    });
+Future<Map<String, String>> _runtimeAdmission(
+  String helper,
+  bool resourcePackage,
+) => Isolate.run(() async {
+  final directory = File(helper).parent;
+  if (resourcePackage) {
+    final descriptor = File(
+      p.join(p.dirname(p.dirname(directory.path)), 'loader-runtime.json'),
+    );
+    if (await descriptor.length() > 1024 * 1024) throw const FormatException();
+    final value = jsonDecode(await descriptor.readAsString()) as Map;
+    if (value['version'] != 1 ||
+        value['producer'] != 'busyapi-resource-package-runtime' ||
+        value['files'] is! Map ||
+        value['identity'] !=
+            textIdentity(jsonEncode({...value}..remove('identity'))))
+      throw const FormatException();
+    final file = File(helper);
+    if (await file.length() > 64 * 1024 * 1024) throw const FormatException();
+    final identity = contentIdentity(await file.readAsBytes());
+    if (identity != value['files']['libexec/busyapi/engine.cjs'])
+      throw const FormatException();
+    return <String, String>{'engine.cjs': identity};
+  }
+  final receiptFile = File(p.join(directory.path, 'build.json'));
+  if (await receiptFile.length() > 8 * 1024 * 1024)
+    throw const FormatException();
+  final receipt = jsonDecode(await receiptFile.readAsString()) as Map;
+  if (receipt['version'] != 1 ||
+      receipt['node'] != '24.15.0' ||
+      jsonEncode(receipt['runtimeEntrypoints']) !=
+          jsonEncode(EngineProcess._runtimeEntries))
+    throw const FormatException();
+  final expected = {
+    'engine.cjs': receipt['helperSha256'],
+    'conversion-worker.cjs': receipt['conversionHelperSha256'],
+    'policy-worker.cjs': receipt['policyHelperSha256'],
+    'mock-server.cjs': receipt['mockHelperSha256'],
+  };
+  final files = <String, String>{};
+  for (final name in EngineProcess._runtimeEntries) {
+    final file = File(
+      name == 'engine.cjs' ? helper : p.join(directory.path, name),
+    );
+    if (await file.length() > 64 * 1024 * 1024) throw const FormatException();
+    final identity = contentIdentity(await file.readAsBytes());
+    if (identity != expected[name]) throw const FormatException();
+    files[name] = identity;
+  }
+  return files;
+});
 
 class _EngineRequest {
   _EngineRequest(this.id, this.method, this.params, this.cost, this.epoch);
@@ -63,7 +200,12 @@ class _EngineRequest {
   final released = Completer<void>();
   Timer? deadline;
   bool sent = false, cancelled = false;
-  bool get control => const ['hello', 'cancel', 'shutdown', 'responseStreamClose'].contains(method);
+  bool get control => const [
+    'hello',
+    'cancel',
+    'shutdown',
+    'responseStreamClose',
+  ].contains(method);
 }
 
 typedef EngineProcessStarter = Future<Process> Function(
@@ -77,20 +219,36 @@ typedef EngineProcessStarter = Future<Process> Function(
 
 class EngineProcess {
   static const protocol = 2;
-  static const _runtimeEntries = ['engine.cjs', 'conversion-worker.cjs', 'policy-worker.cjs', 'mock-server.cjs'];
+  static const _runtimeEntries = [
+    'engine.cjs',
+    'conversion-worker.cjs',
+    'policy-worker.cjs',
+    'mock-server.cjs',
+  ];
   Map<String, String> _runtimeFiles = const {};
   bool _resourcePackage = false;
   String? get helperIdentity => _runtimeFiles['engine.cjs'];
 
   Future<({String identity, Map<String, String> files})> _admitRuntime() async {
     try {
-      final files = Map<String, String>.unmodifiable(await _runtimeAdmission(helper, _resourcePackage));
-      final identity = textIdentity(jsonEncode({'protocol': protocol,
-        'profile': _resourcePackage ? 'resource-package' : 'application', 'files': files}));
-      if (assetIdentity != null && assetIdentity != identity) throw const FormatException();
+      final files = Map<String, String>.unmodifiable(
+        await _runtimeAdmission(helper, _resourcePackage),
+      );
+      final identity = textIdentity(
+        jsonEncode({
+          'protocol': protocol,
+          'profile': _resourcePackage ? 'resource-package' : 'application',
+          'files': files,
+        }),
+      );
+      if (assetIdentity != null && assetIdentity != identity)
+        throw const FormatException();
       return (identity: identity, files: files);
     } on Object {
-      throw CoreFailure('engine.assets.cohort', 'The packaged contract helper cohort is missing, changed or incompatible');
+      throw CoreFailure(
+        'engine.assets.cohort',
+        'The packaged contract helper cohort is missing, changed or incompatible',
+      );
     }
   }
 
@@ -98,16 +256,23 @@ class EngineProcess {
     await start();
     try {
       final expected = _runtimeFiles[entry], file = File(path);
-      if (expected == null || await file.length() > 64 * 1024 * 1024 ||
-          contentIdentity(await file.readAsBytes()) != expected) throw const FormatException();
+      if (expected == null ||
+          await file.length() > 64 * 1024 * 1024 ||
+          contentIdentity(await file.readAsBytes()) != expected)
+        throw const FormatException();
     } on Object {
-      throw CoreFailure('engine.assets.cohort', 'The selected helper does not belong to the admitted runtime cohort');
+      throw CoreFailure(
+        'engine.assets.cohort',
+        'The selected helper does not belong to the admitted runtime cohort',
+      );
     }
   }
+
   /// The existing independently relocated read-only export has its own
   /// verified one-engine inventory; it never gains conversion or policy assets.
   factory EngineProcess.resourcePackage({String? applicationExecutable}) =>
-      EngineProcess.bundled(applicationExecutable: applicationExecutable).._resourcePackage = true;
+      EngineProcess.bundled(applicationExecutable: applicationExecutable)
+        .._resourcePackage = true;
 
   /// Desktop bundles and compiled CLI use the same relocatable asset layout.
   /// Neither the current directory nor a globally installed Node is consulted.
@@ -265,7 +430,13 @@ class EngineProcess {
     );
     late Map<String, dynamic> hello;
     try {
-      hello = await _send('hello', {'cohort': {'identity': admission.identity, 'profile': _resourcePackage ? 'resource-package' : 'application', 'files': admission.files}});
+      hello = await _send('hello', {
+        'cohort': {
+          'identity': admission.identity,
+          'profile': _resourcePackage ? 'resource-package' : 'application',
+          'files': admission.files,
+        },
+      });
     } on Object {
       await _kill(epoch: epoch);
       rethrow;
@@ -389,7 +560,12 @@ class EngineProcess {
     Map<String, Object?> params, {
     String? requestId,
   }) async {
-    final control = const ['hello', 'cancel', 'shutdown', 'responseStreamClose'].contains(method);
+    final control = const [
+      'hello',
+      'cancel',
+      'shutdown',
+      'responseStreamClose',
+    ].contains(method);
     if (_closed && !control) {
       throw CoreFailure('engine.closed', 'Engine has been shut down');
     }

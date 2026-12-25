@@ -357,4 +357,107 @@ test('acquisition retains syntax and declaration feedback while partial dependen
  assert.equal(unsupported.rootParsed,true);assert.deepEqual(unsupported.references,[]);assert(unsupported.findings.some(finding=>finding.code==='version.unsupported'));
 });
 
+for (const kind of ['schema', 'self'])
+ for (const relative of [false, true])
+  for (const retrievalFirst of [false, true])
+   for (const reverse of [false, true])
+    test(`configured ${kind} aliases select actual retrieval relative=${relative} retrievalFirst=${retrievalFirst} reverse=${reverse}`,()=>{
+     const root='file:///configured/root.json',physical=kind==='self'?root:'file:///configured/model.json';
+     const retrieval=`https://${retrievalFirst?'a':'z'}.invalid/contracts/${relative?(retrievalFirst?'a':'z'):'source'}.json`;
+     const declared=relative?`${retrievalFirst?'z':'a'}.json`:`https://${retrievalFirst?'z':'a'}.invalid/model.json`;
+     const identity=new URL(declared,retrieval).href,child=new URL('child.json',identity).href;
+     const value=kind==='self'?{openapi:'3.2.1',$self:declared,info:{title:'Configured',version:'1'},paths:{},components:{schemas:{Use:{$ref:'child.json'}}}}:{$id:declared,type:'integer',$ref:'child.json'};
+     const aliases=[retrieval,identity].sort();if(reverse)aliases.reverse();
+     const input={root,snapshot:'provisional',unorderedAliases:[physical],resources:[...(kind==='schema'?[{id:root,generation:1,text:JSON.stringify({openapi:'3.2.1',info:{title:'Configured',version:'1'},paths:{},components:{schemas:{Use:{$ref:retrieval}}}})}]:[]),{id:physical,generation:2,text:JSON.stringify(value),aliases}]};
+     const before=structuredClone(input),result=acquireSources(input);
+     assert.equal(result.snapshot,'provisional');assert.equal(result.rootParsed,true);
+     assert.deepEqual(result.aliasOrders,[{resource:physical,aliases:[retrieval,identity]}]);
+     assert(result.references.some(reference=>reference.resource===physical&&reference.targetResource===child));
+     const final={root,resources:input.resources.map(resource=>resource.id===physical?{...resource,aliases:result.aliasOrders[0].aliases}:resource)};
+     const admitted=createGraph(input,'ordinary',undefined,new Set([physical])),context=createGraph(final,'ordinary');
+     assert.equal(context.graph,admitted.graph,'Final feedback reuses the graph admitted with canonical aliases');
+     assert.equal(context.graph.retrievals.get(physical),retrieval);
+     assert.equal(context.graph.scopeAs(physical,'',kind==='self'?'root':'schema').base,identity);
+     assert.equal(createGraph(final,'ordinary').graph,context.graph,'The canonical final capture reuses the admitted graph');
+     assert.deepEqual(input,before,'Acquisition must not mutate the caller or establish its final snapshot identity');
+    });
+test('native self selection ignores a literal root id that would invent another candidate',()=>{
+ const root='file:///configured/native.json',retrieval='https://z.invalid/source.json',identity='https://a.invalid/document.json';
+ const input={root,resources:[{id:root,generation:1,aliases:[identity,retrieval],text:JSON.stringify({openapi:'3.2.1',$self:identity,$id:retrieval,info:{title:'Native roles',version:'1'},paths:{}})}],unorderedAliases:[root]};
+ assert.deepEqual(acquireSources(input).aliasOrders,[{resource:root,aliases:[retrieval,identity]}]);
+});
+test('an actual independent root Schema role authorizes its id beside native self',()=>{
+ const root='file:///configured/dual.json',retrieval='https://z.invalid/source.json',identity='https://a.invalid/document.json',schema='https://schemas.invalid/root';
+ const input={root,resources:[{id:root,generation:1,aliases:[schema,identity,retrieval],text:JSON.stringify({openapi:'3.2.1',$self:identity,$id:schema,info:{title:'Two actual roles',version:'1'},paths:{},components:{schemas:{Whole:{$ref:retrieval}}}})}],unorderedAliases:[root]};
+ const result=acquireSources(input);assert.deepEqual(result.aliasOrders,[{resource:root,aliases:[retrieval,identity,schema]}]);
+ const graph=createGraph({root,resources:input.resources.map(resource=>({...resource,aliases:result.aliasOrders[0].aliases}))}).graph;
+ assert.equal(graph.scopeAs(root,'','root').base,identity);assert.equal(graph.scopeAs(root,'','schema').base,schema);
+});
+for(const mode of ['unrelated','literal-id','legacy-id','restricted-id'])
+ test(`configured aliases reject ${mode} as a second retrieval base`,()=>{
+  const root='file:///configured/rejected.json',model='file:///configured/rejected-model.json',retrieval='https://a.invalid/source.json',identity='https://z.invalid/model.json';
+  const native=mode==='literal-id',version=mode==='restricted-id'?'3.0.4':'3.2.1',value={openapi:version,info:{title:'Reject ambiguity',version:'1'},paths:{},...(native?{$id:identity}:{components:{schemas:{Use:{$ref:retrieval}}}})};
+  const physical=native?root:model,aliases=[retrieval,identity],fragment=mode==='legacy-id'?{id:identity,type:'integer'}:mode==='restricted-id'?{$id:identity,type:'integer'}:{type:'integer'};
+  const input={root,unorderedAliases:[physical],resources:[{id:root,generation:1,text:JSON.stringify(value),...(native?{aliases}:{})},...(!native?[{id:model,generation:1,aliases,text:JSON.stringify(fragment)}]:[])]};
+  assert.throws(()=>acquireSources(input),error=>error.code==='resource.base.ambiguous');
+ });
+test('configured alias markers cannot alter the ordinary ordered alias contract',()=>{
+ const input=ordinaryCapture('file:///configured/ordered.json');input.resources[0].aliases=['https://a.invalid/entry.json','https://z.invalid/entry.json'];
+ const before=createGraph(input,'ordinary').graph.retrievals.get(input.root);input.resources[0].aliases.reverse();
+ assert.equal(before,'https://a.invalid/entry.json');assert.equal(createGraph(input,'ordinary').graph.retrievals.get(input.root),'https://z.invalid/entry.json');
+});
+
+test('configured declaration edits retain physical syntax feedback and revalidate repaired text',()=>{
+ const root='file:///configured/edit-root.json',model='file:///configured/edit-model.json',retrieval='https://z.invalid/contracts/source.json',identity='https://z.invalid/contracts/model.json';
+ const source={id:model,generation:1,aliases:[identity,retrieval],text:'{"$id":"model.json","type":"integer"}'};
+ const input={root,unorderedAliases:[model],resources:[{id:root,generation:1,text:JSON.stringify({openapi:'3.2.1',info:{title:'Editable',version:'1'},paths:{},components:{schemas:{Use:{$ref:retrieval}}}})},source]};
+ assert.deepEqual(acquireSources(input).aliasOrders,[{resource:model,aliases:[retrieval,identity]}]);
+ const broken={...input,resources:input.resources.map(resource=>resource.id===model?{...resource,generation:2,text:'{"$id":'}:resource)},pending=acquireSources(broken);
+ assert.deepEqual(pending.aliasOrders,[{resource:model,aliases:[]}]);
+ assert(pending.findings.some(finding=>finding.resource===model&&finding.category==='syntax'));
+ const feedback=analyse({root,resources:broken.resources.map(resource=>resource.id===model?{...resource,aliases:[]}:resource)});
+ assert.equal(feedback.complete,false);assert(feedback.findings.some(finding=>finding.resource===model&&finding.category==='syntax'));
+ assert(pending.references.some(reference=>reference.targetResource===retrieval&&reference.resolution==='unavailable'));
+ const changed={...input,resources:input.resources.map(resource=>resource.id===model?{...resource,generation:3,text:'{"$id":"changed.json","type":"integer"}'}:resource)};
+ assert.throws(()=>acquireSources(changed),error=>error.code==='resource.base.ambiguous');
+ assert.deepEqual(acquireSources(input).aliasOrders,[{resource:model,aliases:[retrieval,identity]}]);
+ assert.equal(source.text,'{"$id":"model.json","type":"integer"}');
+});
+
+test('unordered admission does not reuse a cached ordered graph with another retrieval',()=>{
+ const root='file:///configured/cache-self.json',retrieval='https://z.invalid/source.json',identity='https://a.invalid/native.json';
+ const resource={id:root,generation:1,aliases:[identity,retrieval],text:JSON.stringify({openapi:'3.2.1',$self:identity,info:{title:'Cache authority',version:'1'},paths:{}})};
+ const ordered=createGraph({root,resources:[resource]},'ordinary');assert.equal(ordered.graph.retrievals.get(root),identity);
+ const result=acquireSources({root,resources:[resource],unorderedAliases:[root]});assert.deepEqual(result.aliasOrders,[{resource:root,aliases:[retrieval,identity]}]);
+ const admitted=createGraph({root,resources:[resource]},'ordinary',undefined,new Set([root]));
+ assert.notEqual(admitted.graph,ordered.graph);assert.equal(admitted.graph.retrievals.get(root),retrieval);
+ assert.equal(createGraph({root,resources:[{...resource,aliases:[retrieval,identity]}]},'ordinary').graph,admitted.graph);
+});
+for(const restricted of [false,true])test(`native self and independent relative schema id retain actual dialect restriction=${restricted}`,()=>{
+ const root='file:///configured/relative-roles.json',retrieval='https://contracts.invalid/source.json',identity='https://contracts.invalid/native.json',schema='https://contracts.invalid/schema.json';
+ const resource={id:root,generation:1,aliases:[schema,identity,retrieval],text:JSON.stringify({openapi:'3.2.1',$self:'native.json',$id:'schema.json',...(restricted?{$schema:'https://spec.openapis.org/oas/3.0/dialect'}:{}),info:{title:'Actual relative roles',version:'1'},paths:{},components:{schemas:{Whole:{$ref:retrieval}}}})};
+ const input={root,resources:[resource],unorderedAliases:[root]},result=acquireSources(input);
+ assert.deepEqual(result.aliasOrders,[{resource:root,aliases:[retrieval,identity,schema]}]);
+ const final={root,resources:[{...resource,aliases:result.aliasOrders[0].aliases}]},graph=createGraph(final,'ordinary').graph;
+ assert.equal(graph.scopeAs(root,'','root').base,identity);assert.equal(graph.scopeAs(root,'','schema').base,schema);
+ if(restricted){assert(result.findings.some(finding=>finding.code==='dialect.unsupported'));assert.equal(analyse(final).complete,false);}
+});
+for(const text of ['{"openapi":','{"info":{"title":"Missing version","version":"1"},"paths":{}}'])test(`primary declaration edit preserves feedback before configured fragment admission ${text}`,()=>{
+ const root='file:///configured/primary-edit.json',model='file:///configured/primary-model.json',retrieval='https://z.invalid/source.json',identity='https://a.invalid/model.json';
+ const input={root,unorderedAliases:[model],resources:[{id:root,generation:2,text},{id:model,generation:1,aliases:[identity,retrieval],text:JSON.stringify({$id:identity,type:'integer'})}]};
+ const result=acquireSources(input);assert.equal(result.rootParsed,true);assert.deepEqual(result.aliasOrders,[{resource:model,aliases:[]}]);
+ assert(result.findings.some(finding=>finding.resource===root&&(finding.category==='syntax'||finding.code==='version.missing')));
+ const feedback=analyse({root,resources:input.resources.map(resource=>resource.id===model?{...resource,aliases:[]}:resource)});
+ assert.equal(feedback.complete,false);
+});
+
+test('unordered canonical capture does not borrow an ordered capture with noncanonical trailing aliases',()=>{
+ const root='file:///configured/cache-metadata.json',retrieval='https://z.invalid/source.json',identity='https://a.invalid/native.json',schema='https://schemas.invalid/root';
+ const resource={id:root,generation:1,aliases:[retrieval,schema,identity],text:JSON.stringify({openapi:'3.2.1',$self:identity,$id:schema,info:{title:'Exact capture metadata',version:'1'},paths:{},components:{schemas:{Whole:{$ref:retrieval}}}})};
+ const ordered=createGraph({root,resources:[resource]},'ordinary'),admitted=createGraph({root,resources:[resource]},'ordinary',undefined,new Set([root]));
+ assert.notEqual(admitted.graph,ordered.graph);
+ assert.equal(createGraph({root,resources:[{...resource,aliases:[retrieval,identity,schema]}]},'ordinary').graph,admitted.graph);
+ assert.equal(createGraph({root,resources:[resource]},'ordinary').graph,ordered.graph);
+});
+
 console.log(tests + ' engine tests passed');
