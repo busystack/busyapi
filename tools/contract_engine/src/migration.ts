@@ -205,7 +205,10 @@ export async function planMigration(input:MigrationInput) {
             const current=identifiers.get(resource)!;
             const scope=context.graph.scope(current,''),value=context.docs.get(current)!.root.value;
             const declared=scope.kind==='schema'&&typeof value?.$id==='string'||scope.kind==='root'&&scope.family==='3.2'&&typeof value?.$self==='string';
-            mappings.set(declared?scope.base:identifiers.get(resource)!,path);
+            // Retain both identities already exposed by the emitted graph;
+            // each distinct identity uses the existing mapping budget.
+            mappings.set(current,path);
+            if(declared&&scope.base!==current)mappings.set(scope.base,path);
         }
         for(const [uri,path]of copied.mappings){
             if(mappings.has(uri)&&mappings.get(uri)!==path)throw new SourceError('migration.example.identity','An example URI conflicts with a contract mapping');

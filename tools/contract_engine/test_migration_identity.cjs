@@ -46,6 +46,16 @@ for(const format of ['yaml','json'])test(`${format} a separate root Schema ident
     assert(acquired.resources.some(resource=>resource.id===owners[0].resource),'The root identity owner is physically acquired');
     const reference=graph.referenceAs(entry,'/components/schemas/Model','$ref','schema');assert.equal(reference.resolution,'resolved');
     assert.equal(reference.targetResource,owners[0].resource);assert.equal(reference.targetPointer,'');
+    const mappings=JSON.parse(review.manifestText).resourceMappings;
+    for(const output of review.outputs)assert.equal(mappings[output.id],output.path,'Every published retrieval identity stays mapped after movement');
+    const ownerOutput=review.outputs.find(output=>new URL(output.path,moved).href===owners[0].resource);assert(ownerOutput);
+    assert.equal(mappings[logical],ownerOutput.path,'The declared Model identity and its physical retrieval identify the same published file');
+    const manifestAvailable=new Map(review.outputs.map(output=>{const id=new URL(output.path,moved).href;return [id,{id,text:output.text,generation:0,
+        aliases:Object.entries(mappings).filter(([,path])=>path===output.path).map(([uri])=>uri).sort()}];}));
+    const manifestAcquired=acquirePublished(entry,manifestAvailable,mappings);
+    assert.equal(analyse(manifestAcquired).status,'complete',JSON.stringify(analyse(manifestAcquired).findings));
+    assert.deepEqual(await instances(manifestAcquired),[true,false,false]);
+    assert.equal(createGraph(manifestAcquired).graph.identities.get(logical)?.length,1);
     // Removing the retrieval edge must not be hidden by preloading all output
     // identities or by treating a declared logical URI as a file alias.
     const broken=new Map(available),api=new SourceDocument(available.get(entry).text,entry);
