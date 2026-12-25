@@ -75,8 +75,6 @@ export type MigrationOccurrenceLayout=Readonly<{
     emit:(values?:ReadonlyMap<string,unknown>,presentation?:(location:SourceLocation)=>void)=>readonly Readonly<{resource:string;text:string}>[];
     location:(occurrence:MigrationOutputOccurrence)=>SourceLocation;
     placed:(occurrence:MigrationOutputOccurrence)=>boolean;
-    base:(occurrence:MigrationOutputOccurrence)=>string;
-    semanticAddress:(occurrence:MigrationOutputOccurrence)=>SourceLocation;
     sourceLocation:(location:SourceLocation)=>SourceLocation|undefined;
     capturedLocations:(namespace:string|undefined,source:SourceLocation,scope?:GraphScope)=>readonly SourceLocation[];
     capturedBindings:(namespace:string|undefined,source:SourceLocation,scope?:GraphScope)=>readonly Readonly<{location:SourceLocation;kind?:string;base:string;literal:boolean}>[];
@@ -342,5 +340,5 @@ export function layoutMigrationOccurrences(roots:readonly MigrationOutputRoot[],
         }
         return fallback?{resource:fallback.document.id,pointer:fallback.pointer}:undefined;
     };
-    return Object.freeze({emit,location,placed:(occurrence:MigrationOutputOccurrence)=>locations.has(occurrence),capturedBindings,schemaReferenceBindings,sourceLocation,semanticAddress,base:(occurrence:MigrationOutputOccurrence)=>bases.get(occurrence)??location(occurrence).resource,capturedLocations:(namespace:string|undefined,source:SourceLocation,scope?:GraphScope)=>capturedBindings(namespace,source,scope).map(binding=>binding.location)});
+    return Object.freeze({emit,location,placed:(occurrence:MigrationOutputOccurrence)=>locations.has(occurrence),capturedBindings,schemaReferenceBindings,sourceLocation,capturedLocations:(namespace:string|undefined,source:SourceLocation,scope?:GraphScope)=>capturedBindings(namespace,source,scope).map(binding=>binding.location)});
 }

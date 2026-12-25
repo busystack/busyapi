@@ -176,11 +176,7 @@ export type MigrationFieldPlan=Readonly<
 /** Emit relocation fields from one immutable capture. Alias copies receive
  * their requested descendants while being emitted; there is no expanded
  * working document, intermediate parse or coordinate repair. */
-export function emitMigrationDocument(doc:SourceDocument,values:ReadonlyMap<string,unknown>,names:ReadonlyMap<string,string>=new Map(),omissions:ReadonlySet<string>=new Set(),capture?:string,transferredComments?:ReadonlySet<number>,originalDocument=false,presentation?:(pointer:string)=>void):Readonly<{text:string;changed:readonly string[];anchors?:readonly CapturedAnchor[]}> {
-    if(omissions.has('')){
-        if([...values.keys(),...names.keys()].some(pointer=>pointer!==''))throw new SourceError('migration.emission','A retired fragment root cannot also own live child edits');
-        return {text:doc.replace(...doc.root.range,'{}'),changed:['']};
-    }
+export function emitMigrationDocument(doc:SourceDocument,values:ReadonlyMap<string,unknown>,names:ReadonlyMap<string,string>=new Map(),omissions:ReadonlySet<string>=new Set(),capture:string,transferredComments?:ReadonlySet<number>,originalDocument=false,presentation?:(pointer:string)=>void):Readonly<{text:string;anchors?:readonly CapturedAnchor[]}> {
     omissions=new Set([...omissions].filter(pointer=>doc.dataNode(pointer)&&![...omissions].some(parent=>parent!==pointer&&inside(pointer,parent))));
     const desired=new Map([...values].filter(([pointer,value])=>doc.dataNode(pointer)?.value!==value||doc.nodes.get(pointer)?.alias!==undefined));
     // Missing native containers are final generated structure. Assemble their
@@ -234,9 +230,8 @@ export function emitMigrationDocument(doc:SourceDocument,values:ReadonlyMap<stri
         desired.set(pointer,migrationArraySyntax(indices.map(index=>members.get(index)),doc.format,doc.newline));
     }
     const renamed=new Map([...names].filter(([pointer,name])=>segments(pointer).at(-1)!==name));
-    if(capture===undefined&&!desired.size&&!renamed.size&&!omissions.size)return {text:doc.text,changed:[]};
     type Edit={pointer:string;range:[number,number];replacement:string;parent?:string};
-    const edits:Edit[]=[],changed=new Set<string>([...desired.keys(),...renamed.keys(),...omissions]);
+    const edits:Edit[]=[];
     const fail=(pointer:string,message:string):never=>{
         const range=doc.dataNode(pointer)?.range??doc.root.range;
         throw new SourceError('migration.emission',message,range,'unsupported',{resource:doc.id,pointer,range});
@@ -244,20 +239,20 @@ export function emitMigrationDocument(doc:SourceDocument,values:ReadonlyMap<stri
     const requests=[...desired.keys(),...renamed.keys(),...omissions];
     for(const pointer of requests){
         doc.assertSafe(pointer);
-        if(desired.has(pointer)&&doc.nodes.get(pointer)?.alias&&(capture===undefined||inside(pointer,capture)))presentation?.(pointer);
+        if(desired.has(pointer)&&doc.nodes.get(pointer)?.alias&&inside(pointer,capture))presentation?.(pointer);
     }
     const replaced=(pointer:string)=>[...desired.keys()].some(parent=>inside(pointer,parent));
     const replacesBinding=(node:CapturedAnchor)=>[...desired.keys()].some(parent=>inside(node.pointer,parent)&&(!node.key||parent!==node.pointer));
-    const sourceAnchors=doc.sourceAnchors(),detached=capture!==undefined&&!originalDocument;
-    const anchors=sourceAnchors.filter(anchor=>!replacesBinding(anchor.node)&&(detached&&inside(anchor.node.pointer,capture!)||requests.some(pointer=>anchor.node.key?
+    const sourceAnchors=doc.sourceAnchors(),detached=!originalDocument;
+    const anchors=sourceAnchors.filter(anchor=>!replacesBinding(anchor.node)&&(detached&&inside(anchor.node.pointer,capture)||requests.some(pointer=>anchor.node.key?
         renamed.has(pointer)&&anchor.node.pointer===pointer||[...omissions].some(root=>inside(anchor.node.pointer,root)):
         inside(pointer,anchor.node.pointer)||[...omissions].some(root=>inside(anchor.node.pointer,root)))));
     const definitions=new Set(anchors.map(anchor=>anchor.node));
     const keeps=(node:CapturedAnchor)=>[...desired].some(([pointer,value])=>inside(node.pointer,pointer)&&syntax(value)&&value.anchors?.includes(node));
     const replacedDefinitions=new Set(originalDocument?sourceAnchors.filter(anchor=>replacesBinding(anchor.node)&&!keeps(anchor.node)).map(anchor=>anchor.node):[]);
-    for(const node of replacedDefinitions)if(capture===undefined||inside(node.pointer,capture))presentation?.(node.pointer);
+    for(const node of replacedDefinitions)if(inside(node.pointer,capture))presentation?.(node.pointer);
     const aliases=[...doc.nodes.values()].filter(node=>node.alias&&!replaced(node.pointer)&&![...omissions].some(root=>inside(node.pointer,root))&&
-        (detached?inside(node.pointer,capture!):definitions.has(node.alias)||replacedDefinitions.has(node.alias)||requests.some(pointer=>inside(pointer,node.pointer))));
+        (detached?inside(node.pointer,capture):definitions.has(node.alias)||replacedDefinitions.has(node.alias)||requests.some(pointer=>inside(pointer,node.pointer))));
     const copied=new Set(aliases.map(node=>node.pointer));
     const withinCopy=(pointer:string)=>[...copied].some(parent=>inside(pointer,parent));
     let expandedBytes=0;
@@ -275,7 +270,7 @@ export function emitMigrationDocument(doc:SourceDocument,values:ReadonlyMap<stri
                 const copied=migrationInPlaceSyntax(capturedMigrationSyntax(doc,original.pointer)) as MigrationSyntax;
                 const edit=syntaxEdit(doc,alias.pointer,copied);expandedBytes+=Buffer.byteLength(edit.replacement);
                 if(expandedBytes>8*1024*1024)throw new SourceError('limit.migration.yaml','Alias ownership copies exceed 8 MiB',alias.range,'unsupported',{resource:doc.id,pointer:alias.pointer,range:alias.range});
-                edits.push({pointer:alias.pointer,range:[...edit.range],replacement:edit.replacement});changed.add(alias.pointer);presentation?.(alias.pointer);continue;
+                edits.push({pointer:alias.pointer,range:[...edit.range],replacement:edit.replacement});presentation?.(alias.pointer);continue;
             }
         }
         const render=(pointer:string):{text:string;bytes:number}=>{
@@ -305,7 +300,7 @@ export function emitMigrationDocument(doc:SourceDocument,values:ReadonlyMap<stri
         };
         const value=render(alias.pointer);expandedBytes+=value.bytes;
         if(expandedBytes>8*1024*1024)throw new SourceError('limit.migration.yaml','Alias ownership copies exceed 8 MiB',alias.range,'unsupported',{resource:doc.id,pointer:alias.pointer,range:alias.range});
-        edits.push({pointer:alias.pointer,range:[...alias.range],replacement:value.text});changed.add(alias.pointer);presentation?.(alias.pointer);
+        edits.push({pointer:alias.pointer,range:[...alias.range],replacement:value.text});presentation?.(alias.pointer);
     }
     const removed=new Map<string,Set<string>>();
     for(const pointer of omissions){
@@ -327,7 +322,7 @@ export function emitMigrationDocument(doc:SourceDocument,values:ReadonlyMap<stri
                     for(const [pointer]of additions)desired.delete(pointer);
                 }
             }
-            if(capture!==undefined&&parent===capture){
+            if(parent===capture){
                 const bounds=doc.node(capture).range;
                 // Bound the final edit, including a whole-mapping replacement.
                 // A detached block mapping starts after its parent's sequence
@@ -360,7 +355,7 @@ export function emitMigrationDocument(doc:SourceDocument,values:ReadonlyMap<stri
         if(!anchor.range||doc.text.slice(...anchor.range)!=='&'+anchor.name)fail(anchor.node.pointer,'The captured anchor has no unique concrete-syntax property token');
         const separator=anchor.node.key&&doc.text.slice(doc.lineStart(anchor.range![0]),anchor.range![0]).trim()===''
             ?/^[ \t]+/u.exec(doc.text.slice(anchor.range![1]))?.[0].length??0:0;
-        edits.push({pointer:anchor.node.pointer,range:[anchor.range![0],anchor.range![1]+separator],replacement:''});changed.add(anchor.node.pointer);if(capture===undefined||inside(anchor.node.pointer,capture))presentation?.(anchor.node.pointer);
+        edits.push({pointer:anchor.node.pointer,range:[anchor.range![0],anchor.range![1]+separator],replacement:''});if(inside(anchor.node.pointer,capture))presentation?.(anchor.node.pointer);
     }
 
     for(const [pointer,value]of desired){
@@ -378,7 +373,7 @@ export function emitMigrationDocument(doc:SourceDocument,values:ReadonlyMap<stri
     const ordered=edits.sort((a,b)=>a.range[0]-b.range[0]||a.range[1]-b.range[1]||
         (a.parent!==undefined&&a.parent===b.parent&&doc.node(a.parent).kind==='array'?Number(segments(a.pointer).at(-1))-Number(segments(b.pointer).at(-1)):0)||
         segments(b.parent??'').length-segments(a.parent??'').length);
-    const bounds=capture===undefined?[0,doc.text.length]:doc.node(capture).range;
+    const bounds=doc.node(capture).range;
     const output:string[]=[];let at=bounds[0];
     for(let index=0;index<ordered.length;index++){
         const edit=ordered[index];
@@ -394,7 +389,7 @@ export function emitMigrationDocument(doc:SourceDocument,values:ReadonlyMap<stri
             const parent=doc.node(edit.parent);if((parent.flow||doc.format==='json')&&!parent.children.size)output.push(', ');
         }
     }
-    output.push(doc.text.slice(at,bounds[1]));return {text:output.join(''),changed:[...changed],anchors:sourceAnchors.filter(anchor=>
+    output.push(doc.text.slice(at,bounds[1]));return {text:output.join(''),anchors:sourceAnchors.filter(anchor=>
         anchor.range!==undefined&&anchor.range[0]>=bounds[0]&&anchor.range[1]<=bounds[1]&&
         !definitions.has(anchor.node)&&(!replacesBinding(anchor.node)||keeps(anchor.node))).map(anchor=>anchor.node)};
 }

@@ -72,7 +72,6 @@ export async function planMigration(input:MigrationInput) {
     const problems:MigrationProblem[]=[],accepted=new Set<string>(),stages:{from:string;to:string}[]=[],presentationChanges:{resource:string;pointer:string}[]=[];
     const parameterChanges=new Map<string,MigrationParameterChange>();
     const ignoredBodyOmissions:SourceLocation[]=[];
-    const createdResources=new Map<string,string>();
     let occurrenceOutput:Awaited<ReturnType<typeof compileMigrationOutput>>|undefined;
     const sourceLocation=(resource:string,pointer:string)=>{
         if(configurationDoc?.id===resource)return {resource,pointer,range:configurationDoc.dataNode(pointer)?.range??configurationDoc.root.range};
@@ -138,7 +137,6 @@ export async function planMigration(input:MigrationInput) {
             occurrenceOutput=await compileMigrationOutput(graphs,graphs.map(context=>({context,scope:context.scopeAs(context.root,'','root')!})),native,planSwaggerDispatch(target.family==='2.0'?[]:graphs),target.family,target.declaredVersion,issue,input.destination,
                 {external:(location,namespace)=>externalExamples!.inlineCapture(location,namespace),examples:initial.exampleResources,securityNames:capturedSecurityNames(),markdown:markdownContexts,defaultMappings:capturedDefaults,
                     directionDefaults:(graph,views)=>planMigrationDiscriminatorDefaults(input,initialContexts.find(context=>context.graph===graph)!,issue,choose,originalDiscriminatorChoice,views)});
-            for(const [resource,origin]of occurrenceOutput.createdResources)createdResources.set(resource,origin);
             ignoredBodyOmissions.push(...occurrenceOutput.ignoredBodies.map(output=>output.history));
             for(const from of new Set(graphs.map(graph=>graph.family)))if(from!==target.family)stages.push({from,to:target.family});
         }
@@ -350,7 +348,7 @@ export async function planMigration(input:MigrationInput) {
         root,resource:before.resource,pointer:before.pointer+'/'+escape(before.keyword),before:before.value,after:after.value}));
     const outputs=outputResources.map(resource=>({path:[...paths].find(([id])=>identifiers.get(id)===resource.id)![1],id:resource.id,text:resource.text,hasBom:input.resources.find((source:Resource)=>identifiers.get(source.id)===resource.id)?.hasBom===true,identity:digest(resource.text)})).sort((a,b)=>a.path.localeCompare(b.path));
     const changes=[...paths.keys()].map(resource=>{
-        const source=original.get(resource),createdFrom=createdResources.get(resource);
+        const source=original.get(resource),createdFrom=occurrenceOutput!.createdResources.get(resource);
         if(!source&&!createdFrom)throw new SourceError('migration.resource.owner','A planned resource has no captured or derived owner');
         const destination=identifiers.get(resource)!;
         const output=outputResources.find(output=>output.id===destination);

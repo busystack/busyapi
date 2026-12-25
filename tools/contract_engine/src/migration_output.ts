@@ -85,7 +85,7 @@ const value=(value:unknown,origin?:MigrationOutputSource):MigrationOutputOccurre
  * renderer derives source associations from those same occurrences. */
 export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],sourceRoots:readonly Readonly<{context:ReferenceGraph;scope:GraphScope}>[],plan:MigrationSwaggerUpgradePlan,dispatch:SwaggerDispatch,target:string,declaredVersion:string,
     issue:MigrationIssue,destination:string|undefined,captured:Readonly<{external:Parameters<typeof compileMigrationExampleOutput>[3];examples:CapturedExampleResources;securityNames?:ReadonlySet<string>;markdown?:readonly CapturedMarkdown[];defaultMappings?:readonly MigrationDefaultMapping[];
-        directionDefaults?:(context:ReferenceGraph,views:MigrationDiscriminatorViews)=>Promise<readonly MigrationDefaultMapping[]>}>):Promise<MigrationOccurrenceLayout&Readonly<{paths:ReadonlyMap<string,string>;identifiers:ReadonlyMap<string,string>;roots:readonly MigrationOutputRoot[];createdResources:ReadonlyMap<string,string>;ignoredBodies:readonly MigrationOperationBodyOutput[];inactiveEncodings:readonly NonNullable<MigrationEncodingOutput['inactiveResponse']>[];connectionSubstitutions:readonly MigrationConnectionSubstitution[];inactiveContent:readonly MigrationInactiveContent[];conditionalComplements:readonly MigrationConditionalComplementLocation[];unreachableTuples:readonly MigrationUnreachableTuple[];parameterGroups:readonly Readonly<{context:ReferenceGraph;scope:GraphScope;outputs:readonly {resource:string;pointer:string}[]}>[];inlineExamples:readonly MigrationInlineExampleTarget[];literalProofs:readonly MigrationInlineExampleProof[];referenceKind:(context:ReferenceGraph,reference:GraphReference)=>string}>> {
+        directionDefaults?:(context:ReferenceGraph,views:MigrationDiscriminatorViews)=>Promise<readonly MigrationDefaultMapping[]>}>):Promise<MigrationOccurrenceLayout&Readonly<{paths:ReadonlyMap<string,string>;identifiers:ReadonlyMap<string,string>;createdResources:ReadonlyMap<string,string>;ignoredBodies:readonly MigrationOperationBodyOutput[];inactiveEncodings:readonly NonNullable<MigrationEncodingOutput['inactiveResponse']>[];connectionSubstitutions:readonly MigrationConnectionSubstitution[];inactiveContent:readonly MigrationInactiveContent[];conditionalComplements:readonly MigrationConditionalComplementLocation[];unreachableTuples:readonly MigrationUnreachableTuple[];parameterGroups:readonly Readonly<{context:ReferenceGraph;scope:GraphScope;outputs:readonly {resource:string;pointer:string}[]}>[];inlineExamples:readonly MigrationInlineExampleTarget[];literalProofs:readonly MigrationInlineExampleProof[];referenceKind:(context:ReferenceGraph,reference:GraphReference)=>string}>> {
     const primary=contexts[0];
     const nativeRoots=sourceRoots.map(root=>({...root,servers:plan.roots.find(fact=>fact.context===root.context&&fact.root===root.scope)?.servers}));
     if(!contexts.length)
@@ -95,7 +95,7 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
     const registryMembers:MigrationOutputOccurrence[]=[],history=new Map<SourceDocument,Map<string,MigrationOutputOccurrence>>();
     const deliveredDocuments=new Set<string>();
     const reserved=new Set([...primary.docs.keys()]),generated=new Map<string,string>();
-    const resources=new Map(primary.docs),registrySource=primary.docs.get(primary.root)!;
+    const registrySource=primary.docs.get(primary.root)!;
     const resourceViews=new Map(contexts.map(context=>[context,capturedSchemaResources(context,true)]));
     type Frame={context:ReferenceGraph;resource:CapturedSchemaResource;document:SourceDocument;node:MigrationOutputOccurrence;pointer:string;scope:GraphScope;members:Map<string,MigrationOutputOccurrence>;full:boolean;outputResource?:string};
     const frames=new Map<string,Frame>();
@@ -1555,7 +1555,7 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
     }
     roots.push(...frameRoots);
     for(const [doc,fields]of history)roots.push({source:doc,resource:newResource('history',doc.id,doc),occurrence:mapping(fields)});
-    for(const [resource,doc]of resources)if(!deliveredDocuments.has(resource))roots.push({source:doc,occurrence:capturedMigrationOccurrence(doc,'',{opaque:true})});
+    for(const [resource,doc]of primary.docs)if(!deliveredDocuments.has(resource))roots.push({source:doc,occurrence:capturedMigrationOccurrence(doc,'',{opaque:true})});
     const referenceUse=migrationReferenceOccurrence;
     const placements=new Set<MigrationOutputOccurrence>();
     const replaceMember=(parent:MigrationOutputOccurrence,name:string,member:MigrationOutputOccurrence)=>{
@@ -1567,7 +1567,7 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
         }
     };
     const visitedMembers=new Set<MigrationOutputOccurrence>();
-    const selectMembers=(parent:MigrationOutputOccurrence,path:string)=>{
+    const selectMembers=(parent:MigrationOutputOccurrence)=>{
         if(visitedMembers.has(parent))return;visitedMembers.add(parent);
         const fields=parent.kind==='mapping'?[...parent.fields]:parent.kind==='array'?parent.members.map((member,index)=>[String(index),member] as const):
             parent.kind==='captured'?parent.members?parent.members.map((member,index)=>[String(index),member] as const):[...parent.fields??[]].filter(([name])=>!parent.omitted?.has(name)):[];
@@ -1576,17 +1576,16 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
         const publicMember=(name:string)=>name==='components'||target==='2.0'&&parent.kind==='captured'&&parent.scope?.kind==='root'&&['definitions','parameters','responses','securityDefinitions'].includes(name);
         fields.sort(([a],[b])=>Number(publicMember(b))-Number(publicMember(a)));
         for(const [name,member]of fields){
-            const at=path+'/'+escape(name);
             if(placements.has(member)){replaceMember(parent,name,referenceUse(member));continue;}
-            placements.add(member);selectMembers(member,at);
+            placements.add(member);selectMembers(member);
         }
     };
     for(const root of roots)placements.add(root.occurrence);
     // A declared Schema resource owns its programs before native members
     // become aliases. A logical resource must not point back through a fixed
     // physical destination that stops existing when the outputs are moved.
-    for(const frame of frames.values())selectMembers(frame.node,'');
-    for(const root of [...frameRoots,...roots.filter(root=>!frameRoots.includes(root))])selectMembers(root.occurrence,'');
+    for(const frame of frames.values())selectMembers(frame.node);
+    for(const root of [...frameRoots,...roots.filter(root=>!frameRoots.includes(root))])selectMembers(root.occurrence);
     const inline=new Set<MigrationOutputOccurrence>(),pending:MigrationOutputOccurrence[]=[];
     const walk=(occurrence:MigrationOutputOccurrence)=>{
         if(inline.has(occurrence))return;inline.add(occurrence);
@@ -1634,11 +1633,11 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
                     while(fields.has(name))name=stem+'_'+(++suffix);
                     const member=inline.has(occurrence)?referenceUse(occurrence):occurrence,
                         holder=mapping([['description',value('')],target==='2.0'?['schema',member]:['content',mapping([['application/json',mapping([['schema',member]])]])]]);
-                    fields.set(name,holder);selectMembers(member,(target==='2.0'?'/responses/':'/components/responses/')+escape(name)+(target==='2.0'?'/schema':'/content/application~1json/schema'));walk(holder);
+                    fields.set(name,holder);selectMembers(member);walk(holder);
                 }
             }else{
                 // Keep assertion variants outside the authored model table.
-                registryMembers.push(occurrence);selectMembers(occurrence,'/allOf/'+(registryMembers.length-1));walk(occurrence);
+                registryMembers.push(occurrence);selectMembers(occurrence);walk(occurrence);
             }
             continue;
         }
@@ -1647,7 +1646,7 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
         if(target==='2.0'&&input.scope.kind==='header'&&root?.kind==='captured'){
             const fields=nativeNamespace(input.context,'responses')!,stem='_migrated_header_'+digest(scopeIdentity(input.scope));let name=stem,index=0;while(fields.has(name))name=stem+'_'+(++index);
             const holder=mapping([['description',value('')],['headers',mapping([['Value',occurrence]])]]);fields.set(name,holder);
-            selectMembers(occurrence,'/responses/'+escape(name)+'/headers/Value');walk(holder);continue;
+            selectMembers(occurrence);walk(holder);continue;
         }
         const group=target==='2.0'&&input.scope.kind==='request-body'?'parameters':input.scope.kind==='parameter'&&bodyParameters.has(key(input.context,input.scope))?'requestBodies':
             input.scope.kind==='response'?'responses':input.scope.kind==='parameter'?'parameters':input.scope.kind==='header'?'headers':input.scope.kind==='security'?'securitySchemes':undefined;
@@ -1655,10 +1654,10 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
         if(root?.kind==='captured'&&group&&fields){
             const stem='_migrated_'+group+'_'+digest([input.context.root,key(input.context,input.scope),index]);let name=stem,suffix=0;
             while(fields.has(name))name=stem+'_'+(++suffix);
-            fields.set(name,occurrence);selectMembers(occurrence,'/components/'+escape(group)+'/'+escape(name));walk(occurrence);
+            fields.set(name,occurrence);selectMembers(occurrence);walk(occurrence);
         }else{
             const resource=newResource('object',[input.context.root,key(input.context,input.scope),index],input.context.docs.get(input.scope.resource)!);
-            roots.push({source:input.context.docs.get(input.scope.resource)!,resource,occurrence:occurrence});selectMembers(occurrence,'');walk(occurrence);
+            roots.push({source:input.context.docs.get(input.scope.resource)!,resource,occurrence:occurrence});selectMembers(occurrence);walk(occurrence);
         }
     }
     if(registryMembers.length){
@@ -1813,7 +1812,7 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
     }
     const conditionalComplements=conditionalPrograms.filter(record=>emitted.placed(record.occurrence)&&emitted.placed(record.proof.complement)).map(record=>({proof:record.proof,output:emitted.location(record.occurrence),complement:emitted.location(record.proof.complement)}));
     const unreachableTuples=unreachableTuplePrograms.filter(record=>emitted.placed(record.occurrence)).map(record=>({fact:record.fact,output:emitted.location(record.occurrence)}));
-    return Object.freeze({...emitted,paths,identifiers,roots:Object.freeze(roots),createdResources:generated,ignoredBodies:Object.freeze(ignoredBodies),inactiveEncodings:Object.freeze(encodingOutputs.flatMap(output=>output.inactiveResponse?[output.inactiveResponse]:[])),connectionSubstitutions:Object.freeze(connectionSubstitutions),inactiveContent:Object.freeze(inactiveContent),conditionalComplements:Object.freeze(conditionalComplements),unreachableTuples:Object.freeze(unreachableTuples),parameterGroups:Object.freeze(parameterGroups),inlineExamples:Object.freeze(inlineExamples),literalProofs:Object.freeze(literalProofs),
+    return Object.freeze({...emitted,paths,identifiers,createdResources:generated,ignoredBodies:Object.freeze(ignoredBodies),inactiveEncodings:Object.freeze(encodingOutputs.flatMap(output=>output.inactiveResponse?[output.inactiveResponse]:[])),connectionSubstitutions:Object.freeze(connectionSubstitutions),inactiveContent:Object.freeze(inactiveContent),conditionalComplements:Object.freeze(conditionalComplements),unreachableTuples:Object.freeze(unreachableTuples),parameterGroups:Object.freeze(parameterGroups),inlineExamples:Object.freeze(inlineExamples),literalProofs:Object.freeze(literalProofs),
         referenceKind:(context:ReferenceGraph,reference:GraphReference)=>{
             if(target==='2.0'&&reference.kind==='request-body')return 'parameter';
             if(reference.kind!=='parameter'||reference.resolution!=='resolved')return reference.kind;
