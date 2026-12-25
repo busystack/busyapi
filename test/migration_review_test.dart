@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:convert';
+
 import 'migration_named_multipart_review_fixture.dart';
 
 import 'package:busyapi/l10n/generated/app_localizations.dart';
@@ -82,7 +83,9 @@ void main() {
         final sharedVersion = secondaryVersion ?? sourceVersion;
         final targetVersion = formVersion == null ? '3.2.1' : '2.0';
         final swagger = sourceVersion == '2.0';
-        final sharedBinary = coordinatedVersion?.startsWith('3.0.') == true && sharedVersion.startsWith('3.0.');
+        final sharedBinary =
+            coordinatedVersion?.startsWith('3.0.') == true &&
+            sharedVersion.startsWith('3.0.');
         final binaryConsumers = coordinatedVersion != null && !swagger;
         final coordinated = coordinatedVersion == null
             ? null
@@ -106,23 +109,95 @@ void main() {
                     {'url': 'https://a.example.invalid'},
                   ],
                 'paths': {
-                  if (swagger) '/context': {r'$ref': 'shared.yaml#/paths/~1other'},
-                  if (swagger) '/download': {'get': {'produces': ['application/octet-stream', 'image/png'],
-                    'responses': {'200': {'description': 'R2 file response', 'schema': {'type': 'file'}}}}},
-                  if (binaryConsumers) '/encoded': {'get': {'responses': {'200': {'description': 'R2 encoded whole body',
-                    'content': {'application/octet-stream': {'schema': {'type': 'string', if (sourceVersion.startsWith('3.0.')) 'format': 'byte' else 'contentEncoding': 'base64', 'minLength': 4}}}}}}},
-                  if (binaryConsumers) '/literal': {
-                    'get': {'responses': {'200': {'description': 'Literal and JSON', 'content': {
-                      'multipart/form-data': {'schema': {r'$ref': 'shared.yaml#/components/schemas/Literal'}, 'encoding': {'payload': {'contentType': 'application/octet-stream'}}},
-                      'application/json': {'schema': {r'$ref': 'shared.yaml#/components/schemas/Literal'}},
-                    }}}},
-                  },
-                  if (binaryConsumers) '/bytes': {
-                    'get': {'responses': {'200': {'description': 'Binary and JSON', 'content': {
-                      'application/octet-stream': {'schema': {r'$ref': 'shared.yaml#/components/schemas/Binary'}},
-                      'application/json': {'schema': {r'$ref': 'shared.yaml#/components/schemas/Binary'}},
-                    }}}},
-                  },
+                  if (swagger)
+                    '/context': {r'$ref': 'shared.yaml#/paths/~1other'},
+                  if (swagger)
+                    '/download': {
+                      'get': {
+                        'produces': ['application/octet-stream', 'image/png'],
+                        'responses': {
+                          '200': {
+                            'description': 'R2 file response',
+                            'schema': {'type': 'file'},
+                          },
+                        },
+                      },
+                    },
+                  if (binaryConsumers)
+                    '/encoded': {
+                      'get': {
+                        'responses': {
+                          '200': {
+                            'description': 'R2 encoded whole body',
+                            'content': {
+                              'application/octet-stream': {
+                                'schema': {
+                                  'type': 'string',
+                                  if (sourceVersion.startsWith('3.0.'))
+                                    'format': 'byte'
+                                  else
+                                    'contentEncoding': 'base64',
+                                  'minLength': 4,
+                                },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  if (binaryConsumers)
+                    '/literal': {
+                      'get': {
+                        'responses': {
+                          '200': {
+                            'description': 'Literal and JSON',
+                            'content': {
+                              'multipart/form-data': {
+                                'schema': {
+                                  r'$ref':
+                                      'shared.yaml#/components/schemas/Literal',
+                                },
+                                'encoding': {
+                                  'payload': {
+                                    'contentType': 'application/octet-stream',
+                                  },
+                                },
+                              },
+                              'application/json': {
+                                'schema': {
+                                  r'$ref':
+                                      'shared.yaml#/components/schemas/Literal',
+                                },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  if (binaryConsumers)
+                    '/bytes': {
+                      'get': {
+                        'responses': {
+                          '200': {
+                            'description': 'Binary and JSON',
+                            'content': {
+                              'application/octet-stream': {
+                                'schema': {
+                                  r'$ref':
+                                      'shared.yaml#/components/schemas/Binary',
+                                },
+                              },
+                              'application/json': {
+                                'schema': {
+                                  r'$ref':
+                                      'shared.yaml#/components/schemas/Binary',
+                                },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
                   '/items': {
                     'get': {
                       'responses': {
@@ -164,10 +239,22 @@ void main() {
                 'paths': {
                   '/other': {
                     if (swagger) 'post': {
-                      'operationId': 'sharedOperation',
-                      'parameters': [{'name': 'payload', 'in': 'body', 'required': true, 'schema': {'type': 'integer'}}],
-                      'responses': {'200': {'description': 'Shared media response', 'schema': {'type': 'integer'}}},
-                    },
+                        'operationId': 'sharedOperation',
+                        'parameters': [
+                          {
+                            'name': 'payload',
+                            'in': 'body',
+                            'required': true,
+                            'schema': {'type': 'integer'},
+                          },
+                        ],
+                        'responses': {
+                          '200': {
+                            'description': 'Shared media response',
+                            'schema': {'type': 'integer'},
+                          },
+                        },
+                      },
                     'get': {
                       'responses': {
                         '204': {'description': 'None'},
@@ -180,8 +267,23 @@ void main() {
                   } else 'components': {
                     'schemas': {
                       'Value': {'type': 'integer'},
-                      if (binaryConsumers) 'Empty': {'type': 'string', 'format': 'binary', 'enum': ['', 'discarded'], 'maxLength': 0, 'pattern': r'^$'},
-                      if (binaryConsumers) 'Literal': {'type': 'object', 'required': ['payload'], 'properties': {'payload': {r'$ref': '#/components/schemas/Empty'}}, 'enum': [{'payload': ''}]},
+                      if (binaryConsumers) 'Empty': {
+                          'type': 'string',
+                          'format': 'binary',
+                          'enum': ['', 'discarded'],
+                          'maxLength': 0,
+                          'pattern': r'^$',
+                        },
+                      if (binaryConsumers) 'Literal': {
+                          'type': 'object',
+                          'required': ['payload'],
+                          'properties': {
+                            'payload': {r'$ref': '#/components/schemas/Empty'},
+                          },
+                          'enum': [
+                            {'payload': ''},
+                          ],
+                        },
                       if (binaryConsumers) 'Binary': {'type': 'string', 'format': 'binary', if (sharedVersion.startsWith('3.0.')) 'nullable': true, 'minLength': 1, 'maxLength': 5, 'description': '[Bytes](./bytes.md)'},
                     },
                   },
@@ -205,23 +307,25 @@ void main() {
                 'paths: {"/data": {get: {requestBody: {required: true, content: {application/json: {schema: {type: string}, example: snow}}}, responses: {204: {description: Empty}}}}}',
               )
             : base;
-        final uriSecurity = sourceVersion == '3.2.1' && formVersion != null && !ignoredBody;
+        final uriSecurity =
+            sourceVersion == '3.2.1' && formVersion != null && !ignoredBody;
         final original = uriSecurity
             ? '${originalBase}components:\n  securitySchemes:\n    Key: {type: apiKey, in: header, name: X-Key, deprecated: false}\n'
-                '    OAuth: {type: oauth2, flows: {implicit: {authorizationUrl: https://auth.invalid/authorize, scopes: {}}, '
-                'clientCredentials: {tokenUrl: https://auth.invalid/token, scopes: {}}}}\n'
-                '  schemas:\n    Equal: {if: {type: integer}, then: {type: string}, else: {type: string}}\n'
-                'security: [{"#/components/securitySchemes/OAuth": []}, {"#/components/securitySchemes/Key": []}, {"${file.uri}#/components/securitySchemes/Key": []}]\n'
+                  '    OAuth: {type: oauth2, flows: {implicit: {authorizationUrl: https://auth.invalid/authorize, scopes: {}}, '
+                  'clientCredentials: {tokenUrl: https://auth.invalid/token, scopes: {}}}}\n'
+                  '  schemas:\n    Equal: {if: {type: integer}, then: {type: string}, else: {type: string}}\n'
+                  'security: [{"#/components/securitySchemes/OAuth": []}, {"#/components/securitySchemes/Key": []}, {"${file.uri}#/components/securitySchemes/Key": []}]\n'
             : originalBase;
         file.writeAsStringSync(original);
         final authenticationConfiguration = uriSecurity
             ? 'version: 1\nroots: [{name: api, path: api.yaml}]\nenvironments:\n  manual:\n'
-                '    authentication:\n      alternative: 2\n      schemes:\n'
-                '        "#/components/securitySchemes/Key": {secretRef: 11111111-1111-4111-8111-111111111111}\n'
-                '        "${file.uri}#/components/securitySchemes/Key": {secretRef: 11111111-1111-4111-8111-111111111111}\n'
+                  '    authentication:\n      alternative: 2\n      schemes:\n'
+                  '        "#/components/securitySchemes/Key": {secretRef: 11111111-1111-4111-8111-111111111111}\n'
+                  '        "${file.uri}#/components/securitySchemes/Key": {secretRef: 11111111-1111-4111-8111-111111111111}\n'
             : null;
         if (authenticationConfiguration != null) {
-          File('${temp.path}/busyapi.yaml').writeAsStringSync(authenticationConfiguration);
+          File('${temp.path}/busyapi.yaml')
+              .writeAsStringSync(authenticationConfiguration);
         }
         final c = WorkspaceController(
           EngineProcess(executable: runtimeNode, helper: runtimeHelper),
@@ -232,6 +336,7 @@ void main() {
           ),
         );
         Map<String, List<bool>>? sourceOutcomes;
+        Map<String, List<bool>>? sourceContextOutcomes;
         Future<void>? dialog;
         Future<void> ready(bool Function() condition) async {
           final watch = Stopwatch()..start();
@@ -265,6 +370,15 @@ void main() {
             if (coordinatedVersion != null) {
               sourceOutcomes = await _responseOutcomes(c.project!, c.root!);
               expect(sourceOutcomes, isNotEmpty);
+              if (swagger) {
+                sourceContextOutcomes = await _contextRequestOutcomes(
+                  c.project!,
+                  c.root!,
+                );
+                expect(sourceContextOutcomes, {
+                  'application/json': [true, false],
+                });
+              }
             }
           });
           await tester.pumpWidget(
@@ -387,18 +501,34 @@ void main() {
           expect(comparison.after, contains('[Guide](/guide)'));
           if (sharedBinary) {
             expect(comparison.after, contains('application/octet-stream'));
-            expect(comparison.after, contains('maxLength'));
-          }
-          if (swagger && coordinatedVersion != null) {
-            expect(comparison.after, contains('application/json'));
           }
           if (uriSecurity) {
-            expect(find.byWidgetPredicate((widget) => widget is SelectableText &&
-                (widget.data?.contains('#/components/securitySchemes/Key → ') ?? false)),
-                findsNWidgets(2));
-            expect(find.byWidgetPredicate((widget) => widget is SelectableText &&
-                (widget.data?.startsWith('manual · Alternative 3 → Alternative ') ?? false)), findsOneWidget);
-            expect(File('${temp.path}/busyapi.yaml').readAsStringSync(), authenticationConfiguration);
+            expect(
+              find.byWidgetPredicate(
+                (widget) =>
+                    widget is SelectableText &&
+                    (widget.data?.contains(
+                          '#/components/securitySchemes/Key → ',
+                        ) ??
+                        false),
+              ),
+              findsNWidgets(2),
+            );
+            expect(
+              find.byWidgetPredicate(
+                (widget) =>
+                    widget is SelectableText &&
+                    (widget.data?.startsWith(
+                          'manual · Alternative 3 → Alternative ',
+                        ) ??
+                        false),
+              ),
+              findsOneWidget,
+            );
+            expect(
+              File('${temp.path}/busyapi.yaml').readAsStringSync(),
+              authenticationConfiguration,
+            );
           }
           expect(
             find.text('${file.uri} · $sourceVersion → $targetVersion'),
@@ -420,14 +550,39 @@ void main() {
           }
           final reviewedFiles = <String, String>{};
           final resourceChoice = tester.widget<BusyApiComboRow<int>>(
-            find.byWidgetPredicate((widget) => widget is BusyApiComboRow<int>));
+            find.byWidgetPredicate((widget) => widget is BusyApiComboRow<int>),
+          );
           for (final index in resourceChoice.values) {
             resourceChoice.onSelected(index);
             await tester.pumpAndSettle();
-            final destination = tester.widgetList<SelectableText>(find.byType(SelectableText))
-                .map((widget) => widget.data).whereType<String>()
-                .singleWhere((value) => value.startsWith(Uri.directory('${temp.path}/busyapi-migrated').toString()));
-            reviewedFiles[destination] = tester.widget<BusyApiReviewComparison>(find.byType(BusyApiReviewComparison)).after;
+            final destination = tester
+                .widgetList<SelectableText>(find.byType(SelectableText))
+                .map((widget) => widget.data)
+                .whereType<String>()
+                .singleWhere(
+                  (value) => value.startsWith(
+                    Uri.directory('${temp.path}/busyapi-migrated').toString(),
+                  ),
+                );
+            reviewedFiles[destination] = tester
+                .widget<BusyApiReviewComparison>(
+                  find.byType(BusyApiReviewComparison),
+                )
+                .after;
+          }
+          if (swagger && coordinatedVersion != null) {
+            expect(
+              reviewedFiles.values.any(
+                (text) => text.contains('application/json'),
+              ),
+              true,
+            );
+          }
+          if (sharedBinary) {
+            expect(
+              reviewedFiles.values.any((text) => text.contains('maxLength')),
+              true,
+            );
           }
           expect(file.readAsStringSync(), original);
           expect(c.buffer!.text, contains(sourceVersion));
@@ -441,7 +596,10 @@ void main() {
             await tester.runAsync(() async {
               if (sharedBinary || swagger && coordinatedVersion != null) {
                 final buffer = await c.project!.buffer(shared.uri.toString());
-                c.project!.store.replace(buffer.id, buffer.text.replaceFirst('Shared', 'Changed shared owner'));
+                c.project!.store.replace(
+                  buffer.id,
+                  buffer.text.replaceFirst('Shared', 'Changed shared owner'),
+                );
               } else {
                 c.sourceEdit(
                   c.root!,
@@ -479,18 +637,43 @@ void main() {
             expect(c.buffer!.dirty, true);
             await runWidgetIo(tester, () async {
               for (final entry in reviewedFiles.entries) {
-                expect(await File.fromUri(Uri.parse(entry.key)).readAsString(), entry.value);
+                expect(
+                  await File.fromUri(Uri.parse(entry.key)).readAsString(),
+                  entry.value,
+                );
               }
             });
             if (sourceOutcomes != null) {
-              final cold = await runWidgetIo(tester, () => BusyProject.open(path, c.engine));
+              final cold = await runWidgetIo(
+                tester,
+                () => BusyProject.open(path, c.engine),
+              );
               try {
                 final outcomes = <String, List<bool>>{};
                 for (final root in cold.roots) {
-                  outcomes.addAll(await runWidgetIo(tester, () => _responseOutcomes(cold, root.id)));
+                  outcomes.addAll(
+                    await runWidgetIo(
+                      tester,
+                      () => _responseOutcomes(cold, root.id),
+                    ),
+                  );
                 }
                 expect(outcomes, sourceOutcomes);
-              } finally {cold.close();}
+                if (sourceContextOutcomes != null) {
+                  final contextOutcomes = <String, List<bool>>{};
+                  for (final root in cold.roots) {
+                    contextOutcomes.addAll(
+                      await runWidgetIo(
+                        tester,
+                        () => _contextRequestOutcomes(cold, root.id),
+                      ),
+                    );
+                  }
+                  expect(contextOutcomes, sourceContextOutcomes);
+                }
+              } finally {
+                cold.close();
+              }
             }
             if (coordinatedVersion != null) {
               final manifest = jsonDecode(
@@ -535,40 +718,146 @@ void main() {
   }
 }
 
-Future<Map<String, List<bool>>> _responseOutcomes(BusyProject owner, String root) async {
+Future<Map<String, List<bool>>> _contextRequestOutcomes(
+  BusyProject owner,
+  String root,
+) async {
+  final checked = await owner.check(root);
+  expect(checked['complete'], true, reason: '$checked');
+  final outcomes = <String, List<bool>>{};
+  for (final operation in (checked['operations'] as List).cast<Map>()) {
+    if (operation['path'] != '/context' ||
+        operation['method'].toString().toLowerCase() != 'post') {
+      continue;
+    }
+    final plan = await owner.prepareRequest(
+      root,
+      resource: operation['resource'] as String,
+      pointer: operation['pointer'] as String,
+      occurrence: operation['occurrence'] as String?,
+    );
+    try {
+      final body = plan.result['requestBody'] as Map;
+      expect(body['required'], true);
+      final content = (body['content'] as List).cast<Map>().single;
+      expect(content['mediaType'], 'application/json');
+      final definition = content['definition'], schema = content['schema'];
+      final result = await plan.evaluateRuntime([
+        for (final text in ['1', '"invalid"'])
+          RuntimeSchemaInstance(
+            subject: 'request-body',
+            location: 'application/json',
+            text: definition is Map ? base64Encode(utf8.encode(text)) : text,
+            mediaType: definition is Map ? 'application/json' : null,
+            mediaBase64: definition is Map,
+            media: definition is Map
+                ? RuntimeMediaTarget(
+                    resource: definition['resource'] as String,
+                    pointer: definition['pointer'] as String,
+                  )
+                : null,
+            schemaResource: definition is Map
+                ? null
+                : schema['resource'] as String,
+            schemaPointer: definition is Map
+                ? null
+                : schema['pointer'] as String,
+          ),
+      ]);
+      expect(result['complete'], true, reason: '$result');
+      final evaluations = (result['runtimeEvaluations'] as List).cast<Map>();
+      expect(evaluations, hasLength(2));
+      expect(
+        evaluations.every((value) => value['complete'] == true),
+        true,
+        reason: '$result',
+      );
+      expect(evaluations.map((value) => value['valid']), [true, false]);
+      outcomes['application/json'] = evaluations
+          .map((value) => value['valid'] as bool)
+          .toList();
+    } finally {
+      plan.close();
+    }
+  }
+  return outcomes;
+}
+
+Future<Map<String, List<bool>>> _responseOutcomes(
+  BusyProject owner,
+  String root,
+) async {
   final checked = await owner.check(root);
   expect(checked['complete'], true, reason: '$checked');
   final outcomes = <String, List<bool>>{};
   for (final operation in (checked['operations'] as List).whereType<Map>()) {
     final path = operation['path'];
-    if (!const ['/items', '/literal', '/bytes', '/encoded'].contains(path)) continue;
-    final plan = await owner.prepareRequest(root, resource: operation['resource'] as String,
-        pointer: operation['pointer'] as String, occurrence: operation['occurrence'] as String?);
+    if (!const ['/items', '/literal', '/bytes', '/encoded'].contains(path)) {
+      continue;
+    }
+    final plan = await owner.prepareRequest(
+      root,
+      resource: operation['resource'] as String,
+      pointer: operation['pointer'] as String,
+      occurrence: operation['occurrence'] as String?,
+    );
     try {
-      for (final response in (plan.result['responses'] as List).whereType<Map>()) {
+      for (final response
+          in (plan.result['responses'] as List).whereType<Map>()) {
         for (final content in (response['content'] as List).whereType<Map>()) {
           final type = content['mediaType'] as String;
           final json = type == 'application/json' || type.endsWith('+json');
           if (!json && type != 'application/octet-stream') continue;
-          final texts = json ? path == '/items' ? ['1', '"invalid"']
-              : path == '/literal' ? ['{"payload":""}', '{"payload":"discarded"}'] : ['"a"', '""', 'null']
-              : path == '/encoded' ? ['YWJj', 'YQ==', 'bad!'] : ['', 'a', '123456'];
+          final texts = json
+              ? path == '/items'
+                    ? ['1', '"invalid"']
+                    : path == '/literal'
+                    ? ['{"payload":""}', '{"payload":"discarded"}']
+                    : ['"a"', '""', 'null']
+              : path == '/encoded'
+              ? ['YWJj', 'YQ==', 'bad!']
+              : ['', 'a', '123456'];
           final definition = content['definition'], schema = content['schema'];
-          final result = await plan.evaluateRuntime([for (final text in texts)
-            RuntimeSchemaInstance(subject: 'response-body', location: type,
-                text: definition is Map ? base64Encode(utf8.encode(text)) : text,
-                mediaType: definition is Map ? type : null, mediaBase64: definition is Map,
-                media: definition is Map ? RuntimeMediaTarget(resource: definition['resource'] as String, pointer: definition['pointer'] as String) : null,
-                schemaResource: definition is Map ? null : schema['resource'] as String,
-                schemaPointer: definition is Map ? null : schema['pointer'] as String),
+          final result = await plan.evaluateRuntime([
+            for (final text in texts)
+              RuntimeSchemaInstance(
+                subject: 'response-body',
+                location: type,
+                text: definition is Map
+                    ? base64Encode(utf8.encode(text))
+                    : text,
+                mediaType: definition is Map ? type : null,
+                mediaBase64: definition is Map,
+                media: definition is Map
+                    ? RuntimeMediaTarget(
+                        resource: definition['resource'] as String,
+                        pointer: definition['pointer'] as String,
+                      )
+                    : null,
+                schemaResource: definition is Map
+                    ? null
+                    : schema['resource'] as String,
+                schemaPointer: definition is Map
+                    ? null
+                    : schema['pointer'] as String,
+              ),
           ]);
-          final evaluations = (result['runtimeEvaluations'] as List).whereType<Map>();
+          final evaluations = (result['runtimeEvaluations'] as List)
+              .whereType<Map>();
           expect(evaluations, hasLength(texts.length));
-          expect(evaluations.every((value) => value['complete'] == true), true, reason: '$result');
-          outcomes['$path $type'] = evaluations.map((value) => value['valid'] as bool).toList();
+          expect(
+            evaluations.every((value) => value['complete'] == true),
+            true,
+            reason: '$result',
+          );
+          outcomes['$path $type'] = evaluations
+              .map((value) => value['valid'] as bool)
+              .toList();
         }
       }
-    } finally {plan.close();}
+    } finally {
+      plan.close();
+    }
   }
   return outcomes;
 }

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -11,101 +10,9 @@ import 'package:busyapi_core/busyapi_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 
 import '../packages/busyapi_core/test/test_support.dart';
 import 'widget_io.dart';
-
-class _CustomContentEngine extends EngineProcess {
-  _CustomContentEngine()
-    : super(executable: runtimeNode, helper: runtimeHelper);
-  final watch = Stopwatch()..start();
-  final trace = <String>[];
-  @override
-  Future<Map<String, dynamic>> request(
-    String method,
-    Map<String, Object?> params, {
-    String? requestId,
-  }) async {
-    void note(String value) {
-      trace.add('${watch.elapsedMilliseconds} $value');
-      if (trace.length > 60) trace.removeAt(0);
-    }
-
-    note('start $method');
-    try {
-      return await super.request(method, params, requestId: requestId);
-    } on CoreFailure catch (failure) {
-      note('failed ${failure.code}');
-      rethrow;
-    } finally {
-      note('end $method');
-    }
-  }
-}
-
-class _CheckpointTrace {
-  final clock = Stopwatch()..start(), events = <String>[];
-  void note(String phase) {
-    events.add('${clock.elapsedMilliseconds} $phase');
-    if (events.length > 100) events.removeAt(0);
-    if (Platform.environment['BUSYAPI_TEST_TRACE'] == '1') {
-      debugPrint('checkpoint ${events.last}');
-    }
-  }
-}
-
-class _ObservedCustomController extends WorkspaceController {
-  _ObservedCustomController(EngineProcess engine, StateLocations locations)
-    : this._(engine, locations, _CheckpointTrace());
-  _ObservedCustomController._(super.engine, super.locations, this.checkpoints)
-    : super(
-        recovery: RecoveryStore(
-          p.join(locations.state, 'recovery'),
-          onCheckpointPhase: checkpoints.note,
-        ),
-      );
-  final _CheckpointTrace checkpoints;
-  final clock = Stopwatch()..start(), events = <String>[];
-  int serial = 0;
-  Future<T> observe<T>(String stage, Future<T> Function() operation) {
-    final id = ++serial;
-    void note(String state) {
-      events.add('${clock.elapsedMilliseconds} $id $stage:$state');
-      if (events.length > 100) events.removeAt(0);
-    }
-
-    note('start');
-    final pending = operation();
-    unawaited(
-      pending.then<void>(
-        (_) => note('end'),
-        onError: (Object error, StackTrace stack) => note('failed'),
-      ),
-    );
-    return pending;
-  }
-
-  @override
-  Future<void> persist({bool all = false}) => observe(
-    'recovery(all:$all)',
-    () => super.persist(all: all),
-  );
-  @override
-  Future<void> persistView() => observe('view', super.persistView);
-  @override
-  Future<void> mutate(
-    Map<String, dynamic> item,
-    List<Map<String, Object?>> actions, {
-    String? authoredField,
-  }) => observe(
-    'mutate',
-    () => super.mutate(item, actions, authoredField: authoredField),
-  );
-  @override
-  Future<void> applyForm(FormSession owner, Future<void> Function() apply) =>
-      observe('form', () => super.applyForm(owner, apply));
-}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -135,8 +42,8 @@ void main() {
           final temp = Directory.systemTemp.createTempSync(
             'busyapi-custom-content-',
           );
-          final c = _ObservedCustomController(
-            _CustomContentEngine(),
+          final c = WorkspaceController(
+            EngineProcess(executable: runtimeNode, helper: runtimeHelper),
             StateLocations(
               config: '${temp.path}/config',
               state: '${temp.path}/state',
@@ -145,14 +52,6 @@ void main() {
           );
           final errors = <Object>[];
           Future<void>? pending;
-          void stage(String value) {
-            if (Platform.environment['BUSYAPI_TEST_TRACE'] == '1') {
-              debugPrint(
-                'custom:$version:$json:$value checking=${c.checking}/${c.checkingSemantics} form=${c.formApplying} trace=${(c.engine as _CustomContentEngine).trace.reversed.take(6).toList().reversed.toList()}',
-              );
-            }
-          }
-
           Future<void> waitFor(bool Function() ready) async {
             await tester.pump();
             final watch = Stopwatch()..start();
@@ -169,13 +68,12 @@ void main() {
               ready(),
               true,
               reason:
-                  'selection=${c.selectedPointer} error=${c.error} formApplying=${c.formApplying} checking=${c.checking} generation=${c.buffer?.generation} formGeneration=${c.form?.target.generation} trace=${(c.engine as _CustomContentEngine).trace} persistence=${c.events} checkpoints=${c.checkpoints.events} messages=${tester.widgetList<Text>(find.byType(Text)).map((w) => w.data).whereType<String>().where((s) => s.contains(RegExp(r"(?:draft|proposal|edit|queue|worker|protocol)\.|Invalid JSON|retained"))).toList()}',
+                  'selection=${c.selectedPointer} error=${c.error} formApplying=${c.formApplying} checking=${c.checking} generation=${c.buffer?.generation} formGeneration=${c.form?.target.generation} messages=${tester.widgetList<Text>(find.byType(Text)).map((w) => w.data).whereType<String>().where((s) => s.contains(RegExp(r"(?:draft|proposal|edit|queue|worker|protocol)\.|Invalid JSON|retained"))).toList()}',
             );
             await tester.pumpAndSettle();
           }
 
           Future<void> tap(String label) async {
-            stage('tap:$label');
             final row = find.text(label).last;
             await tester.ensureVisible(row);
             await tester.runAsync(() => tester.tap(row));
@@ -192,17 +90,14 @@ void main() {
             value,
           );
           Future<void> finish() async {
-            stage('finish:start');
             var done = false;
             await tester.runAsync(() async {
               pending!.then((_) => done = true);
             });
             await waitFor(() => done);
-            stage('finish:end');
           }
 
           Future<void> select(String pointer) async {
-            stage('select:start:$pointer');
             await runWidgetIo(tester, () async {
               await c.selectObject({
                 'root': c.root,
@@ -212,17 +107,15 @@ void main() {
               await c.analyse();
             });
             await tester.pump();
-            stage('select:end:$pointer');
           }
 
           try {
-            stage('open:start');
             final file = File('${temp.path}/root.${json ? 'json' : 'yaml'}');
             final kept = jsonEncode({
               for (var i = 0; i < 251; i++)
                 'x-kept-$i': {'value': i, r'$ref': 'payload literal'},
             });
-            stage('open:end');
+
             final original =
                 '${json ? '' : '# retained 😀\r\n'}{"openapi":"$version","info":{"title":"T","version":"1","contact":$kept},"paths":{},"components":{"schemas":{"Model":{"properties":{}}}},"x-number":9007199254740993.00}';
             await runWidgetIo(tester, () async {
@@ -295,10 +188,10 @@ void main() {
             expect(authored, contains('9007199254740993.00'));
             expect(c.analysis!['references'] as List, isEmpty);
             await runWidgetIo(tester, c.undo);
-            stage('first-undo:end');
+
             expect(c.buffer!.text, original);
             await runWidgetIo(tester, c.redo);
-            stage('first-redo:end');
+
             expect(c.buffer!.text, authored);
             await waitFor(
               () => find
@@ -370,7 +263,6 @@ void main() {
             expect(c.buffer!.text.endsWith('\n'), false);
             expect(file.readAsBytesSync().take(3), [239, 187, 191]);
           } finally {
-            stage('cleanup:start');
             await tester.pumpWidget(const SizedBox.shrink());
             await runWidgetIo(tester, c.shutdown);
             c.dispose();

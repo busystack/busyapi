@@ -5,16 +5,18 @@ import 'package:busyapi/src/app/app_theme.dart';
 import 'package:busyapi/src/app/busyapi_design.dart';
 import 'package:busyapi/src/workspace/governance_dialog.dart';
 import 'package:busyapi/src/workspace/problems_panel.dart';
+import 'package:busyapi/src/workspace/workspace_controller.dart';
 import 'package:busyapi_core/busyapi_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../packages/busyapi_core/test/test_support.dart'
+    show runtimeNode, runtimeHelper;
 import 'widget_io.dart';
-import 'workspace_io_trace.dart';
 
-class _PolicyEngine extends TracedEngineProcess {
-  _PolicyEngine(super.trace);
+class _PolicyEngine extends EngineProcess {
+  _PolicyEngine() : super(executable: runtimeNode, helper: runtimeHelper);
   int calls = 0;
   @override
   Future<Map<String, dynamic>> request(
@@ -65,16 +67,15 @@ void main() {
             for (final source in [file, rules])
               source.path: source.readAsBytesSync(),
           };
-          final trace = WorkspaceIoTrace();
-          final engine = _PolicyEngine(trace);
-          final c = TracedWorkspaceController(
+
+          final engine = _PolicyEngine();
+          final c = WorkspaceController(
             engine,
             StateLocations(
               config: '${temp.path}/config',
               state: '${temp.path}/state',
               cache: '${temp.path}/cache',
             ),
-            trace,
           );
           Map<String, dynamic>? revealed;
           try {
@@ -82,7 +83,7 @@ void main() {
               await c.initialize();
               await c.open(file.path);
               await c.analyse();
-            }, describeState: () => trace.describe(c));
+            });
             await tester.pumpWidget(
               MaterialApp(
                 theme: buildBusyApiTheme(
@@ -130,7 +131,7 @@ void main() {
                   'complete') {
                 await Future<void>.delayed(const Duration(milliseconds: 20));
               }
-            }, describeState: () => trace.describe(c));
+            });
             await tester.pumpAndSettle();
             expect(engine.calls, 1);
             expect(c.governanceRunning, false);
@@ -160,7 +161,7 @@ void main() {
             expect(revealed?['snapshot'], c.analysis?['snapshot']);
             await runWidgetIo(tester, () async {
               await c.openFile(revealed!['resource'] as String);
-            }, describeState: () => trace.describe(c));
+            });
             expect(c.buffer!.sourceIdentity, revealed?['identity']);
             for (final entry in before.entries) {
               expect(File(entry.key).readAsBytesSync(), entry.value);
@@ -169,11 +170,7 @@ void main() {
           } finally {
             await tester.pumpWidget(const SizedBox());
             await tester.pump();
-            await runWidgetIo(
-              tester,
-              c.shutdown,
-              describeState: () => trace.describe(c),
-            );
+            await runWidgetIo(tester, c.shutdown);
             c.dispose();
             await tester.runAsync(engine.close);
             temp.deleteSync(recursive: true);

@@ -6,6 +6,9 @@ import 'package:test/test.dart';
 
 import 'test_support.dart';
 
+const _fragmentModelText =
+    r'{"$id":"https://schemas.invalid/delivered","type":"invalid-unentered-root","$defs":{"Used":{"type":"integer","enum":[9007199254740993.00]},"Unused":{"$anchor":"spare","type":"string"}},"Example":{"value":{"exact":9007199254740993.00,"$ref":"literal-only"}}}';
+
 class _ChangedDerivedReview extends EngineProcess {
   _ChangedDerivedReview(this.change)
     : super(executable: runtimeNode, helper: runtimeHelper);
@@ -27,7 +30,7 @@ class _ChangedDerivedReview extends EngineProcess {
 }
 
 void main() {
-  test('captured fragment occurrences publish without a duplicate source file', () async {
+  test('captured fragment occurrences retain declared resources after cold publication', () async {
     final directory = await Directory.systemTemp.createTemp(
       'busyapi-fragment-review-',
     );
@@ -35,8 +38,7 @@ void main() {
     final input = await Directory('${directory.path}/input').create();
     final api = File('${input.path}/api.json'),
         model = File('${input.path}/model.json');
-    const modelText =
-        r'{"$id":"https://schemas.invalid/delivered","type":"invalid-unentered-root","$defs":{"Used":{"type":"integer","enum":[9007199254740993.00]},"Unused":{"$anchor":"spare","type":"string"}},"Example":{"value":{"exact":9007199254740993.00,"$ref":"literal-only"}}}';
+    const modelText = _fragmentModelText;
     await model.writeAsString(modelText);
     final original = jsonEncode({
       'openapi': '3.1.2',
@@ -64,6 +66,50 @@ void main() {
     addTearDown(engine.close);
     final project = await BusyProject.open(api.path, engine);
     addTearDown(project.close);
+    Future<void> anchorOutcomes(BusyProject owner, String root) async {
+      final buffer = await owner.buffer(root);
+      final before = buffer.text, wasDirty = buffer.dirty;
+      final value = jsonDecode(before) as Map;
+      ((value['components'] as Map)['schemas'] as Map)['Anchor'] = {
+        r'$ref': 'https://schemas.invalid/delivered#spare',
+      };
+      owner.store.replace(root, jsonEncode(value));
+      try {
+        // Adding a reference changes the acquisition requirements. Collect its
+        // actual closure before evaluating, including the moved ID mapping.
+        AnalysisSnapshot? capture;
+        final checked = await owner.check(
+          root,
+          onSnapshot: (snapshot) => capture = snapshot,
+        );
+        expect(checked['status'], 'complete', reason: '$checked');
+        final evaluated = await engine.request('evaluateSchemas', {
+          ...capture!.toJson(),
+          'runtimeInstances': [
+            for (final text in ['"kept"', '7'])
+              {
+                'subject': 'response-body',
+                'location': 'Anchor',
+                'text': text,
+                'schema': {
+                  'resource': root,
+                  'pointer': '/components/schemas/Anchor',
+                },
+              },
+          ],
+        });
+        expect(evaluated['complete'], true, reason: '$evaluated');
+        final outcomes = (evaluated['runtimeEvaluations'] as List).cast<Map>();
+        expect(outcomes.every((outcome) => outcome['complete'] == true), true);
+        expect(outcomes.map((outcome) => outcome['valid']), [true, false]);
+      } finally {
+        owner.store.undo();
+        expect(buffer.text, before);
+        expect(buffer.dirty, wasDirty);
+      }
+    }
+
+    await anchorOutcomes(project, api.uri.toString());
     final review = await project.prepareMigration(
       api.uri.toString(),
       '${directory.path}/published',
@@ -71,12 +117,19 @@ void main() {
     );
     addTearDown(review.close);
     expect(review.publishable, true, reason: '${review.result}');
+    final created = review.changes.where((change) => change.isCreated).toList();
     expect(
-      (review.result['changes'] as List).cast<Map>().any(
-        (change) => change['resource'] == model.uri.toString(),
-      ),
-      false,
+      created,
+      isNotEmpty,
+      reason: 'The declared fragment requires an actual Schema resource',
     );
+    for (final change in created) {
+      expect([
+        api.uri.toString(),
+        model.uri.toString(),
+      ], contains(change.createdFrom));
+      expect(change.before, '');
+    }
     await review.publish();
     expect(await api.readAsString(), original);
     expect(await model.readAsString(), modelText);
@@ -90,6 +143,7 @@ void main() {
       onSnapshot: (snapshot) => captured = snapshot,
     );
     expect(checked['status'], 'complete', reason: '$checked');
+    await anchorOutcomes(copy, copy.roots.single.id);
     final evaluated = await engine.request('evaluateSchemas', {
       ...captured!.toJson(),
       'runtimeInstances': [
@@ -132,6 +186,15 @@ void main() {
       );
       addTearDown(() => directory.delete(recursive: true));
       final file = File('${directory.path}/api.json');
+      final ownerCorruption = const {
+        'missing-owner',
+        'unknown-owner',
+        'existing-resource',
+        'duplicate-destination',
+        'invented-before',
+      }.contains(corruption);
+      final model = File('${directory.path}/model.json');
+      if (ownerCorruption) await model.writeAsString(_fragmentModelText);
       final schema = {
         'type': 'object',
         'required': ['value'],
@@ -140,8 +203,14 @@ void main() {
         },
       };
       final original = jsonEncode({
-        'openapi': '3.0.4',
+        'openapi': ownerCorruption ? '3.1.2' : '3.0.4',
         'info': {'title': 'Derived schema review', 'version': '1'},
+        if (ownerCorruption)
+          'components': {
+            'schemas': {
+              'Use': {r'$ref': r'model.json#/$defs/Used'},
+            },
+          },
         'paths': {
           '/value': {
             'post': {
@@ -166,24 +235,33 @@ void main() {
       var altered = false;
       final engine = _ChangedDerivedReview((result) {
         final changes = (result['changes'] as List).cast<Map>();
-        final derived = changes.firstWhere(
-          (change) => change.containsKey('createdFrom'),
-        );
+        final derived = ownerCorruption
+            ? changes.firstWhere((change) => change.containsKey('createdFrom'))
+            : null;
+        if (derived != null) {
+          expect(
+            (result['affectedResources'] as List).cast<Map>().map(
+              (capture) => capture['resource'],
+            ),
+            contains(derived['createdFrom']),
+          );
+          expect(derived['before'], '');
+        }
         switch (corruption) {
           case 'missing-owner':
-            derived.remove('createdFrom');
+            derived!.remove('createdFrom');
             break;
           case 'unknown-owner':
-            derived['createdFrom'] = 'file:///not-captured/api.json';
+            derived!['createdFrom'] = 'file:///not-captured/api.json';
             break;
           case 'existing-resource':
-            derived['resource'] = file.uri.toString();
+            derived!['resource'] = file.uri.toString();
             break;
           case 'duplicate-destination':
-            derived['destination'] = changes.first['destination'];
+            derived!['destination'] = changes.first['destination'];
             break;
           case 'invented-before':
-            derived['before'] = 'not a captured source';
+            derived!['before'] = 'not a captured source';
             break;
           case 'missing-capture':
             (result['affectedResources'] as List).removeLast();
@@ -216,7 +294,7 @@ void main() {
         project.prepareMigration(
           file.uri.toString(),
           destination,
-          targetVersion: '3.1.2',
+          targetVersion: ownerCorruption ? '3.2.1' : '3.1.2',
         ),
         throwsA(
           isA<CoreFailure>().having(
@@ -229,6 +307,8 @@ void main() {
       expect(altered, true);
       expect(await Directory(destination).exists(), false);
       expect(await file.readAsString(), original);
+      if (ownerCorruption)
+        expect(await model.readAsString(), _fragmentModelText);
     });
   }
 }

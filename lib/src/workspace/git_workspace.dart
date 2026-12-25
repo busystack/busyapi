@@ -150,7 +150,6 @@ class _GitWorkspaceState extends State<_GitWorkspace> {
     });
     try {
       await action();
-      await _reload();
     } on Object catch (failure) {
       if (current) setState(() => error = failure.toString());
     } finally {
@@ -191,7 +190,8 @@ class _GitWorkspaceState extends State<_GitWorkspace> {
     if (widget.owner.store.buffers[id]?.dirty == true) {
       await widget.controller.saveAll();
       if (!current) return;
-      await _diff(change.path);
+      selected = change.path;
+      await _reload();
       return;
     }
     if (!current) return;
@@ -204,6 +204,7 @@ class _GitWorkspaceState extends State<_GitWorkspace> {
       return;
     }
     await widget.repository.stageReview(captured);
+    await _reload();
   }
 
   @override
@@ -261,6 +262,7 @@ class _GitWorkspaceState extends State<_GitWorkspace> {
                                   await widget.repository.unstage([
                                     change.path,
                                   ]);
+                                  await _reload();
                                 }
                               }),
                       ),
@@ -314,6 +316,7 @@ class _GitWorkspaceState extends State<_GitWorkspace> {
                                 commitMessage.text,
                               );
                               commitMessage.clear();
+                              await _reload();
                             }
                           }),
                   ),
@@ -359,6 +362,7 @@ class _GitWorkspaceState extends State<_GitWorkspace> {
                               branch,
                               hasUnsavedBuffers: unsaved,
                             );
+                            await _reload();
                           }
                         }),
                 ),
@@ -379,6 +383,7 @@ class _GitWorkspaceState extends State<_GitWorkspace> {
                             hasUnsavedBuffers: unsaved,
                           );
                           branchName.clear();
+                          await _reload();
                         }
                       }),
               ),
@@ -400,7 +405,10 @@ class _GitWorkspaceState extends State<_GitWorkspace> {
                 onTap: busy
                     ? null
                     : () => _action(() async {
-                        if (await _trust()) await widget.repository.fetch();
+                        if (await _trust()) {
+                          await widget.repository.fetch();
+                          await _reload();
+                        }
                       }),
               ),
               BusyApiActionRow(
@@ -414,6 +422,7 @@ class _GitWorkspaceState extends State<_GitWorkspace> {
                             strategy,
                             hasUnsavedBuffers: unsaved,
                           );
+                          await _reload();
                         }
                       }),
               ),
@@ -423,7 +432,10 @@ class _GitWorkspaceState extends State<_GitWorkspace> {
                 onTap: busy
                     ? null
                     : () => _action(() async {
-                        if (await _trust()) await widget.repository.push();
+                        if (await _trust()) {
+                          await widget.repository.push();
+                          await _reload();
+                        }
                       }),
               ),
             ],

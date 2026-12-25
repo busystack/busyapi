@@ -4,7 +4,7 @@ import {schemaTypeChoices,sameSchemaTypeChoices,allowedSchemaType} from './schem
 import {swaggerSchemaRulesRevision,swaggerNativeMetaView} from './swagger_schema_rules';
 import {discriminatorContextRevision} from './discriminator_semantics';
 import {multipartProjectionRevision} from './schema_reference_projection';
-import { children, referenceKinds, standardOperationMethods, hasSchemaReferenceSiblings } from './contexts';
+import { children, standardOperationMethods, hasSchemaReferenceSiblings } from './contexts';
 import { ReferenceGraph, supportedSchemaDialect, referenceMarkdownContext, schemaRoleContextRevision,type GraphReference } from './reference_graph';
 import { fieldsForScope, removableField, allowsExtensions, componentFamily, componentLocation, authoringFieldRevision, authoringRestrictions } from './authoring';
 import {sameSchemaValueForms, allowsSchemaValue, schemaOccurrenceForms, schemaEntryForms} from './schema_value_forms';
@@ -261,42 +261,6 @@ export function analyse(input: any, context?: ReturnType<typeof createGraph>) {
             for (const e of (validator.errors ?? []).slice(0, 32))
                 diagnostic(input.resources.find((r: Resource) => r.id === target.id), 'openapi', 'reference.target.' + e.keyword, e.message ?? 'Invalid referenced object', ref.targetPointer + e.instancePath);
     }
-    const resolved = (doc: SourceDocument, value: any, pointer: string, ancestors = new Set<string>(), depth = 0, kind = 'operation'): any => {
-        if (depth > 32 || !value || typeof value !== 'object')
-            return value;
-        const owner = graph.scopeAs(doc.id,pointer,kind)??graph.scope(doc.id,pointer);
-        if (!supportedSchemaDialect(owner) || value.$dynamicRef)
-            return value;
-        if (typeof value.$ref === 'string' && referenceKinds.has(kind) && (kind !== 'media' || owner.family === '3.2')) {
-            try {
-                const ref = graph.referenceAs(doc.id,pointer,'$ref',kind);
-                if(!ref)return value;
-                if (ref.resolution !== 'resolved') return value;
-                const part = ref.targetPointer!, target = docs.get(ref.targetResource!);
-                const key = ref.targetResource + '#' + part;
-                if (target && target.dataNode(part) && !ancestors.has(key)) {
-                    const next = new Set(ancestors);
-                    next.add(key);
-                    const definition = resolved(target, target.dataNode(part)!.value, part, next, depth + 1, kind);
-                    const siblings = Object.fromEntries(Object.entries(value).filter(([k]) => k !== '$ref'));
-                    if (kind === 'schema' && modernFamily(owner.family))
-                        return Object.keys(siblings).length ? { allOf: [definition, siblings] } : definition;
-                    return definition && typeof definition === 'object' ? { ...definition, ...Object.fromEntries(Object.entries(siblings).filter(([k]) => modernFamily(owner.family) && ['summary', 'description'].includes(k))) } : definition;
-                }
-            }
-            catch { }
-            return value;
-        }
-        let output: any;
-        for (const [key, v, nextKind] of children(value, kind, owner.family)) {
-            const child = resolved(doc, v, pointer + '/' + escape(key), ancestors, depth + 1, nextKind);
-            if (child !== v) {
-                output ??= Array.isArray(value) ? [...value] : { ...value };
-                output[key] = child;
-            }
-        }
-        return output ?? value;
-    };
     for (const operation of operations) {
         const document = docs.get(operation.resource)!;
         operation.details = {};
@@ -321,9 +285,6 @@ export function analyse(input: any, context?: ReturnType<typeof createGraph>) {
                 }
             }
         }
-        const projected = resolved(docs.get(operation.resource)!, operation.value, operation.pointer);
-        if (projected !== operation.value)
-            operation.referenceValue = projected;
     }
     if (supported)
         for (const op of operations)
@@ -347,7 +308,7 @@ export function analyse(input: any, context?: ReturnType<typeof createGraph>) {
         diagnostic(input.resources.find((r: Resource) => r.id === issue.resource), 'openapi', issue.code, issue.message, issue.pointer, undefined, issue.severity??(issue.code === 'dialect.unsupported' ? 'warning' : 'error'));
     }
     const categories={...categoryStates(),security:Object.fromEntries(Object.entries(security).filter(([name])=>name!=='findings'))};
-    return { ...(input.measure ? { timings: { parseMs: parsedAt - started, structuralMs: validatedAt - parsedAt, projectionMs: performance.now() - validatedAt } } : {}), version: 1, snapshot: input.snapshot, authoring:authoringRestrictions(findings), status: findings.some(d => d.category === 'syntax') ? 'invalid' : !supported ? 'unsupported' : !complete ? 'incomplete' : findings.some(d => d.severity === 'error') ? 'invalid' : 'complete', complete: complete && supported, findings, categories, info: index(root, '/info', data?.info ?? {}, {kind:'info',...yamlOwnershipProjection(root,'/info','info'),fields: authoringFields(graph,graph.scopeAs(root.id,'/info','info')??{...graph.scope(root.id,''),pointer:'/info',kind:'info'},root.dataNode('/info'))}), specification, openapi: specification?.declaredVersion, pathItems: ['paths','webhooks'].flatMap(role => data?.[role] && typeof data[role]==='object' && !Array.isArray(data[role]) ? Object.keys(data[role]).filter(name=>role==='webhooks'||name.startsWith('/')).map(name=>index(root,'/'+role+'/'+escape(name),undefined,{name,role})) : []), operations, components, componentLocations, references, externalExamples:externalExampleRequests(graph), coverage: { syntax: 'strict-json-and-yaml12-core', openapi: 'official-structural-shapes-and-initial-authoring-semantics', schemas: '2020-12-keyword-shapes', references: 'uri-resource-identities-pointers-anchors-and-contextual-dynamic-navigation', formats: 'not-validated', security:security.coverage }, versions, resources: input.resources.map((r: Resource) => ({ id: r.id, generation: r.generation, identity: r.identity })), otherRootFields: Object.keys(data ?? {}).filter(k => !['openapi', 'info', 'paths', 'components'].includes(k)), otherRootObjects: Object.keys(data ?? {}).filter(k => !['openapi', 'info', 'paths', 'components'].includes(k)).map(name => index(root, '/' + escape(name), data[name], { name })) };
+    return { ...(input.measure ? { timings: { parseMs: parsedAt - started, structuralMs: validatedAt - parsedAt, projectionMs: performance.now() - validatedAt } } : {}), version: 1, snapshot: input.snapshot, authoring:authoringRestrictions(findings), status: findings.some(d => d.category === 'syntax') ? 'invalid' : !supported ? 'unsupported' : !complete ? 'incomplete' : findings.some(d => d.severity === 'error') ? 'invalid' : 'complete', complete: complete && supported, findings, categories, info: index(root, '/info', data?.info ?? {}, {kind:'info',...yamlOwnershipProjection(root,'/info','info'),fields: authoringFields(graph,graph.scopeAs(root.id,'/info','info')??{...graph.scope(root.id,''),pointer:'/info',kind:'info'},root.dataNode('/info'))}), specification, openapi: specification?.declaredVersion, pathItems: ['paths','webhooks'].flatMap(role => data?.[role] && typeof data[role]==='object' && !Array.isArray(data[role]) ? Object.keys(data[role]).filter(name=>role==='webhooks'||name.startsWith('/')).map(name=>index(root,'/'+role+'/'+escape(name),undefined,{name,role})) : []), operations, components, componentLocations, references, externalExamples:externalExampleRequests(graph), coverage: { syntax: 'strict-json-and-yaml12-core', openapi: 'official-structural-shapes-and-initial-authoring-semantics', schemas: '2020-12-keyword-shapes', references: 'uri-resource-identities-pointers-anchors-and-contextual-dynamic-navigation', formats: 'not-validated', security:security.coverage }, versions, resources: input.resources.map((r: Resource) => ({ id: r.id, generation: r.generation, identity: r.identity })), otherRootObjects: Object.keys(data ?? {}).filter(k => !['openapi', 'info', 'paths', 'components'].includes(k)).map(name => index(root, '/' + escape(name), undefined, { name })) };
 }
 export function inspect(input: any) {
     const {docs, graph} = createGraph(input,'ordinary');

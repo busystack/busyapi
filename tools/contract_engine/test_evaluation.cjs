@@ -290,3 +290,20 @@ test('F03 JSON media syntax is checked canonically without adding schema constra
  const result=await evaluateSchemas({...input,runtimeInstances:[{subject:'request-body',location:'application/json',text:'['.repeat(600)+'0'+']'.repeat(600)}]});
  assert.equal(result.complete,false);assert.equal(result.runtimeEvaluations[0].reason,'instance-limit');
 });
+
+test('boolean Schema reference targets and active siblings retain native runtime meaning',async()=>{
+ const use='/paths/~1p/get/responses/200/content/application~1json/schema',never='/paths/~1p/get/responses/201/content/application~1json/schema';
+ const value=api('3.2.1',{$ref:'#/components/schemas/Always',type:'string',maxLength:5,description:'authored sibling'},[]);
+ value.paths['/p'].get.responses['201']={description:'Never',content:{'application/json':{schema:{$ref:'#/components/schemas/Never',description:'false target sibling',maxLength:5}}}};
+ value.components={schemas:{Always:true,Never:false}};value['x-data']={$ref:'not-a-dependency.yaml'};
+ const input=snapshot(value),original=input.resources[0].text,{inspect}=require('./dist/model.cjs');
+ const source=inspect({...input,resource:root,pointer:use,contextKind:'schema'});assert.equal(source.schemaReferenceSiblings,true);assert.equal(source.references.find(reference=>reference.keyword==='$ref').target.pointer,'/components/schemas/Always');
+ for(const [name,literal]of [['Always','true'],['Never','false']]){
+  const target=inspect({...input,resource:root,pointer:'/components/schemas/'+name,contextKind:'schema'});assert.equal(target.kind,'schema');assert.equal(target.nodeKind,'boolean');assert.equal(new SourceDocument(original,root).dataJson(target.pointer),literal);
+ }
+ const samples=['""','"12345"','"123456"','"雪"','42','null'],targets=[use,never,'/components/schemas/Always','/components/schemas/Never'];
+ const result=await evaluateSchemas({...input,runtimeInstances:targets.flatMap(pointer=>samples.map(text=>({subject:'response-body',location:pointer,text,schema:{resource:root,pointer}})))});
+ assert.equal(result.complete,true,JSON.stringify(result.findings));assert.equal(result.runtimeEvaluations.length,targets.length*samples.length);assert(result.runtimeEvaluations.every(evaluation=>evaluation.complete));
+ assert.deepEqual(result.runtimeEvaluations.map(evaluation=>evaluation.valid),[true,true,false,true,false,false,...samples.map(()=>false),...samples.map(()=>true),...samples.map(()=>false)]);
+ assert.equal(input.resources[0].text,original);
+});

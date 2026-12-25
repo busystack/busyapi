@@ -776,7 +776,6 @@ class RecoveryStore {
     Map<String, Object?>? payload, {
     bool Function()? retireGuard,
   }) {
-    _phase('queue:enqueue');
     if (retireGuard != null && !retireGuard())
       return _pumping ?? Future.value();
     _pending[id] = payload;
@@ -798,10 +797,8 @@ class RecoveryStore {
   Future<void> _drain() async {
     await Future<void>.delayed(Duration.zero);
     while (_pending.isNotEmpty) {
-      _phase('directory:start');
       await Directory(directory).create(recursive: true);
       privatePermissions(directory, 448);
-      _phase('directory:end');
       final path = directory.toNativeUtf8();
       // Hold the directory itself: no extra persistent lock record. flock is
       // shared by recovery writers, including other instances/processes.
@@ -834,7 +831,6 @@ class RecoveryStore {
         // Reconcile once per bounded batch, then maintain the inventory under
         // the same lock. Sustained input yields ownership to another writer.
         for (var count = 0; count < 16 && _pending.isNotEmpty; count++) {
-          _phase('record:start');
           final id = _pending.keys.first, payload = _pending.remove(id);
           final retireGuard = _retireGuards.remove(id);
           final destination = _path(id);
@@ -845,7 +841,6 @@ class RecoveryStore {
               await f.delete();
               total -= sizes.remove(destination) ?? 0;
             }
-            _phase('retire:end');
             continue;
           }
           if (!sizes.containsKey(destination) && sizes.length >= 128) {
@@ -860,7 +855,6 @@ class RecoveryStore {
             final captured = capturedPayload;
             _phase('encode:start');
             bytes = await Isolate.run(() => utf8.encode(jsonEncode(captured)));
-            _phase('encode:end');
             // Consume one newer capture, then publish even if input continues.
             // A guarded retirement must still follow this durable checkpoint.
             if (attempt == 1 || _pending[id] == null) break;
@@ -877,9 +871,7 @@ class RecoveryStore {
           final stage = '$destination.tmp';
           _phase('write:start');
           await File(stage).writeAsBytes(bytes, flush: true);
-          _phase('write:end');
           privatePermissions(stage, 384);
-          _phase('rename:start');
           await File(stage).rename(destination);
           sizes[destination] = bytes.length;
           total = nextTotal;
@@ -910,7 +902,6 @@ class RecoveryStore {
             !b.dirty && !(draft?.pending ?? false) && !(form?.pending ?? false),
       );
     }
-    _phase('capture:start');
     final payload = <String, Object?>{
       'version': 1,
       'owner': owner,
@@ -928,7 +919,6 @@ class RecoveryStore {
       'draft': _freezeRecovery(draft?.recovery()),
       'form': _freezeRecovery(form?.recovery()),
     };
-    _phase('capture:end');
     return _enqueue(b.id, payload);
   }
 

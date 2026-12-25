@@ -4,13 +4,15 @@ import 'package:busyapi/l10n/generated/app_localizations.dart';
 import 'package:busyapi/src/app/app_theme.dart';
 import 'package:busyapi/src/app/busyapi_design.dart';
 import 'package:busyapi/src/workspace/governance_dialog.dart';
+import 'package:busyapi/src/workspace/workspace_controller.dart';
 import 'package:busyapi_core/busyapi_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../packages/busyapi_core/test/test_support.dart'
+    show runtimeNode, runtimeHelper;
 import 'widget_io.dart';
-import 'workspace_io_trace.dart';
 
 void main() {
   for (final json in [false, true]) {
@@ -57,15 +59,17 @@ void main() {
             for (final file in [root, policy, code])
               file.path: file.readAsBytesSync(),
           };
-          final trace = WorkspaceIoTrace(), engine = TracedEngineProcess(trace);
-          final c = TracedWorkspaceController(
+          final engine = EngineProcess(
+            executable: runtimeNode,
+            helper: runtimeHelper,
+          );
+          final c = WorkspaceController(
             engine,
             StateLocations(
               config: '${temp.path}/config',
               state: '${temp.path}/state',
               cache: '${temp.path}/cache',
             ),
-            trace,
           );
           Map<String, dynamic>? revealed;
           try {
@@ -73,7 +77,7 @@ void main() {
               await c.initialize();
               await c.open(root.path);
               await c.analyse();
-            }, describeState: () => trace.describe(c));
+            });
             await tester.pumpWidget(
               MaterialApp(
                 theme: buildBusyApiTheme(
@@ -111,7 +115,7 @@ void main() {
                     .isEmpty) {
                   await Future<void>.delayed(const Duration(milliseconds: 20));
                 }
-              }, describeState: () => trace.describe(c));
+              });
               await tester.pumpAndSettle();
             }
 
@@ -147,7 +151,7 @@ void main() {
                   true) {
                 await Future<void>.delayed(const Duration(milliseconds: 20));
               }
-            }, describeState: () => trace.describe(c));
+            });
             await tester.pumpAndSettle();
             expect(c.analysis?['categories']?['policy']?['complete'], true);
             expect(
@@ -167,7 +171,7 @@ void main() {
                       true) {
                 await Future<void>.delayed(const Duration(milliseconds: 20));
               }
-            }, describeState: () => trace.describe(c));
+            });
             await tester.pumpAndSettle();
             expect(c.analysis?['categories']?['policy']?['complete'], false);
             for (final entry in before.entries) {
@@ -177,11 +181,7 @@ void main() {
           } finally {
             await tester.pumpWidget(const SizedBox());
             await tester.pump();
-            await runWidgetIo(
-              tester,
-              c.shutdown,
-              describeState: () => trace.describe(c),
-            );
+            await runWidgetIo(tester, c.shutdown);
             c.dispose();
             await tester.runAsync(engine.close);
             temp.deleteSync(recursive: true);

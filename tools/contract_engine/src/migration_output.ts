@@ -1721,11 +1721,11 @@ export async function compileMigrationOutput(contexts:readonly ReferenceGraph[],
         const binding=source.kind==='address'?source.binding:undefined,excluded=binding===undefined?undefined:new Set([...securityNames,...[...securitySpellings].filter(([,owner])=>owner!==binding).map(([name])=>name)]);
         excluded?.delete(binding!);
         // An unfixed native owner must retrieve the delivered file before
-        // references can use identities declared inside that file. A root
-        // declaration is directly discoverable and keeps its logical URI. Fixed
+        // references can use identities declared inside that file, including
+        // an identity declared at its root. Fixed
         // Schema bases keep their original resource transition; a named
         // dynamic reference must also retain its actual initial resource.
-        const located=keyword==='$ref'&&target.pointer!==retrieval.target.pointer&&
+        const located=keyword==='$ref'&&(target.resource!==retrieval.target.resource||target.pointer!==retrieval.target.pointer)&&
             retrieval.source.resource!==retrieval.target.resource&&from.resource===retrieval.source.resource?retrieval.target:target;
         const address=located===target&&('anchor'in source)&&source.anchor?encodeURIComponent(source.anchor):encodeURI(located.pointer).replaceAll('#','%23').replaceAll('?','%3F');
         const value=migrationReferenceAddress(located.resource,from.resource,'#'+address,excluded);

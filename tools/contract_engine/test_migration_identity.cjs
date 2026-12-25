@@ -2,13 +2,80 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const YAML=require('yaml');
 const {planMigration}=require('./dist/migration.cjs');
-const {analyse,createGraph}=require('./dist/model.cjs');
+const {analyse,acquireSources,createGraph}=require('./dist/model.cjs');
 const {evaluateSchemas}=require('./dist/schema_evaluation.cjs');
 const {SourceDocument}=require('./dist/document.cjs');
 const {resolveUri,documentUriBase}=require('./dist/reference_graph.cjs');
 
 const render=(value,format)=>(format==='json'?JSON.stringify(value):'# Keep identity comments 雪\r\n'+YAML.stringify(value).replaceAll('\n','\r\n'))
     .replaceAll('"EXACT"','9007199254740993.000').replaceAll('EXACT','9007199254740993.000')+'\r\n';
+
+function acquirePublished(root,available,mappings={}){
+    const loaded=new Map([[root,available.get(root)]]);assert(loaded.get(root));
+    for(let step=0;step<128;step++){
+        const packet={root,snapshot:'published-closure-'+step,resources:[...loaded.values()]};let changed=false;
+        for(const reference of acquireSources(packet).references)for(const id of [reference.targetResource,...reference.candidateResources??[]]){
+            const physical=available.has(id)?id:mappings[id]&&new URL(mappings[id],root).href;
+            if(physical&&available.has(physical)&&!loaded.has(physical)){loaded.set(physical,available.get(physical));changed=true;}
+        }
+        if(!changed)return packet;
+    }
+    assert.fail('Published dependency acquisition exceeds its bound');
+}
+
+for(const format of ['yaml','json'])test(`${format} a separate root Schema identity is acquired through published physical references without a manifest`,async()=>{
+    const root='file:///identity/discovery/api.'+format,logical='https://contracts.invalid/model';
+    const value={openapi:'3.2.1',$self:'https://contracts.invalid/api',info:{title:'Physical discovery',version:'1'},
+        paths:{'/value':{get:{responses:{200:{description:'Value',content:{'application/json':{schema:{$ref:'model'}}}}}}}},
+        components:{schemas:{Model:{$id:'model',type:'string',enum:['café']}}}};
+    const text=render(value,format),input={root,snapshot:'physical-discovery',targetVersion:'3.1.2',destination:'file:///identity/discovery-reviewed/',resources:[{id:root,text,generation:1}]};
+    const instances=async packet=>{
+        const checked=await evaluateSchemas({...packet,runtimeInstances:['"café"','"other"','0'].map(text=>({subject:'response-body',location:'application/json',text,
+            schema:{resource:packet.root,pointer:'/paths/~1value/get/responses/200/content/application~1json/schema'}}))});
+        assert.equal(checked.complete,true,JSON.stringify(checked.findings));assert.equal(checked.runtimeEvaluations.length,3);
+        assert(checked.runtimeEvaluations.every(value=>value.complete));return checked.runtimeEvaluations.map(value=>value.valid);
+    };
+    assert.deepEqual(await instances(input),[true,false,false]);
+    const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
+    const moved='file:///identity/discovery-moved/',entry=new URL(review.entry,moved).href;
+    const available=new Map(review.outputs.map(output=>{const id=new URL(output.path,moved).href;return [id,{id,text:output.text,generation:0}];}));
+    const acquired=acquirePublished(entry,available);assert.equal(analyse(acquired).status,'complete',JSON.stringify(analyse(acquired).findings));
+    assert(acquired.resources.every(resource=>resource.aliases===undefined));assert.deepEqual(await instances(acquired),[true,false,false]);
+    const graph=createGraph(acquired).graph,owners=graph.identities.get(logical);assert.equal(owners?.length,1);
+    assert.equal(owners[0].pointer,'');assert.notEqual(owners[0].resource,entry);
+    assert(acquired.resources.some(resource=>resource.id===owners[0].resource),'The root identity owner is physically acquired');
+    const reference=graph.referenceAs(entry,'/components/schemas/Model','$ref','schema');assert.equal(reference.resolution,'resolved');
+    assert.equal(reference.targetResource,owners[0].resource);assert.equal(reference.targetPointer,'');
+    // Removing the retrieval edge must not be hidden by preloading all output
+    // identities or by treating a declared logical URI as a file alias.
+    const broken=new Map(available),api=new SourceDocument(available.get(entry).text,entry);
+    broken.set(entry,{...available.get(entry),text:api.set('/components/schemas/Model/$ref',logical+'#')});
+    const incomplete=acquirePublished(entry,broken);assert.equal(analyse(incomplete).status,'incomplete');
+    assert(!incomplete.resources.some(resource=>resource.id===owners[0].resource));assert.equal(input.resources[0].text,text);
+});
+
+test('a newly introduced declared-anchor dependency is acquired through the published manifest before evaluation',async()=>{
+    const root='file:///identity/late-anchor/api.json',model='file:///identity/late-anchor/model.json',logical='https://schemas.invalid/delivered';
+    const modelText='{"$id":"https://schemas.invalid/delivered","type":"invalid-unentered-root","$defs":{"Used":{"type":"integer","enum":[9007199254740993.00]},"Unused":{"$anchor":"spare","type":"string"}},"Example":{"value":{"exact":9007199254740993.00,"$ref":"literal-only"}}}';
+    const text=JSON.stringify({openapi:'3.1.2',info:{title:'Late anchor',version:'1'},paths:{},components:{schemas:{Use:{$ref:'model.json#/$defs/Used'}},examples:{Data:{$ref:'model.json#/Example'}}}});
+    const input={root,snapshot:'late-anchor',targetVersion:'3.2.1',destination:'file:///identity/late-anchor-reviewed/',resources:[{id:root,text,generation:1},{id:model,text:modelText,generation:1}]};
+    const review=await planMigration(input);assert.equal(review.complete,true,JSON.stringify(review.problems));
+    const moved='file:///identity/late-anchor-moved/',entry=new URL(review.entry,moved).href,mappings=JSON.parse(review.manifestText).resourceMappings;
+    const available=new Map(review.outputs.map(output=>{const id=new URL(output.path,moved).href;return [id,{id,text:output.text,generation:0}];}));
+    const raw=new URL(mappings[logical],entry).href;assert.equal(available.get(raw).text,modelText);
+    const original=acquirePublished(entry,available);assert.equal(analyse(original).status,'complete');assert(!original.resources.some(resource=>resource.id===raw));
+    const api=new SourceDocument(available.get(entry).text,entry),changed={...available.get(entry),text:api.set('/components/schemas/Anchor',{$ref:logical+'#spare'})};
+    available.set(entry,changed);
+    const runtimeInstances=['"kept"','7'].map(text=>({subject:'response-body',location:'application/json',text,schema:{resource:entry,pointer:'/components/schemas/Anchor'}}));
+    const stale=await evaluateSchemas({...original,resources:original.resources.map(resource=>resource.id===entry?changed:resource),runtimeInstances});
+    assert.equal(stale.complete,false,'A closed capture cannot resolve a dependency added after acquisition');
+    const acquired=acquirePublished(entry,available,mappings),checked=await evaluateSchemas({...acquired,runtimeInstances});
+    assert.equal(checked.complete,true,JSON.stringify(checked.findings));assert.equal(checked.runtimeEvaluations.length,2);
+    assert(checked.runtimeEvaluations.every(value=>value.complete));assert.deepEqual(checked.runtimeEvaluations.map(value=>value.valid),[true,false]);
+    assert.equal(acquired.resources.find(resource=>resource.id===raw).text,modelText);assert(acquired.resources.every(resource=>resource.aliases===undefined));
+    const graph=createGraph(acquired).graph;assert.equal(graph.identities.get(logical)?.length,1);assert.equal(graph.anchors.get(logical+'#spare')?.length,1);
+    assert.deepEqual(input.resources.map(resource=>resource.text),[text,modelText]);
+});
 
 function fixture(version,target,format,self,aliases=[]){
     const root='file:///identity/contracts/api.'+format,binding={$ref:'#/components/schemas/Model'};

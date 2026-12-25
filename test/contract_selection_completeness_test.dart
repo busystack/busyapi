@@ -5,15 +5,16 @@ import 'package:busyapi/src/app/app_theme.dart';
 import 'package:busyapi/src/app/busyapi_design.dart';
 import 'package:busyapi/src/platform/secret_store.dart';
 import 'package:busyapi/src/workspace/test_run.dart';
+import 'package:busyapi/src/workspace/workspace_controller.dart';
 import 'package:busyapi_core/busyapi_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../packages/busyapi_core/test/server_context_support.dart';
-import '../packages/busyapi_core/test/test_support.dart' show publishSources;
+import '../packages/busyapi_core/test/test_support.dart'
+    show publishSources, runtimeNode, runtimeHelper;
 import 'widget_io.dart';
-import 'workspace_io_trace.dart';
 
 class _NativeHttp extends HttpOverrides {}
 
@@ -45,21 +46,20 @@ void main() {
           final temp = Directory.systemTemp.createTempSync(
             'busyapi-selection-widget-',
           );
-          final trace = WorkspaceIoTrace();
-          final controller = TracedWorkspaceController(
-            TracedEngineProcess(trace),
+
+          final controller = WorkspaceController(
+            EngineProcess(executable: runtimeNode, helper: runtimeHelper),
             StateLocations(
               config: '${temp.path}/config',
               state: '${temp.path}/state',
               cache: '${temp.path}/cache',
             ),
-            trace,
           );
           HttpServer? server;
           final received = <String>[];
           CapturedContractSnapshot? selectedCapture;
           String state() =>
-              '${trace.describe(controller)}; received=${received.length}; '
+              'received=${received.length}; '
               'error=${controller.error}; storage=${controller.storageError}; '
               'generation=${controller.buffer?.generation}; '
               'captureCurrent=${controller.store == null ? null : selectedCapture?.snapshot.current(controller.store!)}; '
@@ -95,10 +95,9 @@ void main() {
                   isEmpty,
                 );
                 received.add(request.uri.toString());
-                trace.note('http:received');
                 request.response.headers.contentType = ContentType.text;
                 request.response.write(serverContextBody);
-                await trace.run('http:response-close', request.response.close);
+                await request.response.close();
               });
               final url = version == '2.0'
                   ? '127.0.0.1:${server!.port}'

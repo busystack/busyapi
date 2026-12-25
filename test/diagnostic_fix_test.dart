@@ -9,16 +9,18 @@ import 'package:busyapi/src/source/source_editor.dart';
 import 'package:busyapi/src/workspace/diagnostic_fix.dart';
 import 'package:busyapi/src/workspace/problems_panel.dart';
 import 'package:busyapi/src/workspace/project_search.dart';
+import 'package:busyapi/src/workspace/workspace_controller.dart';
 import 'package:busyapi_core/busyapi_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../packages/busyapi_core/test/test_support.dart'
+    show runtimeNode, runtimeHelper;
 import 'widget_io.dart';
-import 'workspace_io_trace.dart';
 
-class _HeldFix extends TracedEngineProcess {
-  _HeldFix(super.trace);
+class _HeldFix extends EngineProcess {
+  _HeldFix() : super(executable: runtimeNode, helper: runtimeHelper);
   Completer<void>? entered, release;
   @override
   Future<Map<String, dynamic>> request(
@@ -87,16 +89,15 @@ void main() {
                 ? jsonEncode(api)
                 : 'openapi: $version\ninfo: {title: Repair, version: "1"}\npaths:\n  /p/{id}:\n    get:\n      parameters: [{\$ref: "part.$extension#/Parameter"}]\n      responses: {204: {description: No body}}\n',
           );
-          final trace = WorkspaceIoTrace();
-          final engine = _HeldFix(trace),
-              c = TracedWorkspaceController(
+
+          final engine = _HeldFix(),
+              c = WorkspaceController(
                 engine,
                 StateLocations(
                   config: '${temp.path}/config',
                   state: '${temp.path}/state',
                   cache: '${temp.path}/cache',
                 ),
-                trace,
               );
           final sourceKey = GlobalKey<SourceEditorState>(), errors = <Object>[];
           void run(Future<void> Function() action) {
@@ -123,8 +124,7 @@ void main() {
                   'source=${c.buffer?.generation} checking=${c.checking}/${c.checkingSemantics} error=${c.error}; '
                   'repairBytes=${c.buffer?.text == original.replaceFirst('false', 'true')}; '
                   'storageError=${c.storageError != null}; '
-                  'reviews=${find.byType(BusyApiChangeContext).evaluate().length}; '
-                  '${trace.describe(c)}',
+                  'reviews=${find.byType(BusyApiChangeContext).evaluate().length}; ',
             );
           }
 
@@ -352,11 +352,7 @@ void main() {
               engine.release!.complete();
             }
             await tester.pumpWidget(const SizedBox.shrink());
-            await runWidgetIo(
-              tester,
-              c.shutdown,
-              describeState: () => trace.describe(c),
-            );
+            await runWidgetIo(tester, c.shutdown);
             c.dispose();
             temp.deleteSync(recursive: true);
           }

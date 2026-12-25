@@ -442,9 +442,7 @@ class _DesignerState extends State<Designer> {
                       BusyApiActionRow(
                         title: l.viewCollectionEntries(inherited.length),
                         subtitle: l.pathItemParameterDeclarations,
-                        onTap: c.scopeSafe(item, authoredField: 'parameters')
-                            ? () => openParameters(inheritedOwner)
-                            : null,
+                        onTap: () => openParameters(inheritedOwner),
                       ),
                     for (var i = 0; i < ownParameters.length && i < 50; i++)
                       BusyApiActionRow(
@@ -476,12 +474,10 @@ class _DesignerState extends State<Designer> {
                     if (ownParameters.length > 50)
                       BusyApiActionRow(
                         title: l.viewCollectionEntries(ownParameters.length),
-                        onTap: c.scopeSafe(item)
-                            ? () => openParameters({
-                                'resource': item['resource'],
-                                'pointer': '${item['pointer']}/parameters',
-                              })
-                            : null,
+                        onTap: () => openParameters({
+                          'resource': item['resource'],
+                          'pointer': '${item['pointer']}/parameters',
+                        }),
                       ),
                     BusyApiActionRow(
                       title: l.addParameter,

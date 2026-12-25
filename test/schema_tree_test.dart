@@ -8,16 +8,18 @@ import 'package:busyapi/src/app/busyapi_design.dart';
 import 'package:busyapi/src/designer/designer.dart';
 import 'package:busyapi/src/designer/schema_tree.dart';
 import 'package:busyapi/src/workspace/api_tree_row.dart';
+import 'package:busyapi/src/workspace/workspace_controller.dart';
 import 'package:busyapi_core/busyapi_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../packages/busyapi_core/test/test_support.dart'
+    show runtimeNode, runtimeHelper;
 import 'widget_io.dart';
-import 'workspace_io_trace.dart';
 
-class _LateTreeEngine extends TracedEngineProcess {
-  _LateTreeEngine(super.trace);
+class _LateTreeEngine extends EngineProcess {
+  _LateTreeEngine() : super(executable: runtimeNode, helper: runtimeHelper);
   Completer<void>? entered, gate, finished;
   int calls = 0;
   @override
@@ -71,16 +73,15 @@ void main() {
           final temp = Directory.systemTemp.createTempSync(
             'busyapi-schema-tree-',
           );
-          final trace = WorkspaceIoTrace(), engine = _LateTreeEngine(trace);
+          final engine = _LateTreeEngine();
           Completer<void>? held;
-          final c = TracedWorkspaceController(
+          final c = WorkspaceController(
             engine,
             StateLocations(
               config: '${temp.path}/config',
               state: '${temp.path}/state',
               cache: '${temp.path}/cache',
             ),
-            trace,
           );
           final errors = <Object>[];
           final views = <String>[];
@@ -111,7 +112,7 @@ void main() {
               ready(),
               true,
               reason:
-                  '${c.error} ${c.checking}/${c.checkingSemantics} ${c.selectedPointer} tree=${c.schemaTrees} rows=${tester.widgetList<BusyApiTreeRow>(find.byType(BusyApiTreeRow)).map((r) => r.title).toList()} scroll=${tester.stateList<ScrollableState>(find.byType(Scrollable)).map((s) => '${s.position.pixels}/${s.position.maxScrollExtent}').toList()} views=$views; ${trace.describe(c)}',
+                  '${c.error} ${c.checking}/${c.checkingSemantics} ${c.selectedPointer} tree=${c.schemaTrees} rows=${tester.widgetList<BusyApiTreeRow>(find.byType(BusyApiTreeRow)).map((r) => r.title).toList()} scroll=${tester.stateList<ScrollableState>(find.byType(Scrollable)).map((s) => '${s.position.pixels}/${s.position.maxScrollExtent}').toList()} views=$views',
             );
             await tester.pumpAndSettle();
           }

@@ -6,13 +6,15 @@ import 'package:busyapi/src/app/app_theme.dart';
 import 'package:busyapi/src/app/busyapi_design.dart';
 import 'package:busyapi/src/designer/designer.dart';
 import 'package:busyapi/src/designer/form_value_editor.dart';
+import 'package:busyapi/src/workspace/workspace_controller.dart';
 import 'package:busyapi_core/busyapi_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../packages/busyapi_core/test/test_support.dart'
+    show runtimeNode, runtimeHelper;
 import 'widget_io.dart';
-import 'workspace_io_trace.dart';
 
 void main() {
   for (final version in ['3.0.4', '2.0', '3.1.2', '3.2.1']) {
@@ -50,21 +52,19 @@ void main() {
               }).replaceFirst('"@exact"', '9007199254740993.00')}\r\n';
           final file = File('${directory.path}/api.$format')
             ..writeAsStringSync(source);
-          final trace = WorkspaceIoTrace();
-          final controller = TracedWorkspaceController(
-            TracedEngineProcess(trace),
+
+          final controller = WorkspaceController(
+            EngineProcess(executable: runtimeNode, helper: runtimeHelper),
             StateLocations(
               config: '${directory.path}/config',
               state: '${directory.path}/state',
               cache: '${directory.path}/cache',
             ),
-            trace,
           );
           final failures = <Object>[];
           Future<void>? pending;
-          Future<T> io<T>(Future<T> Function() operation) => runWidgetIo(
-            tester, operation, describeState: () => trace.describe(controller),
-          );
+          Future<T> io<T>(Future<T> Function() operation) =>
+              runWidgetIo(tester, operation);
           Future<void> ready(bool Function() condition) async {
             final watch = Stopwatch()..start();
             await tester.pump();
@@ -80,7 +80,7 @@ void main() {
             expect(
               condition(),
               true,
-              reason: '${controller.error}; ${controller.form?.kind}; ${trace.describe(controller)}',
+              reason: '${controller.error}; ${controller.form?.kind}',
             );
             await tester.pumpAndSettle();
           }
@@ -88,7 +88,9 @@ void main() {
           Future<void> finishAction() async {
             var finished = false;
             await tester.runAsync(() async {
-              pending!.then<void>((_) { finished = true; });
+              pending!.then<void>((_) {
+                finished = true;
+              });
             });
             await ready(() => finished);
           }
@@ -155,7 +157,9 @@ void main() {
             );
             await ready(() => choice.evaluate().length == 1);
             await tester.runAsync(() async {
-              tester.widget<BusyApiComboRow<String>>(choice).onSelected('items');
+              tester
+                  .widget<BusyApiComboRow<String>>(choice)
+                  .onSelected('items');
             });
             await tester.pumpAndSettle();
             await apply();
@@ -225,34 +229,49 @@ void main() {
             expect(file.readAsStringSync(), changed);
             // The occurrence itself can be edited through the same captured
             // form, including boolean -> object in modern families.
-            await tester.runAsync(() => controller.selectObject({
-              'root': controller.root,
-              'resource': controller.root,
-              'pointer': pointer,
-            }));
-            final wholeActions = find.byWidgetPredicate((widget) =>
-                widget is BusyApiActionRow &&
-                widget.title == 'Edit the complete captured value' &&
-                widget.onTap != null);
+            await tester.runAsync(
+              () => controller.selectObject({
+                'root': controller.root,
+                'resource': controller.root,
+                'pointer': pointer,
+              }),
+            );
+            final wholeActions = find.byWidgetPredicate(
+              (widget) =>
+                  widget is BusyApiActionRow &&
+                  widget.title == 'Edit the complete captured value' &&
+                  widget.onTap != null,
+            );
             await ready(() => wholeActions.evaluate().isNotEmpty);
             final whole = wholeActions.first;
             await tester.ensureVisible(whole);
             await tester.runAsync(() => tester.tap(whole));
             await ready(() => controller.form?.kind == 'object.value');
-            final modern = version.startsWith('3.1.') || version.startsWith('3.2.');
+            final modern =
+                version.startsWith('3.1.') || version.startsWith('3.2.');
             await tester.runAsync(() => tester.enterText(editor, 'false'));
             await apply();
             if (!modern) {
-              expect(find.textContaining('Enter a JSON value of type'), findsOneWidget);
+              expect(
+                find.textContaining('Enter a JSON value of type'),
+                findsOneWidget,
+              );
               expect(controller.buffer!.text, changed);
-              await tester.runAsync(() => tester.enterText(editor, '{"description":"Complete schema"}'));
+              await tester.runAsync(
+                () => tester.enterText(
+                  editor,
+                  '{"description":"Complete schema"}',
+                ),
+              );
               await apply();
             }
             await ready(() => controller.form == null && !controller.checking);
             await finishAction();
             await tester.runAsync(() async {
               final reference = await controller.project!.referencePage(
-                controller.root!, controller.root!, pointer,
+                controller.root!,
+                controller.root!,
+                pointer,
               );
               if (modern) expect(reference['boolean'], false);
               expect(reference['schemaContext']['supported'], true);
@@ -262,21 +281,42 @@ void main() {
               await tester.ensureVisible(whole);
               await tester.runAsync(() => tester.tap(whole));
               await ready(() => controller.form?.kind == 'object.value');
-              await tester.runAsync(() => tester.enterText(editor, r'{"description":"Complete schema","$ref":"#/components/schemas/Record/allOf/0","allOf":[{}],"properties":{"child":{"$ref":"#/components/schemas/Record/allOf/0","minimum":1}}}'));
+              await tester.runAsync(
+                () => tester.enterText(
+                  editor,
+                  r'{"description":"Complete schema","$ref":"#/components/schemas/Record/allOf/0","allOf":[{}],"properties":{"child":{"$ref":"#/components/schemas/Record/allOf/0","minimum":1}}}',
+                ),
+              );
               await apply();
-              await ready(() => controller.form == null && !controller.checking);
+              await ready(
+                () => controller.form == null && !controller.checking,
+              );
               await finishAction();
-              final move = find.widgetWithText(BusyApiActionRow, 'Move definition…');
-              await ready(() => move.evaluate().any((entry) =>
-                  (entry.widget as BusyApiActionRow).onTap != null));
-              await tester.runAsync(() => controller.selectObject({
-                'root': controller.root,
-                'resource': controller.root,
-                'pointer': '$pointer/properties/child',
-              }));
-              final extract = find.widgetWithText(BusyApiActionRow, 'Extract to component…');
-              await ready(() => extract.evaluate().any((entry) =>
-                  (entry.widget as BusyApiActionRow).onTap != null));
+              final move = find.widgetWithText(
+                BusyApiActionRow,
+                'Move definition…',
+              );
+              await ready(
+                () => move.evaluate().any(
+                  (entry) => (entry.widget as BusyApiActionRow).onTap != null,
+                ),
+              );
+              await tester.runAsync(
+                () => controller.selectObject({
+                  'root': controller.root,
+                  'resource': controller.root,
+                  'pointer': '$pointer/properties/child',
+                }),
+              );
+              final extract = find.widgetWithText(
+                BusyApiActionRow,
+                'Extract to component…',
+              );
+              await ready(
+                () => extract.evaluate().any(
+                  (entry) => (entry.widget as BusyApiActionRow).onTap != null,
+                ),
+              );
             }
             expect(controller.buffer!.text, contains('Complete schema'));
             expect(controller.buffer!.text, contains('9007199254740993.00'));

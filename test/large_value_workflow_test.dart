@@ -6,13 +6,15 @@ import 'package:busyapi/src/app/app_theme.dart';
 import 'package:busyapi/src/app/busyapi_design.dart';
 import 'package:busyapi/src/designer/designer.dart';
 import 'package:busyapi/src/source/source_editor.dart';
+import 'package:busyapi/src/workspace/workspace_controller.dart';
 import 'package:busyapi_core/busyapi_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../packages/busyapi_core/test/test_support.dart'
+    show runtimeNode, runtimeHelper;
 import 'widget_io.dart';
-import 'workspace_io_trace.dart';
 
 void main() {
   for (final version in ['3.1.2', '3.2.1']) {
@@ -42,15 +44,14 @@ void main() {
               ? ' {"openapi":"$version","info":{"title":"Data","version":"1"},"paths":{},"components":{"examples":{"Data":{"value":$payload}}},"x-tail":null}'
               : '# keep 😀\r\nopenapi: $version\r\ninfo: {title: Data, version: "1"}\r\npaths: {}\r\ncomponents:\r\n  examples:\r\n    Data:\r\n      value:\r\n        number: 9007199254740993.00 # keep scalar comment\r\n        \$ref: \'literal payload\'\r\n        note: |-\r\n${List.filled(6000, '          line 雪😀').join('\r\n')}\r\nx-tail: null';
           file.writeAsBytesSync([239, 187, 191, ...utf8.encode(original)]);
-          final trace = WorkspaceIoTrace();
-          final c = TracedWorkspaceController(
-            TracedEngineProcess(trace),
+
+          final c = WorkspaceController(
+            EngineProcess(executable: runtimeNode, helper: runtimeHelper),
             StateLocations(
               config: '${temp.path}/config',
               state: '${temp.path}/state',
               cache: '${temp.path}/cache',
             ),
-            trace,
           );
           final errors = <Object>[];
           Future<void> waitFor(bool Function() ready) async {
@@ -68,7 +69,7 @@ void main() {
               ready(),
               true,
               reason:
-                  'generation=${c.buffer?.generation} form=${c.form?.kind} applying=${c.formApplying} error=${c.error}; ${trace.describe(c)}',
+                  'generation=${c.buffer?.generation} form=${c.form?.kind} applying=${c.formApplying} error=${c.error}',
             );
           }
 
@@ -88,7 +89,7 @@ void main() {
                 'resource': c.root,
                 'pointer': '/components/examples/Data',
               });
-            }, describeState: () => trace.describe(c));
+            });
             await tester.pumpWidget(
               MaterialApp(
                 theme: buildBusyApiTheme(

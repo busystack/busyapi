@@ -439,9 +439,9 @@
       "acceptedTitle": "edit",
       "lateRetiredClientText": "edited 3.0.4",
       "lateClientId": 1,
-      "ordering": "Tab 46/47, Title focus loss 53, blur/commit 54/55, clearClient 56; complete old-client updates 59\u201373 (5\u201312 characters) arrive afterward and complete without reaching the field.",
+      "ordering": "Tab 46/47, Title focus loss 53, blur/commit 54/55, clearClient 56; complete old-client updates 59–73 (5–12 characters) arrive afterward and complete without reaching the field.",
       "widgetReconciliationWriteObserved": false,
-      "sdkBranch": "Official text_input.dart:2204 returns with no current connection; _clearClient:2337\u20132342 cleared it before update dispatch:2260.",
+      "sdkBranch": "Official text_input.dart:2204 returns with no current connection; _clearClient:2337–2342 cleared it before update dispatch:2260.",
       "allSourceCandidateSdkGuards": true,
       "originalUntracedEvidenceUnchanged": true,
       "upstreamQueueDelayCauseEstablished": false,
@@ -2099,5 +2099,279 @@
     "nativeAccessibilityWarningsRetained": true,
     "nativeInputAcceptanceClaimed": false,
     "evidence": "build/diagnostics/architecture-20261225/owned-hot-reload-040243"
+  },
+  "frozenCandidate88dd20261225": {
+    "frozenSourceIdentity": "88dd080aee7a419c80fd7fabf1cd60d5f06ba6f8c12cb63bea20a25cbf98e507",
+    "sourceCount": 1469,
+    "Engine": {
+      "registeredSuites": 216,
+      "builtInPassed": 21018,
+      "customEnginePassed": 50,
+      "failed": 0
+    },
+    "Core18": {
+      "passed": 379,
+      "failed": 17,
+      "elapsed": "08:48"
+    },
+    "Widget12": {
+      "passed": 227,
+      "failed": 2,
+      "elapsed": "03:24"
+    },
+    "guards": {
+      "sourceUnchanged": true,
+      "all45PreparedFilesAndSignaturesUnchanged": true,
+      "bothSDKsUnchanged": true,
+      "candidateUnchanged": false
+    },
+    "candidateDelta": "Only libexec/busyapi/build.json overwritten by controlled widget fixture; all worker/Node bytes unchanged. No repair applied.",
+    "overallAcceptance": "REJECTED_NATIVE_INPUT",
+    "automatedStatus": "FAIL",
+    "scope": "Canonical Engine216 once, focusedCore18 andWidget12 only; no full Core/Flutter population or release/native acceptance",
+    "evidence": "build/diagnostics/architecture-20261225/fresh-candidate-88dd"
+  },
+  "ordinaryTwoFieldSDKComparison20261225": {
+    "scope": "Independent unchanged two-field source/driver; diagnostic only, no BusyAPI rescue/release or SDK adoption claim",
+    "status": "FAIL_INPUT_BOTH",
+    "orchestratorExitMeaning": "Exit0 means both diagnostics completed; each unchanged native driver exited1",
+    "observedTitles": {
+      "pinned3475": "ed",
+      "installed3501": "ed"
+    },
+    "expectedTitle": "edited 3.2.1",
+    "historicalSourceAndDriverUnchanged": true,
+    "commonProjectCodeIdentical": true,
+    "SDKsUnchanged": true,
+    "noRetries": true,
+    "inputPacingProviderAndOriginalDriverBoundsUnchanged": true,
+    "conclusion": "Both official SDK versions lost input under this identical standalone fixture/driver; this supplies no BusyAPI rescue or SDK adoption decision",
+    "runs": [
+      {
+        "label": "pinned3475",
+        "status": "FAIL_INPUT",
+        "offlinePubExit": 0,
+        "buildExit": 0,
+        "driverExit": 1,
+        "loadedEngineIdentities": {
+          "/tmp/busyapi-two-field-sdk-comparison-8wnbfxuj/apps/pinned3475/build/linux/x64/debug/bundle/lib/libflutter_linux_gtk.so": "7a5698608a3c79ad3f123a74bce8074339ffa1a83c896d73ae853c9f92a43cc3"
+        },
+        "projectSourceUnchanged": true,
+        "SDKUnchanged": true
+      },
+      {
+        "label": "installed3501",
+        "status": "FAIL_INPUT",
+        "offlinePubExit": 0,
+        "buildExit": 0,
+        "driverExit": 1,
+        "loadedEngineIdentities": {
+          "/tmp/busyapi-two-field-sdk-comparison-8wnbfxuj/apps/installed3501/build/linux/x64/debug/bundle/lib/libflutter_linux_gtk.so": "3671a1f7d588b7f4297c2fd4e72a25c0a4471ea351b4d70677f99d9467b22cfa"
+        },
+        "projectSourceUnchanged": true,
+        "SDKUnchanged": true
+      }
+    ],
+    "evidence": "build/diagnostics/architecture-20261225/two-field-sdk-comparison"
+  },
+  "ordinaryTwoFieldBoundaryTrace20261225": {
+    "status": "FAIL_INPUT_OBSERVED",
+    "actualTitle": "edited",
+    "expectedTitle": "edited 3.2.1",
+    "driverExit": 1,
+    "singleUnchangedDriverAttempt": true,
+    "matchedNativeDartTextUpdates": 12,
+    "contiguousDartRecords": 75,
+    "rawKeyChannelSends": 30,
+    "pairedFilterCalls": 56,
+    "outerFilterCalls": 28,
+    "commitSignals": 12,
+    "decodeOrSizeGaps": 0,
+    "capsReached": false,
+    "trailingCharacterFilterFirstEntryAfterClientRetiredMs": [
+      20.5,
+      21.6
+    ],
+    "directNativeKeyCallbackObserved": false,
+    "ibusHookObserved": false,
+    "sourceAndSDKGuards": true,
+    "ownedCleanupComplete": true,
+    "conclusion": "This independent run is already late before/at GTK text filtering; responder/GLib scheduling remain unresolved. No production fix, application causal claim, SDK adoption or native acceptance.",
+    "evidence": "build/diagnostics/architecture-20261225/native-boundary-3475",
+    "sourceGuardScope": "Independent fixture project, four tracked diagnostic inputs, and selected source/artifact identities of both SDKs; not a freeze of the concurrently edited BusyAPI workspace"
+  },
+  "frozenCandidate6dee20261225": {
+    "sourceIdentity": "6dee7f564c4006c1045784130512fd38261d87a4d647bc3b6e912992afede346",
+    "sourceCount": 1469,
+    "prerequisites": "PASS release/wholeTS/pinnedanalysis/actual4/45prepared/sixAOT",
+    "focusedCore18": {
+      "passed": 396,
+      "failed": 0,
+      "elapsed": "10:30"
+    },
+    "focusedWidget12": {
+      "passed": 222,
+      "failed": 7,
+      "elapsed": "04:14",
+      "classification": "5explicit8sIOwatchdogs;1custom boundedwait;1NoSuchMethodError ateditor_workflow2922",
+      "completeLeadingStacks": "evidence/gates/widget-failure-index.json"
+    },
+    "guards": {
+      "sourceUnchanged": true,
+      "candidateUnchanged": true,
+      "all45PreparedFilesAndSignaturesUnchanged": true,
+      "workerCohort": {
+        "engine.cjs": "18d65ff1fbf3393c021d19813f3eed9269fb2df429188d5a35057d0cf1c68d5a",
+        "conversion-worker.cjs": "b74f0748d6068460e67a6af141ff0495280035cfb7888a894f728493ce9b4807",
+        "policy-worker.cjs": "722790abcab24433caa001226bb9f31a64cd5d7f16bce37a5e42474b5e0cc666",
+        "mock-server.cjs": "5cedfe8d11558fd753636d43ad6bda03c1989393284f40bba1b4f59effb26ad4",
+        "node": "d1de76d8edf2fededf6f8b30d244e2c0529ac607923a018283b77e9c74bd932c",
+        "build.json": "df5eea1d9ef4f207b1c7357ae24350f4385ab5890eb87e178da4e66f22bb6d17"
+      }
+    },
+    "SDKsUnchanged": true,
+    "Engine216": "NOTRUN (focused failure blocks broadening)",
+    "fullCore": "NOTRUN",
+    "fullFlutter": "NOTRUN",
+    "rendererAssetsAndArtifactSmoke": "NOTRUN",
+    "pairedProjection": "NOTRUN",
+    "nativeAndDTD": "NOTRUN",
+    "automatedStatus": "FAIL",
+    "overallAcceptance": "REJECTED_NATIVE_INPUT",
+    "processObservationLimit": "Sample requested while pending arrived after cohort exit; only Python finalguard driver was present. No while-pending CPU/IO causal evidence.",
+    "evidence": "build/diagnostics/architecture-20261225/fresh-candidate-6dee"
+  },
+  "widgetIOBoundary6dee20261225": {
+    "scope": "Completed one-run diagnostic only; trace overhead/scheduling included, no untraced causal extrapolation",
+    "original": {
+      "passed": 222,
+      "failed": 7,
+      "elapsed": "04:14"
+    },
+    "diagnostic": {
+      "passed": 224,
+      "failed": 5,
+      "elapsed": "04:42"
+    },
+    "allOriginalBoundsRetained": true,
+    "same229Cases": true,
+    "allSixGuardSetsPassed": true,
+    "writePayloadsLogged": false,
+    "syscallBytes": 82301970,
+    "traceFiles": 2811,
+    "completedCallCounts": {
+      "fsync": 2215,
+      "openat": 67542,
+      "close": 75748,
+      "write": 124315,
+      "renameat": 500,
+      "renameat2": 602,
+      "rename": 11,
+      "flock": 1306,
+      "writev": 1
+    },
+    "maximumObservedFsyncSeconds": 14.809968,
+    "maximumObservedCloseSeconds": 10.682992,
+    "kernelWaitSamples": {
+      "jbd2_log_wait_commit": 37,
+      "folio_wait_bit_common": 20
+    },
+    "knownCoverageGaps": [
+      "getdents64",
+      "statx",
+      "newfstatat"
+    ],
+    "causeOfOriginalFailuresEstablished": false,
+    "nativeOrReleaseAcceptance": false,
+    "evidence": "build/diagnostics/architecture-20261225/widget12-io-boundary-6dee"
+  },
+  "coldPhysicalAcquisition20261225": {
+    "scope": "One final plain-reference retrieval decision and three actual-acquisition controls; no declared-ID/frame changes",
+    "productionFiles": [
+      "tools/contract_engine/src/migration_output.ts"
+    ],
+    "testFiles": [
+      "tools/contract_engine/test_migration_identity.cjs"
+    ],
+    "wholeTypeScriptExit": 0,
+    "freshPrivateHelpers": {
+      "document.cjs": "3cb5a49afddb8359f7a53d00505f91d63c4b1b6a4e649a4d426fe1bf87b20ed5",
+      "model.cjs": "6c0962c203b4c1bc52923a33b385e3f41162ad41a0cd4bdd91216fe952f50611",
+      "migration.cjs": "2b14a45a199cd8fe94a391d070bb6f01454e72a06b49692edb18dbf6c2a0b3de",
+      "schema_evaluation.cjs": "7b4268163983f5ec478a52b188140e447a352bcc91c132e3e6de9b44c8385e54",
+      "reference_graph.cjs": "7101de6c6408bb42b82bfe31f0c001cc271feaab34eb937b60eb8dedea5ec994"
+    },
+    "identity": {
+      "tests": 74,
+      "pass": 74,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0
+    },
+    "schemaResources": {
+      "tests": 22,
+      "pass": 22,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0
+    },
+    "actualRootOnlyAcquisition": {
+      "before": "incomplete",
+      "after": "complete",
+      "aliasesSeeded": false,
+      "manifestUsed": false,
+      "inputUnchanged": true
+    },
+    "negativeControls": [
+      "Replacing only the physical Model retrieval edge with the logical URI leaves root-only closure incomplete",
+      "Adding an Anchor to an already closed packet remains incomplete before acquisition",
+      "Actual published resourceMappings acquires the exact raw owner for the new named anchor without packet aliases"
+    ],
+    "sourceCount": 522,
+    "unchangedSources": 520,
+    "expectedDeltas": [
+      "test_migration_identity.cjs",
+      "src/migration_output.ts"
+    ],
+    "sourceAndHelperGuards": true,
+    "retainedFixtureGuards": true,
+    "nodeSha256": "d1de76d8edf2fededf6f8b30d244e2c0529ac607923a018283b77e9c74bd932c",
+    "excludedSetupAttempts": [
+      "new-controls.log and identity-suite.log: --test summaries were file-level only, not accepted counts",
+      "schema-resources.log: original external fixture was absent from private stage; copied retained fixtures by value then reran exact suite"
+    ],
+    "candidateArtifactsModified": false,
+    "runtimeLease": "END",
+    "evidence": "build/diagnostics/architecture-20261225/cold-physical-acquisition"
+  },
+  "temporaryDiagnosticRemoval20261225": {
+    "status": "Source complete; current verification pending",
+    "netDiagnosticLinesRemoved": 184,
+    "runtimeLoggingDispatchLinesRemoved": 10,
+    "meaningfulRecoveryCheckpointPhasesRetained": 7,
+    "testDiagnosticModuleDeleted": "test/workspace_io_trace.dart",
+    "diagnosticClassesRemoved": 6,
+    "replacementFrameworkAdded": false,
+    "originalTestCountsAssertionsAndDurationsPreserved": true,
+    "oneAnalyzerRedundantImportRemoved": true,
+    "currentFeedbackFixture": "Authoring helper awaits current analysis before reading semantic operation model; product Apply still waits for its required checkpoint and does not await full feedback",
+    "runtimeFootprint": {
+      "areas": {
+        "lib/": 42072,
+        "packages/busyapi_core/lib/": 34807,
+        "tools/contract_engine/src/": 40362,
+        "packages/busyapi_core/bin/": 1615
+      },
+      "total": 118856,
+      "baseline7cc6ab6": 118769,
+      "deltaBaseline": 87,
+      "checkpoint0bf8a5a": 125039,
+      "deltaCheckpoint": -6183,
+      "sourceFiles": 378,
+      "runtimeSourceIdentity": "495e219c5e6745234e1682a24fe9984ccb5a30659f0dfecdb13bd05994854763",
+      "identityAlgorithm": "SHA256 of compact JSON sorted [path,SHA256(file bytes)] pairs",
+      "wholeApplicationNetReductionClaimed": false
+    },
+    "evidence": "build/diagnostics/architecture-20261225/diagnostic-infrastructure-removal"
   }
 }

@@ -720,10 +720,35 @@ Future<void> _fixture(
   } finally {
     await tester.pumpWidget(const SizedBox.shrink());
     c.releaseWaiting();
-    await runWidgetIo(tester, c.shutdown);
-    c.dispose();
-    await tester.runAsync(c.engine.close);
-    temp.deleteSync(recursive: true);
-    replacementDirectory.deleteSync(recursive: true);
+    Future<void>? cleanup;
+    try {
+      await runWidgetIo(tester, () {
+        cleanup = () async {
+          try {
+            await c.shutdown();
+          } finally {
+            c.dispose();
+            try {
+              await c.engine.close();
+            } finally {
+              try {
+                temp.deleteSync(recursive: true);
+              } finally {
+                replacementDirectory.deleteSync(recursive: true);
+              }
+            }
+          }
+        }();
+        return cleanup!;
+      });
+    } finally {
+      await tester.runAsync(() async {
+        try {
+          await cleanup;
+        } on Object {
+          // The original IO bridge reports this operation's error or deadline.
+        }
+      });
+    }
   }
 }

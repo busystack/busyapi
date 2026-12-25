@@ -18,11 +18,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../packages/busyapi_core/test/test_support.dart'
+    show runtimeNode, runtimeHelper;
 import 'widget_io.dart';
-import 'workspace_io_trace.dart';
 
-class _PickerEngine extends TracedEngineProcess {
-  _PickerEngine(super.trace);
+class _PickerEngine extends EngineProcess {
+  _PickerEngine() : super(executable: runtimeNode, helper: runtimeHelper);
   Completer<void>? entered, release;
   Completer<void>? planEntered, planRelease;
   String? pageMethod, pagePointer;
@@ -101,15 +102,14 @@ void main() {
         final directory = Directory.systemTemp.createTempSync(
           'busyapi-object-authority-',
         );
-        final trace = WorkspaceIoTrace(), engine = _PickerEngine(trace);
-        final c = TracedWorkspaceController(
+        final engine = _PickerEngine();
+        final c = WorkspaceController(
           engine,
           StateLocations(
             config: '${directory.path}/config',
             state: '${directory.path}/state',
             cache: '${directory.path}/cache',
           ),
-          trace,
         );
         final failures = <Object>[];
         final held = Completer<void>();
@@ -134,8 +134,7 @@ void main() {
             '        name: {type: string}\r\n'
             'x-number: 9007199254740993.00\r\n';
         final bytes = [239, 187, 191, ...utf8.encode(original)];
-        Future<T> io<T>(Future<T> Function() work) =>
-            runWidgetIo(tester, work, describeState: () => trace.describe(c));
+        Future<T> io<T>(Future<T> Function() work) => runWidgetIo(tester, work);
         Future<void> waitFor(bool Function() ready) async {
           final clock = Stopwatch()..start();
           while (!ready() && clock.elapsed < const Duration(seconds: 8)) {
@@ -145,7 +144,12 @@ void main() {
             await tester.pump(const Duration(milliseconds: 10));
           }
           expect(failures, isEmpty);
-          expect(ready(), true, reason: trace.describe(c));
+          expect(
+            ready(),
+            true,
+            reason:
+                'checking=${c.checking}/${c.checkingSemantics}; error=${c.error}',
+          );
         }
 
         late AppLocalizations l;
@@ -258,7 +262,7 @@ void main() {
             loaded(),
             true,
             reason:
-                'A retired $method reply must yield to the eligible metadata capture; refreshHints=$heldRefreshNotifications; ${trace.describe(c)}',
+                'A retired $method reply must yield to the eligible metadata capture; refreshHints=$heldRefreshNotifications',
           );
           expect(engine.pageCalls['$method:$pointer'], 2);
           expect(buffer.text, original);
@@ -354,21 +358,21 @@ void main() {
             final beforeRecheck = engine.pageCalls['$method:$pointer']!;
             await io(c.analyse);
             final authorityC = c.analysis!['authoringContext'] as Map;
-            expect(identical(authorityB, authorityC), false);
             expect(authorityC['versions'], authorityB['versions']);
             expect(owner.authoringContext(root, authorityB), isNotNull);
-            await waitFor(() =>
-                engine.pageCalls['$method:$pointer'] == beforeRecheck + 1);
             final page = tester.widget<FutureBuilder<Map<String, dynamic>>>(
-              find.descendant(
-                of: find.byType(Designer),
-                matching: find.byWidgetPredicate(
-                  (widget) => widget is FutureBuilder<Map<String, dynamic>>,
-                ),
-              ).first,
+              find
+                  .descendant(
+                    of: find.byType(Designer),
+                    matching: find.byWidgetPredicate(
+                      (widget) => widget is FutureBuilder<Map<String, dynamic>>,
+                    ),
+                  )
+                  .first,
             );
             await io(() => page.future!);
             await tester.pump();
+            expect(engine.pageCalls['$method:$pointer'], beforeRecheck);
             expect(tester.state(pendingField!), same(retainedState));
             expect(
               tester
@@ -395,9 +399,7 @@ void main() {
             final dynamic reference = tester.state(
               find.byType(ReferenceObjectView),
             );
-            await io(
-              () => reference.request as Future<Map<String, dynamic>>,
-            );
+            await io(() => reference.request as Future<Map<String, dynamic>>);
             await tester.pump();
             expect(
               tester.state(find.byType(ReferenceObjectView)),
@@ -447,17 +449,16 @@ void main() {
           final temp = Directory.systemTemp.createTempSync(
             'busyapi-native-reference-picker-',
           );
-          final trace = WorkspaceIoTrace();
-          final engine = _PickerEngine(trace);
+
+          final engine = _PickerEngine();
           Completer<void>? heldPlan;
-          final c = TracedWorkspaceController(
+          final c = WorkspaceController(
             engine,
             StateLocations(
               config: '${temp.path}/config',
               state: '${temp.path}/state',
               cache: '${temp.path}/cache',
             ),
-            trace,
           );
           final failures = <Object>[];
           Future<void>? pending;
@@ -470,7 +471,7 @@ void main() {
               ),
             );
             final authority = c.projection?['authoringContext'];
-            return '${trace.describe(c)}; error=${c.error}; storage=${c.storageError}; '
+            return 'error=${c.error}; storage=${c.storageError}; '
                 'generation=${c.buffer?.generation}; resource=${c.selectedResource}; pointer=${c.selectedPointer}; '
                 'context=${c.analysis?['contextSnapshot']}; resources=${c.analysis?['resources']}; '
                 'projectionCaptureCurrent=${authority is Map<String, dynamic> && c.root != null ? c.project?.authoringContext(c.root!, authority) != null : null}; '
@@ -478,9 +479,8 @@ void main() {
                 'statuses=${tester.widgetList<BusyApiStatusBox>(find.byType(BusyApiStatusBox)).map((status) => status.message).toList()}';
           }
 
-          Future<T> io<T>(Future<T> Function() operation) => runWidgetIo(
-            tester, operation, describeState: state,
-          );
+          Future<T> io<T>(Future<T> Function() operation) =>
+              runWidgetIo(tester, operation, describeState: state);
           Future<void> waitFor(bool Function() condition) async {
             await tester.pump();
             final timer = Stopwatch()..start();
@@ -802,7 +802,7 @@ void main() {
           final temp = Directory.systemTemp.createTempSync(
             'busyapi-reference-plan-owner-',
           );
-          final engine = _PickerEngine(WorkspaceIoTrace());
+          final engine = _PickerEngine();
           final gate = Completer<void>();
           final c = WorkspaceController(
             engine,

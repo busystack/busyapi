@@ -57,12 +57,18 @@ void main() {
             ? '${jsonEncode(source)}\r\n'
             : '# Keep document comments 雪\r\n${source.entries.map((entry) => '${jsonEncode(entry.key)}: ${jsonEncode(entry.value)}').join('\r\n')}\r\n';
         await file.writeAsString(original);
-        final engine = EngineProcess(executable: runtimeNode, helper: runtimeHelper);
+        final engine = EngineProcess(
+          executable: runtimeNode,
+          helper: runtimeHelper,
+        );
         addTearDown(engine.close);
         final project = await BusyProject.open(file.path, engine);
         addTearDown(project.close);
         final buffer = await project.buffer(file.uri.toString());
-        project.store.replace(buffer.id, original.replaceFirst('Original', 'Unsaved 雪'));
+        project.store.replace(
+          buffer.id,
+          original.replaceFirst('Original', 'Unsaved 雪'),
+        );
         final destination = '${directory.path}/converted';
         final review = await project.prepareMigration(
           buffer.id,
@@ -74,16 +80,35 @@ void main() {
         expect(review.unsaved, true);
         await expectLater(
           review.publish(cancelled: () => true),
-          throwsA(isA<CoreFailure>().having((error) => error.code, 'code', 'cancelled')),
+          throwsA(
+            isA<CoreFailure>().having(
+              (error) => error.code,
+              'code',
+              'cancelled',
+            ),
+          ),
         );
         expect(await Directory(destination).exists(), false);
-        project.store.replace(buffer.id, buffer.text.replaceFirst('Unsaved 雪', 'Changed 雪'));
+        project.store.replace(
+          buffer.id,
+          buffer.text.replaceFirst('Unsaved 雪', 'Changed 雪'),
+        );
         await expectLater(
           review.publish(),
-          throwsA(isA<CoreFailure>().having((error) => error.code, 'code', 'migration.stale')),
+          throwsA(
+            isA<CoreFailure>().having(
+              (error) => error.code,
+              'code',
+              'migration.stale',
+            ),
+          ),
         );
         expect(await Directory(destination).exists(), false);
-        final fresh = await project.prepareMigration(buffer.id, destination, targetVersion: target);
+        final fresh = await project.prepareMigration(
+          buffer.id,
+          destination,
+          targetVersion: target,
+        );
         addTearDown(fresh.close);
         expect(fresh.publishable, true, reason: '${fresh.result}');
         await fresh.publish();
@@ -91,17 +116,30 @@ void main() {
         addTearDown(output.close);
         final checked = await output.check(output.roots.single.id);
         expect(checked['complete'], true, reason: '$checked');
-        expect(checked['projection']['specification']['declaredVersion'], target);
+        expect(
+          checked['projection']['specification']['declaredVersion'],
+          target,
+        );
         final text = (await output.buffer(output.roots.single.id)).text;
         expect(text, contains('Changed 雪'));
         expect(text, contains('https://contracts.invalid/guide.md'));
         expect(text, contains('`literal.md`'));
         expect(text, contains('https://contracts.invalid/contact'));
         expect(text, isNot(contains(r'$self')));
-        final standalone = File('${directory.path}/standalone/api.$format');
-        await standalone.parent.create();
-        await standalone.writeAsString(text);
-        final reopened = await BusyProject.open(standalone.path, engine);
+        final standalone = await Directory('${directory.path}/standalone')
+            .create();
+        for (final value in (fresh.result['outputs'] as List).cast<Map>()) {
+          final published = File.fromUri(Uri.parse(value['id'] as String));
+          final copied = File('${standalone.path}/${value['path']}');
+          await copied.parent.create(recursive: true);
+          await copied.writeAsBytes(await published.readAsBytes());
+        }
+        expect(await File('${standalone.path}/busyapi.yaml').exists(), false);
+        expect(await File('${standalone.path}/migration.json').exists(), false);
+        final reopened = await BusyProject.open(
+          '${standalone.path}/${fresh.result['entry']}',
+          engine,
+        );
         addTearDown(reopened.close);
         final cold = await reopened.check(reopened.roots.single.id);
         expect(cold['complete'], true, reason: '$cold');

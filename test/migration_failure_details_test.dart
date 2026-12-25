@@ -483,10 +483,32 @@ void main() {
           expect(tester.takeException(), isNull);
         } finally {
           await tester.pumpWidget(const SizedBox());
-          await runWidgetIo(tester, controller.shutdown);
-          controller.dispose();
-          await tester.runAsync(controller.engine.close);
-          temp.deleteSync(recursive: true);
+          Future<void>? cleanup;
+          try {
+            await runWidgetIo(tester, () {
+              cleanup = () async {
+                try {
+                  await controller.shutdown();
+                } finally {
+                  controller.dispose();
+                  try {
+                    await controller.engine.close();
+                  } finally {
+                    temp.deleteSync(recursive: true);
+                  }
+                }
+              }();
+              return cleanup!;
+            });
+          } finally {
+            await tester.runAsync(() async {
+              try {
+                await cleanup;
+              } on Object {
+                // The original IO bridge reports this operation's error or deadline.
+              }
+            });
+          }
         }
       },
     );

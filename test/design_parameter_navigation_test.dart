@@ -128,6 +128,7 @@ void main() {
           Future<void> tap(Finder target) async {
             await tester.runAsync(() => tester.ensureVisible(target));
             await tester.pumpAndSettle();
+            pending = null;
             await tester.runAsync(() => tester.tap(target));
             await tester.pump();
             if (pending != null) {

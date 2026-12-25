@@ -103,11 +103,7 @@ class WorkspaceController extends ChangeNotifier {
         selectedPointer,
         value,
       ).occurrence;
-  ({
-    BusyProject owner,
-    SourceLocation location,
-    String kind,
-  })?
+  ({BusyProject owner, SourceLocation location, String kind})?
   _designNavigation;
   String? get selectedObjectKind {
     final target = _designNavigation;
@@ -143,12 +139,14 @@ class WorkspaceController extends ChangeNotifier {
     if (previous == null || current!['complete'] == true) return current;
     final operations = List<dynamic>.from(current['operations'] as List? ?? []);
     final keys = operations
-        .map((v) => '${v['resource']}#${v['pointer']}#${v['occurrence']}')
+        .map((v) => (v['resource'], v['pointer'], v['occurrence']))
         .toSet();
     for (final old in previous['operations'] as List? ?? []) {
-      if (!keys.contains(
-        '${old['resource']}#${old['pointer']}#${old['occurrence']}',
-      )) {
+      if (!keys.contains((
+        old['resource'],
+        old['pointer'],
+        old['occurrence'],
+      ))) {
         operations.add({
           ...Map<String, dynamic>.from(old as Map),
           'outdated': true,
@@ -1566,8 +1564,11 @@ class WorkspaceController extends ChangeNotifier {
         ..addAll(texts);
       final target = _designNavigation;
       if (t.mode == 'relocation' && target != null) {
-        _designNavigation = (owner: target.owner,
-          location: target.location.follow(t), kind: target.kind);
+        _designNavigation = (
+          owner: target.owner,
+          location: target.location.follow(t),
+          kind: target.kind,
+        );
       }
       final selected = selectedLocation, next = selected.follow(t);
       selectedLocation = next;

@@ -154,7 +154,7 @@ void main() {
                     controller.selectedPointer == '$pointer/$field' &&
                     add.evaluate().length == 1,
               );
-              await tester.runAsync(() => pending!);
+              await runWidgetIo(tester, () => pending!);
               final created = controller.buffer!.text;
               expect(created, isNot(before));
               expect(file.readAsStringSync(), original);
@@ -189,18 +189,19 @@ void main() {
                     !controller.formApplying &&
                     !controller.checking,
               );
-              await tester.runAsync(() => pending!);
+              await runWidgetIo(tester, () => pending!);
               final changed = controller.buffer!.text;
               expect(changed, isNot(created));
               expect(controller.selectedPointer, '$pointer/$field');
-              final list = await tester.runAsync(
+              final list = await runWidgetIo(
+                tester,
                 () => controller.project!.inspectObject(
                   controller.root!,
                   controller.root!,
                   '$pointer/$field',
                 ),
               );
-              expect(list!['nodeKind'], 'array');
+              expect(list['nodeKind'], 'array');
               expect(list['count'], 1);
               expect((list['entries'] as List).single['value'], value);
               await runWidgetIo(tester, () async {
@@ -222,9 +223,9 @@ void main() {
             }
           }
           final changed = controller.buffer!.text;
-          await tester.runAsync(controller.saveAll);
+          await runWidgetIo(tester, controller.saveAll);
           expect(file.readAsStringSync(), changed);
-          await tester.runAsync(() => controller.open(file.path));
+          await runWidgetIo(tester, () => controller.open(file.path));
           expect(controller.buffer!.text, changed);
           expect(tester.takeException(), isNull);
         } finally {

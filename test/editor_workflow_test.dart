@@ -24,6 +24,7 @@ import 'package:busyapi/src/platform/native_menu_service.dart';
 import 'package:busyapi/src/platform/gtk_animation_settings_service.dart';
 import 'package:busyapi/src/platform/gtk_window_preferences_service.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import 'widget_io.dart';
 
 Widget host(Widget body) => MaterialApp(
@@ -1717,7 +1718,10 @@ void main() {
               rebuild = setState;
               return SourceEditor(
                 buffer: current,
-                onChanged: (text) => (BufferStore()..register(current)).replace(current.id, text),
+                onChanged: (text) => (BufferStore()..register(current)).replace(
+                  current.id,
+                  text,
+                ),
                 undo: () {},
                 redo: () {},
               );
@@ -2042,6 +2046,7 @@ void main() {
         locations,
       );
       late String path, partId;
+      late String occurrence;
       late List<int> before;
       await runWidgetIo(tester, () async {
         await c.initialize();
@@ -2061,7 +2066,9 @@ void main() {
         c.buffer!.scroll = 48;
         c.selectedResource = partId;
         c.selectedPointer = '/definition';
-        c.selectedOccurrence = 'retained-occurrence';
+        occurrence = 'definition:$partId#/definition';
+        c.selectedOccurrence = occurrence;
+        expect(c.selectedOccurrence, occurrence);
         c.mode = 'Source';
         c.preview = true;
         c.layoutState = {'fraction': .64, 'sidebar': false};
@@ -2082,7 +2089,7 @@ void main() {
       expect(restored.mode, 'Source');
       expect(restored.preview, true);
       expect(restored.selectedResource, partId);
-      expect(restored.selectedOccurrence, 'retained-occurrence');
+      expect(restored.selectedOccurrence, occurrence);
       expect(restored.buffer!.selection.base, 17);
       expect(restored.buffer!.selection.extent, 6);
       expect(restored.buffer!.scroll, 48);
@@ -2220,7 +2227,7 @@ void main() {
           cache: '${temp.path}/cache',
         ),
       );
-      await tester.runAsync(() async {
+      await runWidgetIo(tester, () async {
         await c.initialize();
         await Initializer.create(
           destination: '${temp.path}/api',
@@ -2229,10 +2236,24 @@ void main() {
         );
         await c.open('${temp.path}/api');
         await c.analyse();
-        engine.pause('analyse');
       });
       late Future<void> analysis, refresh;
-      await tester.runAsync(() async {
+      await runWidgetIo(tester, () async {
+        final buffer = c.buffer!,
+            bytes = buffer.bytes(),
+            revision = buffer.generation,
+            dirty = buffer.dirty;
+        final authority =
+            c.analysis!['authoringContext'] as Map<String, dynamic>;
+        c.store!.replace(buffer.id, '${buffer.text}\n');
+        c.store!.undo();
+        expect(buffer.bytes(), bytes);
+        expect(buffer.dirty, dirty);
+        expect(buffer.generation, greaterThan(revision));
+        expect(c.project!.authoringContext(c.root!, authority), isNull);
+        // Store commits only queue recovery here; analyse cancels its debounce
+        // before yielding, so this UI request owns the controlled response.
+        engine.pause('analyse', requestPrefix: 'ui-');
         analysis = c.analyse();
         await engine.entered!.future;
         File(c.buffer!.path)
@@ -2327,7 +2348,10 @@ void main() {
             ..createSync(recursive: true);
           File(runtimeNode).copySync('${assets.path}/node');
           File(runtimeHelper).copySync('${assets.path}/engine.cjs');
-          await tester.runAsync(() => writeEngineFixtureInventory(File('${assets.path}/engine.cjs')));
+          await tester.runAsync(
+            () =>
+                writeEngineFixtureInventory(File('${assets.path}/engine.cjs')),
+          );
           final c = WorkspaceController(
             EngineProcess.bundled(
               applicationExecutable: '$bundle/busyapi-desktop',
@@ -2677,7 +2701,11 @@ void main() {
           File(runtime).parent.createSync(recursive: true);
           if (failure == 'helper') File(runtimeHelper).copySync(helper);
           if (failure == 'runtime') File(runtimeNode).copySync(runtime);
-          await tester.runAsync(() => writeEngineFixtureInventory(File(helper)));
+          if (failure == 'helper') {
+            await tester.runAsync(
+              () => writeEngineFixtureInventory(File(helper)),
+            );
+          }
           await tester.runAsync(() async {
             await tester.tap(find.text('Retry Opening'));
             await creation;
@@ -2854,8 +2882,10 @@ void main() {
                 ),
               );
               await framesUntil(() => finished);
-              await tester.runAsync(c.analyse);
             }
+            // Apply checkpoints accepted source; inspect the current feedback
+            // explicitly before asserting on its semantic operation model.
+            await runWidgetIo(tester, c.analyse);
             await tester.pump(const Duration(milliseconds: 20));
             expect(tester.takeException(), isNull);
             await tester.pumpAndSettle();
@@ -3928,10 +3958,11 @@ Future<void> waitForUi(WidgetTester tester, Finder finding) async {
 
 class GateEngine extends EngineProcess {
   GateEngine() : super(executable: runtimeNode, helper: runtimeHelper);
-  String? gate;
+  String? gate, requestPrefix;
   Completer<void>? entered, release;
-  void pause(String method) {
+  void pause(String method, {String? requestPrefix}) {
     gate = method;
+    this.requestPrefix = requestPrefix;
     entered = Completer<void>();
     release = Completer<void>();
   }
@@ -3943,7 +3974,9 @@ class GateEngine extends EngineProcess {
     String? requestId,
   }) async {
     final result = await super.request(method, params, requestId: requestId);
-    if (method == gate) {
+    if (method == gate &&
+        (requestPrefix == null ||
+            requestId?.startsWith(requestPrefix!) == true)) {
       gate = null;
       entered!.complete();
       await release!.future;

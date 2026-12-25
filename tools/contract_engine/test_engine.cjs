@@ -167,13 +167,19 @@ test('referenced response and parameter fragments receive context-specific struc
 test('native example projections retain authored JSON numeric lexemes',()=>{
  for(const format of ['yaml','json']){const r=resource(format==='yaml'?'openapi: 3.2.1\ninfo: {title: A, version: "1"}\npaths: {/things: {get: {responses: {200: {content: {application/json: {example: {id: 9007199254740993, value: 1.00}}}}}}}}':'{"openapi":"3.2.1","info":{"title":"A","version":"1"},"paths":{"/things":{"get":{"responses":{"200":{"content":{"application/json":{"example":{"id":9007199254740993,"value":1.00}}}}}}}}}',format);const result=analyse({root:r.id,snapshot:'s',resources:[r]});const text=result.operations[0].exampleTexts['200']['application/json'];assert(text.includes('9007199254740993'));assert(text.includes('1.00'));}
 });
-test('schema reference projections preserve boolean kind, siblings and occurrence provenance', () => {
+test('schema references retain boolean targets, siblings and native occurrence provenance', () => {
  const r=resource(JSON.stringify({openapi:'3.2.1',info:{title:'T',version:'1'},paths:{'/x':{get:{responses:{'200':{description:'OK',content:{'application/json':{schema:{$ref:'#/components/schemas/Never',description:'authored sibling',maxLength:5}}}}}}}},components:{schemas:{Never:false}},tags:[{name:'data',metadata:{$ref:'not-a-dependency.yaml'}}]}),'json');
- const result=analyse({root:r.id,snapshot:'s',resources:[r]});
+ const input={root:r.id,snapshot:'s',resources:[r]},before=r.text,result=analyse(input),pointer='/paths/~1x/get/responses/200/content/application~1json/schema';
  assert.equal(result.references.filter(x=>x.value==='not-a-dependency.yaml').length,0);
- const projected=result.operations[0].referenceValue.responses['200'].content['application/json'].schema;
- assert.deepEqual(projected.allOf,[false,{description:'authored sibling',maxLength:5}]);
- assert.equal(result.references[0].targetResource,r.id);
+ const reference=result.references.find(value=>value.pointer===pointer+'/$ref');assert(reference);
+ assert.equal(reference.contextKind,'schema');assert.equal(reference.resolution,'resolved');assert.equal(reference.targetResource,r.id);assert.equal(reference.targetPointer,'/components/schemas/Never');
+ const {inspect}=require('./dist/model.cjs'),use=inspect({...input,resource:r.id,pointer,contextKind:'schema'}),target=inspect({...input,resource:r.id,pointer:reference.targetPointer,contextKind:'schema'}),doc=new SourceDocument(r.text,r.id);
+ const tags=result.otherRootObjects.find(value=>value.name==='tags');assert.equal(tags.resource,r.id);assert.equal(tags.pointer,'/tags');assert.deepEqual(tags.range,doc.dataNode('/tags').range);
+ assert.equal(use.kind,'schema');assert.equal(use.schemaReferenceSiblings,true);
+ assert.equal(use.fields.find(field=>field.name==='description').value,'authored sibling');assert.equal(use.fields.find(field=>field.name==='maxLength').value,5);
+ assert.equal(target.kind,'schema');assert.equal(target.nodeKind,'boolean');assert.equal(doc.dataJson(target.pointer),'false');assert.deepEqual(target.range,doc.dataNode(target.pointer).range);assert.deepEqual(reference.targetRange,target.range);
+ const source=result.operations[0].details[pointer];assert.equal(source.resource,r.id);assert.equal(source.pointer,pointer);assert.deepEqual(source.range,doc.dataNode(pointer).range);
+ assert.deepEqual({...result.operations[0].value.responses['200'].content['application/json'].schema},{$ref:'#/components/schemas/Never',description:'authored sibling',maxLength:5});assert.equal(r.text,before);
 });
 test('OpenAPI 3.2 self identity never guesses a retrieval-relative reference as complete', () => {
  const r=resource(JSON.stringify({openapi:'3.2.1',$self:'https://contracts.example/api/root',info:{title:'T',version:'1'},paths:{},components:{schemas:{X:{$ref:'defs.yaml#/X'}}}}),'json');

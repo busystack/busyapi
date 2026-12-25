@@ -30,7 +30,10 @@ class _MockSnapshotGate extends EngineProcess {
     String? requestId,
   }) async {
     final result = await super.request(method, params, requestId: requestId);
-    if (root != null && method == 'analyse' && params['root'] == root) {
+    if (root != null &&
+        method == 'analyse' &&
+        params['root'] == root &&
+        requestId?.startsWith('native-mock-') == true) {
       root = null;
       entered.complete();
       await release.future;
@@ -98,7 +101,19 @@ void main() {
             final previous = mock.plan!;
             Future<void>? pending;
             if (preparing) {
-              await tester.runAsync(() async {
+              await runWidgetIo(tester, () async {
+                final buffer = workspace.store!.get(previous.root),
+                    bytes = buffer.bytes(),
+                    revision = buffer.generation,
+                    dirty = buffer.dirty;
+                workspace.store!.replace(buffer.id, '${buffer.text}\n');
+                workspace.store!.undo();
+                expect(buffer.bytes(), bytes);
+                expect(buffer.dirty, dirty);
+                expect(buffer.generation, greaterThan(revision));
+                expect(previous.outdated, true);
+                // These direct Store commits don't schedule a workspace check;
+                // the native-mock request identity excludes unrelated UI work.
                 engine.arm(previous.root);
                 pending = mock.prepare();
                 await engine.entered.future;
@@ -110,7 +125,7 @@ void main() {
             await tester.pumpAndSettle();
             if (preparing) {
               engine.release.complete();
-              await tester.runAsync(() => pending!);
+              await runWidgetIo(tester, () => pending!);
               await tester.pumpAndSettle();
             }
             expect(mock.phase, 'idle');
@@ -132,7 +147,7 @@ void main() {
                 ),
               ),
             );
-            await tester.runAsync(mock.prepare);
+            await runWidgetIo(tester, mock.prepare);
             await tester.pumpAndSettle();
             expect(mock.phase, 'ready');
             expect(mock.plan!.snapshot.root, file.uri.toString());
