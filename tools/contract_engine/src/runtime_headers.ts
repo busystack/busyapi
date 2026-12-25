@@ -44,7 +44,7 @@ function captureHeaders(graph:ReferenceGraph,example:boolean) {
             const node=graph.docs.get(resource)?.dataNode(pointer);
             if(!node||!record(node.value))throw new SourceError('runtime.instance','The captured header declaration is unavailable');
             if(typeof node.value.$ref!=='string')return {resource,pointer,node};
-            const edge=graph.referenceAs(resource,pointer,'$ref','header');
+            const edge=graph.referenceAs(resource,pointer,'$ref',target.kind);
             if(edge?.kind!==target.kind||edge.resolution!=='resolved')unsupported('A captured header declaration has an unresolved reference');
             resource=edge.targetResource!;pointer=edge.targetPointer!;
         }

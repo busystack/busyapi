@@ -71,6 +71,14 @@ for(const version of ['3.0.4','3.1.2','3.2.1'])for(const format of ['yaml','json
  assert.equal(result.complete,true,JSON.stringify(result.runtimeFindings));assert.deepEqual(result.runtimeEvaluations.map(value=>value.valid),[true,false]);
  const finding=result.runtimeFindings.find(value=>value.location==='bad');assert.equal(finding.code,'runtime.schema.incompatible');assert.equal(finding.schema.resource,fixture.resources[1].id);assert.equal(finding.schema.pointer,'/Header/content/application~1json/schema');assert.ok(finding.schema.range[1]>finding.schema.range[0]);
 });
+for(const version of ['3.2.0','3.2.1'])for(const format of ['yaml','json'])test(`${version} ${format} Header content follows Media aliases with their captured role`,async()=>{
+ const shared={Header:{content:{'application/json':{$ref:'#/Alias'}}},Alias:{$ref:'#/Actual'},Actual:{schema:{type:'integer',enum:['EXACT']}}};
+ const fixture=input(version,format,{'X-Ref':{$ref:'shared.'+format+'#/Header'}},shared),before=JSON.stringify(fixture.resources);
+ const checked=await evaluateSchemas({...fixture,runtimeInstances:[fixture.wire('X-Ref',['9007199254740993'],'good'),fixture.wire('X-Ref',['9007199254740992'],'bad')]});
+ assert.equal(checked.complete,true,JSON.stringify(checked.runtimeFindings));assert.deepEqual(checked.runtimeEvaluations.map(value=>[value.location,value.valid]),[['good',true],['bad',false]]);
+ const finding=checked.runtimeFindings.find(value=>value.location==='bad');assert.equal(finding.code,'runtime.schema.incompatible');assert.equal(finding.schema.resource,fixture.resources[1].id);assert.equal(finding.schema.pointer,'/Actual/schema');assert(finding.schema.range[1]>finding.schema.range[0]);
+ assert.equal(JSON.stringify(fixture.resources),before);
+});
 test('header wire cannot replace captured context, field identity or evaluator inputs',async()=>{
  const fixture=input('3.2.1','json',{'X-Value':{schema:{type:'integer'}}}),original=fixture.wire('X-Value',['0']);
  for(const mutation of [
