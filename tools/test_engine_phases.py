@@ -189,6 +189,7 @@ class EnginePhases(unittest.TestCase):
 
     def test_changed_inputs_or_helpers_reject_admission(self):
         files = {target: 'hash' for _, target in runner.RUNTIME_ENTRYPOINTS}
+        files['build.json'] = 'hash'
         files['model.cjs'] = 'hash'
         runner.PREPARED.write_text(json.dumps({'inputs': 'before', 'files': files}))
         with patch.object(runner, 'inputs', return_value='after'):
@@ -199,7 +200,7 @@ class EnginePhases(unittest.TestCase):
                 patch.object(runner, 'digest', return_value='tampered'):
             with self.assertRaises((FileNotFoundError, RuntimeError)):
                 runner.admitted(Path('/selected/node'), self.value)
-    def test_directly_executed_fixtures_do_not_rebuild_test_helpers(self):
+    def test_direct_fixtures_preserve_helpers_and_production_receipt_admission(self):
         engine = self.root / 'tools/contract_engine'
         runtime = self.root / 'runtime'
         engine.mkdir(parents=True)
@@ -243,6 +244,30 @@ class EnginePhases(unittest.TestCase):
             self.assertEqual(moved, runner.inputs(node))
             renamed.unlink()
             self.assertEqual(moved, runner.inputs(node))
+
+            def compile_helper(command, **_):
+                output = next(argument.removeprefix('--outfile=') for argument in command
+                              if argument.startswith('--outfile='))
+                Path(output).write_text('controlled compiled helper')
+
+            with patch.object(runner.subprocess, 'run', side_effect=compile_helper):
+                runner.prepare(node, self.value)
+            prepared = runner.admitted(node, self.value)
+            self.assertEqual(set(prepared['files']),
+                             {target for _, target in runner.RUNTIME_ENTRYPOINTS}
+                             | {'model.cjs', 'build.json'})
+            captured_receipt = (runtime / 'build.json').read_bytes()
+            copied_receipt = self.dist / 'build.json'
+            self.assertEqual(copied_receipt.read_bytes(), captured_receipt)
+            copied_receipt.write_bytes(captured_receipt + b' ')
+            with self.assertRaisesRegex(RuntimeError, 'Test helper changed: build.json'):
+                runner.admitted(node, self.value)
+            copied_receipt.unlink()
+            with self.assertRaises(FileNotFoundError):
+                runner.admitted(node, self.value)
+            copied_receipt.write_bytes(captured_receipt)
+            self.assertEqual(runner.admitted(node, self.value), prepared)
+
             helper.write_text('changed compiled helper source')
             self.assertNotEqual(moved, runner.inputs(node))
 

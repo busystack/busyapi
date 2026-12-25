@@ -84,6 +84,7 @@ def prepare(node, value):
         staging = Path(temporary)
         for _, target in RUNTIME_ENTRYPOINTS:
             copy_atomic(RUNTIME / target, staging / target)
+        copy_atomic(RUNTIME / 'build.json', staging / 'build.json')
         for helper in value['helpers']:
             subprocess.run([str(compiler), str(ENGINE / helper['source']), '--bundle',
                             '--platform=node', '--format=cjs', '--main-fields=module,main',
@@ -98,7 +99,7 @@ def prepare(node, value):
 
 def admitted(node, value):
     state = json.loads(PREPARED.read_text())
-    expected = {target for _, target in RUNTIME_ENTRYPOINTS}
+    expected = {target for _, target in RUNTIME_ENTRYPOINTS} | {'build.json'}
     expected.update(helper['target'] for helper in value['helpers'])
     if state['inputs'] != inputs(node) or set(state['files']) != expected:
         raise RuntimeError('Test helpers are stale; run tools/build_engine.sh prepare-tests')
