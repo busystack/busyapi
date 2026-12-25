@@ -21,6 +21,20 @@ for(const format of ['yaml','json'])for(const version of ['3.0.0','3.0.4'])for(c
 for(const format of ['yaml','json'])test(`${format} modern document URI does not become a Server-relative URL on downgrade`,async()=>{
  const input={...capture('3.1.2',format),targetVersion:'3.0.4',destination:'file:///output/review/'},result=await planMigration(input);assert.equal(result.complete,true,JSON.stringify(result.problems));assert.equal(YAML.parse(result.outputs.find(o=>o.id===result.outputRoot).text).info.termsOfService,'https://contracts.example.invalid/descriptions/terms');
 });
+for(const format of ['yaml','json'])for(const [name,servers]of [
+ ['single',[{url:'https://api.example.invalid/v1/'}]],
+ ['distinct',[{url:'https://one.example.invalid/'},{url:'https://two.example.invalid/'}]],
+ ['template',[{url:'https://{host}.example.invalid/',variables:{host:{default:'one'}}}]],
+])test(`3.0 ${format} unchanged family retains Terms spelling and every ${name} Server base`,async()=>{
+ const input={...capture('3.0.4',format,'terms',servers),targetVersion:'3.0.4',destination:'file:///unchanged-terms/'},before=input.resources[0].text;
+ assert.equal(analyse(input).status,'complete');const result=await planMigration(input);assert.equal(result.complete,true,JSON.stringify(result.problems));
+ const output=result.outputs.find(output=>output.id===result.outputRoot),value=YAML.parse(output.text);
+ assert.equal(value.info.termsOfService,'terms');assert.deepEqual(value.servers,servers);
+ if(name!=='template')for(const [index,server]of servers.entries())
+  assert.equal(new URL(value.info.termsOfService,value.servers[index].url).href,new URL('terms',server.url).href);
+ const cold={root:output.id,snapshot:'unchanged-terms-cold',resources:result.outputs.map(output=>({id:output.id,text:output.text,generation:0}))};
+ assert.equal(analyse(cold).status,'complete');assert(output.text.includes('9007199254740993.00'));assert.equal(input.resources[0].text,before);
+});
 for(const format of ['yaml','json'])for(const targetVersion of ['3.0.4','3.1.2','3.2.1'])test(`Swagger ${format} composed migration to ${targetVersion} applies reviewed Terms intent in the selected native base`,async()=>{
  const input={...capture('2.0',format),targetVersion,destination:'file:///output/review/'},original=input.resources[0].text,review=await planMigration(input),problem=review.problems.find(p=>p.code==='migration.info.terms-uri-activation');assert(problem,JSON.stringify(review.problems));const result=await planMigration({...input,decisions:{[problem.id]:'interpret-terms-as-uri'}});assert.equal(result.complete,true,JSON.stringify(result.problems));const output=result.outputs.find(o=>o.id===result.outputRoot),value=YAML.parse(output.text);assert.equal(value.info.termsOfService,targetVersion==='3.0.4'?'terms':new URL('terms',input.root).href);assert.equal(input.resources[0].text,original);assert.equal(analyse({root:output.id,snapshot:'cold-reviewed-terms',resources:result.outputs.map(o=>({id:o.id,text:o.text,generation:0}))}).status,'complete');
 });

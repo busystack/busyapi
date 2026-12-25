@@ -163,12 +163,8 @@ function constantApplicatorSelection(graph:ReferenceGraph,scope:GraphScope,optio
 
 export type MigrationConstantApplicatorsOutput=Readonly<{
     fields:ReadonlyMap<string,MigrationOutputOccurrence>;omitted:ReadonlySet<string>;
-    conjunctions:readonly MigrationOutputOccurrence[];preserved:readonly never[];
+    conjunctions:readonly MigrationOutputOccurrence[];
     replacement?:Readonly<{scope:GraphScope;truth:boolean;context:'whole'|'application'}>;
-    unapplied:readonly Readonly<{context:ReferenceGraph;application:GraphScope;scope:GraphScope;
-        proof:Readonly<{kind:'constant-applicator'|'logical-choice';keyword:string;constant?:boolean;
-            whole:boolean;selected:readonly GraphScope[];equivalent?:GraphScope;truth?:readonly (boolean|undefined)[];
-            contextual?:ConstantApplicatorContext}>}>[];
 }>;
 
 /** Constant or equivalent logical applications emit final Schema occurrences.
@@ -179,19 +175,15 @@ export function compileMigrationConstantApplicatorsOutput(context:ReferenceGraph
         schema:(context:ReferenceGraph,scope:GraphScope)=>MigrationOutputOccurrence}>):MigrationConstantApplicatorsOutput|undefined {
     if(target!=='2.0'&&target!=='3.0')return;
     const plan=constantApplicatorSelection(context,scope,callbacks);if(!plan)return;
-    const fields=new Map<string,MigrationOutputOccurrence>(),omitted=new Set<string>(),conjunctions:MigrationOutputOccurrence[]=[],unapplied:MigrationConstantApplicatorsOutput['unapplied'][number][]=[];
+    const fields=new Map<string,MigrationOutputOccurrence>(),omitted=new Set<string>(),conjunctions:MigrationOutputOccurrence[]=[];
     for(const application of plan.applications){
         omitted.add(application.keyword);
-        for(const child of application.children)if(!application.selected.includes(child))unapplied.push(Object.freeze({context,application:scope,scope:child,
-            proof:Object.freeze({kind:plan.constant===undefined?'logical-choice':'constant-applicator',keyword:application.keyword,
-                constant:plan.constant,whole:plan.whole,selected:application.selected,equivalent:application.equivalent,truth:application.truth,contextual:plan.contextual})}));
         if(application.selected.length)conjunctions.push(Object.freeze({kind:'mapping',fields:new Map([['allOf',Object.freeze({kind:'array',
             members:application.selected.map(child=>callbacks.schema(context,child))}) as MigrationOutputOccurrence]])}));
     }
     if(plan.constant===false)for(const [name,assertion]of Object.entries(restrictedBooleanSchema(false,target))){
         fields.set(name,migrationValueOccurrence(assertion));omitted.delete(name);
     }
-    return Object.freeze({fields,omitted,conjunctions:Object.freeze(conjunctions),preserved:Object.freeze([] as const),
-        ...(plan.constant!==undefined?{replacement:Object.freeze({scope,truth:plan.constant,context:plan.whole?'whole':'application'})}:{}),
-        unapplied:Object.freeze(unapplied)});
+    return Object.freeze({fields,omitted,conjunctions:Object.freeze(conjunctions),
+        ...(plan.constant!==undefined?{replacement:Object.freeze({scope,truth:plan.constant,context:plan.whole?'whole':'application'})}:{})});
 }

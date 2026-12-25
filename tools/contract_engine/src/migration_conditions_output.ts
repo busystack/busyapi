@@ -13,7 +13,7 @@ export type MigrationConditionalComplement=Readonly<{
 
 export type MigrationConditionsOutput=Readonly<{
     omitted:ReadonlySet<string>;conjunctions:readonly MigrationOutputOccurrence[];
-    preserved:readonly GraphScope[];replacement?:MigrationConditionalComplement;
+    equivalent?:readonly [GraphScope,GraphScope];replacement?:MigrationConditionalComplement;
 }>;
 
 /** Conditional assertions and annotations are planned from the original
@@ -31,15 +31,14 @@ export function compileMigrationConditionsOutput(context:ReferenceGraph,scope:Gr
     const document=context.docs.get(scope.resource)!,value=document.dataNode(scope.pointer)?.value;
     if(!value||typeof value!=='object'||Array.isArray(value))return;
     const fields=['if','then','else'].filter(name=>Object.hasOwn(value,name));if(!fields.length)return;
-    const omitted=new Set(fields),conjunctions:MigrationOutputOccurrence[]=[],used=new Set<string>();
+    const omitted=new Set(fields),conjunctions:MigrationOutputOccurrence[]=[];
     const captured=new Map(fields.flatMap(name=>{
         const child=context.scopeAs(scope.resource,scope.pointer+'/'+name,'schema');return child?[[name,child] as const]:[];
     }));
     const mapping=(fields:Iterable<readonly [string,MigrationOutputOccurrence]>):MigrationOutputOccurrence=>Object.freeze({kind:'mapping',fields:new Map(fields)});
     const array=(members:readonly MigrationOutputOccurrence[]):MigrationOutputOccurrence=>Object.freeze({kind:'array',members:[...members]});
-    let replacement:MigrationConditionalComplement|undefined;
-    const result=():MigrationConditionsOutput=>Object.freeze({omitted,conjunctions:Object.freeze(conjunctions),...(replacement?{replacement}:{}),
-        preserved:Object.freeze([...captured].filter(([name])=>!used.has(name)).map(([,scope])=>scope))});
+    let replacement:MigrationConditionalComplement|undefined,equivalent:MigrationConditionsOutput['equivalent'];
+    const result=():MigrationConditionsOutput=>Object.freeze({omitted,conjunctions:Object.freeze(conjunctions),...(replacement?{replacement}:{}),...(equivalent?{equivalent}:{})});
     if(!Object.hasOwn(value,'if'))return result();
     // Legacy raw bytes use a string carrier. Original JSON type guards do
     // not describe that carrier; retain the general conditional and compile
@@ -53,9 +52,10 @@ export function compileMigrationConditionsOutput(context:ReferenceGraph,scope:Gr
     const preparation=target==='3.0'&&!plan&&source?conditionalPlan(context,scope,'2.0',new Set(),source.assumptions,source.guard):plan;
     if(preparation?.erase)return result();
     if(plan){
+        equivalent=plan.equivalent;
         for(const name of ['if','then','else']){
             if(!(name===plan.selected||plan.selected==='both'&&name!=='if'||name==='if'&&plan.assertCondition))continue;
-            const child=captured.get(name);if(!child)continue;used.add(name);
+            const child=captured.get(name);if(!child)continue;
             const projected=plan.projected?.find(part=>part.name===name);
             conjunctions.push(projected?callbacks.project(context,projected.plan):callbacks.schema(context,child));
         }
@@ -79,12 +79,12 @@ export function compileMigrationConditionsOutput(context:ReferenceGraph,scope:Gr
     const condition=captured.get('if');
     if(!condition){issue({...scope,pointer:scope.pointer+'/if'},'migration.schema.conditional',
         'The conditional predicate has no captured Schema interpretation','source-incomplete');return result();}
-    const predicate=callbacks.schema(context,condition);used.add('if');
+    const predicate=callbacks.schema(context,condition);
     const positive:MigrationOutputOccurrence[]=[predicate],negative:MigrationOutputOccurrence[]=[mapping([['not',migrationReferenceOccurrence(predicate)]])];
     for(const [name,members]of [['then',positive],['else',negative]] as const){
         const branch=captured.get(name);if(branch){
             const projected=preparation?.projected?.find(part=>part.name===name);
-            members.push(projected?callbacks.project(context,projected.plan):callbacks.schema(context,branch));used.add(name);
+            members.push(projected?callbacks.project(context,projected.plan):callbacks.schema(context,branch));
         }
     }
     conjunctions.push(mapping([['anyOf',array([mapping([['allOf',array(positive)]]),mapping([['allOf',array(negative)]])])]]));

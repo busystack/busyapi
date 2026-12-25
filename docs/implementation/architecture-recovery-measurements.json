@@ -1891,5 +1891,213 @@
       "wholeApplicationNetReductionClaimed": false
     },
     "nativeOrReleaseQualified": false
+  },
+  "frozenIntegratedEf5e042": {
+    "date": "2026-12-25",
+    "status": "REJECTED_INCOMPLETE",
+    "scope": "One frozen manual candidate; no current full-population, native or release acceptance",
+    "sourceCommit": "ef5e042a8ddd57bf142d099bb8d8cf2034ae86cf",
+    "sourceIdentity": "933743c6176dc4587b1169024b5d230b83c604ba4c1a656cb270ccf3507d68d9",
+    "passes": [
+      "Pinned release assembly with whole TypeScript gate and four actual workers",
+      "Full Flutter static analysis",
+      "40 test-helper and six AOT-child builds",
+      "Renderer assets",
+      "Installed artifact smoke"
+    ],
+    "engine": {
+      "registeredSuites": 216,
+      "executedSuites": 11,
+      "passedSuites": 10,
+      "passedCases": 1053,
+      "failedCases": 4,
+      "remainingSuitesUnrun": 205
+    },
+    "core": {
+      "entryFiles": 264,
+      "passed": 3980,
+      "failed": 93,
+      "total": 4073,
+      "elapsed": "41:15"
+    },
+    "flutter": {
+      "entryFiles": 143,
+      "passed": 1273,
+      "uniqueFailedCases": 21,
+      "errorEvents": 24,
+      "status": "FAIL_INCOMPLETE",
+      "rawExit": 0,
+      "rawZeroIsNotAcceptance": true,
+      "stop": "Owned invocation interrupted after held-RPC/fake-zone contamination; unexecuted cases unqualified"
+    },
+    "guards": {
+      "sourceUnchanged": true,
+      "candidateUnchanged": true,
+      "workerCohortUnchanged": true,
+      "all44TestHelperHashesAndInputsUnchanged": true,
+      "selectedPinnedSDKVerificationPassed": true,
+      "installed3501SDKUnchanged": true
+    },
+    "evidence": "build/diagnostics/architecture-20261225/manual-ef5e042/evidence/final-ef5e042/manual-candidate-outcomes.json"
+  },
+  "finalAdapterCleanup20261225": {
+    "scope": "Current conversion producer corrections and deletion of unconsumed adapter bookkeeping; full Core/Flutter/Engine/native acceptance pending",
+    "deleted": {
+      "schemaAdaptersWithUnusedPreservedResult": 15,
+      "unusedReplacementWrappers": 5,
+      "unusedUnappliedResultLists": 3,
+      "unusedTupleResultProperties": 1,
+      "duplicateDependencyAssignmentLoops": 2
+    },
+    "preserved": "Original semantic plans and final certificates, native/form preservation consumers, cold reopening and source-fidelity assertions",
+    "runtimeFootprint": {
+      "areas": {
+        "lib/": 42072,
+        "packages/busyapi_core/lib/": 34817,
+        "tools/contract_engine/src/": 40401,
+        "packages/busyapi_core/bin/": 1615
+      },
+      "total": 118905,
+      "baseline7cc6ab6": 118769,
+      "deltaBaseline": 136,
+      "checkpoint0bf8a5a": 125039,
+      "deltaCheckpoint": -6134,
+      "runtimeSourceIdentity": "3e8be35be17faaf8d130d0a7bf2010123f19128336040c9f2e5683f8490cdafe",
+      "wholeApplicationNetReductionClaimed": false
+    },
+    "tooling": {
+      "tests": 15,
+      "failures": 0,
+      "command": "python3 -m unittest tools.test_engine_phases tools.test_build_toolchain",
+      "inventoryFixCommit": "cd958177",
+      "initialSandboxSpawnEpermRetained": true
+    },
+    "dartAnalysis": {
+      "sdk": "Flutter3.47.5 / Dart3.13.4",
+      "issues": 0,
+      "seconds": 7.0,
+      "initialTwoBracesLintFindingsCorrected": true
+    },
+    "frozen040243": {
+      "sourceIdentity": "0402434e50c1e8dbc38b14d0495f8be7e317f82d25009377c187617c83d0ef76",
+      "actualWorkers": 4,
+      "preparedFiles": 45,
+      "aotTestChildren": 6,
+      "suites": 8,
+      "passedCases": 1421,
+      "failedCases": 5,
+      "sourceCandidateAndHelperGuards": true,
+      "evidence": "build/diagnostics/architecture-20261225/fresh-focused-040243"
+    },
+    "laterAliasCorrection": {
+      "wholeTypeScript": {
+        "exit": 0,
+        "command": "node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json"
+      },
+      "tests": {
+        "server": {
+          "tests": 744,
+          "pass": 744,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0
+        },
+        "yaml-ownership": {
+          "tests": 61,
+          "pass": 61,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0
+        },
+        "native-keys": {
+          "tests": 12,
+          "pass": 12,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0
+        }
+      },
+      "helpers": 40,
+      "guardedInputs": 522,
+      "originalServerAssertionsUnchanged": true,
+      "frozen040243AssetsUnchanged": true,
+      "evidence": "build/diagnostics/architecture-20261225/server-alias-final"
+    },
+    "nativeOrReleaseQualified": false
+  },
+  "streamProcessTransport20261225": {
+    "status": "PASS",
+    "scope": "Actual framed Engine-process bytes and kernel process RSS; no physical-copy, latency, native-editor or whole-app memory claim",
+    "sourceBytes": 2097450,
+    "bodyBytes": 1048579,
+    "streamChunks": 34,
+    "streamChunkSentBytes": 1402731,
+    "streamChunkReceivedBytes": 15501,
+    "unfinishedRecordTransfers": 0,
+    "fullSourceTransfersPerStreamChunk": 0,
+    "validRecords": 1,
+    "beforeChunks": {
+      "VmRSSKiB": 202276,
+      "VmHWMKiB": 202276
+    },
+    "afterChunks": {
+      "VmRSSKiB": 292540,
+      "VmHWMKiB": 292540
+    },
+    "workerCohort": {
+      "engine.cjs": "5a88a266f29eb8cb2d6192e96fc56f913e5a6d598c4d1609c5ef53bfb5e56936",
+      "conversion-worker.cjs": "b2f664cb5106cd4b4e6609d0c7a7beb7957a3024f62c0c4c5289ba937719b38e",
+      "policy-worker.cjs": "24190e1c199e6647aab71f6cc9156aea1583480e0430c2bd4b9f1ff365ae4203",
+      "mock-server.cjs": "5cedfe8d11558fd753636d43ad6bda03c1989393284f40bba1b4f59effb26ad4"
+    },
+    "ordinaryAnalysis": {
+      "method": "analyse",
+      "sentBytes": 2097858,
+      "paramKeys": [
+        "root",
+        "snapshot",
+        "resources"
+      ],
+      "receivedBytes": 2106095,
+      "elapsedMs": 382.655091
+    },
+    "evidence": "build/diagnostics/architecture-20261225/current-source-checks/stream-transport-040243.json"
+  },
+  "nativeEditing20261225": {
+    "status": "FAIL",
+    "sourceIdentity": "0402434e50c1e8dbc38b14d0495f8be7e317f82d25009377c187617c83d0ef76",
+    "command": [
+      "/usr/bin/python3",
+      "/tmp/busyapi-fresh-focused-candidate-iei7ccxm/repo/tools/test_openapi_application.py",
+      "--version",
+      "3.0.4",
+      "--format",
+      "yaml",
+      "--edit"
+    ],
+    "exit": 1,
+    "expectedTitle": "edited 3.0.4",
+    "observedTitle": "ed",
+    "saveHistoryRecoveryReopenReached": false,
+    "bytesUnchanged": 430,
+    "sourceSha256": "6233b96038accefdd231b0a655470e80726f183c39949933b84b80581d1e94b5",
+    "sourceGuardThroughOwnedDebug": true,
+    "releaseBundleGuardThroughOwnedDebug": true,
+    "peakRssKiB": 445248,
+    "causalClaim": false,
+    "releaseQualified": false,
+    "evidence": "build/diagnostics/architecture-20261225/native-editing-040243"
+  },
+  "ownedHotReload20261225": {
+    "sourceIdentity": "0402434e50c1e8dbc38b14d0495f8be7e317f82d25009377c187617c83d0ef76",
+    "sdk": "Official pinned3.47.5; debug library verified",
+    "reload": "PASS explicit owned app URI; 2of2396 libraries in714ms",
+    "dartRuntimeErrors": 0,
+    "normalExit": true,
+    "ownedAppAndRunnerGone": true,
+    "sourceAndReleaseBundleUnchanged": true,
+    "nativeAccessibilityWarningsRetained": true,
+    "nativeInputAcceptanceClaimed": false,
+    "evidence": "build/diagnostics/architecture-20261225/owned-hot-reload-040243"
   }
 }

@@ -120,13 +120,13 @@ export class MigrationEvaluatedItems {
         return parts;
     }
     output(scope:GraphScope,target:string,schema:(scope:GraphScope)=>MigrationOutputOccurrence):
-        Readonly<{omitted:ReadonlySet<string>;conjunctions:readonly MigrationOutputOccurrence[];preserved:readonly GraphScope[]}>|undefined {
+        Readonly<{omitted:ReadonlySet<string>;conjunctions:readonly MigrationOutputOccurrence[]}>|undefined {
         if(target!=='2.0'&&target!=='3.0')return;
         const original=this.graph.scopeAs(scope.resource,scope.pointer+'/unevaluatedItems','schema');if(!original)return;
         const mapping=(fields:Iterable<readonly [string,MigrationOutputOccurrence]>):MigrationOutputOccurrence=>({kind:'mapping',fields:new Map(fields)});
         const array=(members:readonly MigrationOutputOccurrence[]):MigrationOutputOccurrence=>({kind:'array',members});
         const conjunctions:MigrationOutputOccurrence[]=[];
-        const result=()=>Object.freeze({omitted:new Set(['unevaluatedItems']),conjunctions:Object.freeze(conjunctions),preserved:Object.freeze([original])});
+        const result=()=>Object.freeze({omitted:new Set(['unevaluatedItems']),conjunctions:Object.freeze(conjunctions)});
         const prefix=this.prefix(scope,true),application=prefix===undefined?undefined:this.prefixApplication(scope,target,prefix);
         if(application){
             if(!application.covered)conjunctions.push(mapping([['items',application.uniform?schema(original):

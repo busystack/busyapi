@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),YAML=require('yaml');
-const {analyse}=require('./dist/model.cjs'),{evaluateSchemas}=require('./dist/schema_evaluation.cjs');
+const {analyse,createGraph}=require('./dist/model.cjs'),{evaluateSchemas}=require('./dist/schema_evaluation.cjs');
 const {createHash}=require('node:crypto');
 const {planMigration}=require('./dist/migration.cjs');
 const modern=['3.1.0','3.1.1','3.1.2','3.2.0','3.2.1'];
@@ -93,5 +93,20 @@ for(const [from,target]of routes)for(const format of ['yaml','json'])for(const k
 });
 for(const version of modern)for(const format of ['yaml','json'])test(`${version} ${format} migration preserves actual dynamic anchors and all captured candidate owners`,async()=>{
  const input=edit(packet(version,format,'one-anchor'),value=>{delete value.components.schemas.Subject.discriminator;value.components.schemas.Peer={$id:'other',$dynamicAnchor:'base',type:'object'};}),target=version.startsWith('3.1.')?'3.2.1':'3.1.2',before=input.resources.map(resource=>resource.text),result=await planMigration({...input,targetVersion:target,destination:'file:///output/dynamic/'});
- assert.equal(result.status,'faithfully-convertible',JSON.stringify(result.problems));const entry=YAML.parse(result.outputs.find(output=>output.id===result.outputRoot).text);assert.equal(entry.components.schemas.Base.$dynamicAnchor,'base');assert.equal(entry.components.schemas.Peer.$dynamicAnchor,'base');assert.equal(entry.components.schemas.Subject.allOf[0].$dynamicRef,'#base');assert.deepEqual(input.resources.map(resource=>resource.text),before);
+ assert.equal(result.status,'faithfully-convertible',JSON.stringify(result.problems));assert.equal(result.complete,true);
+ const output={root:result.outputRoot,snapshot:'cold-dynamic-candidates',resources:result.outputs.map(resource=>({id:resource.id,text:resource.text,generation:0}))};
+ for(const capture of [input,output]){
+  const graph=createGraph(capture).graph,dynamic=graph.entryReferences().filter(reference=>reference.keyword==='$dynamicRef');
+  assert.equal(dynamic.length,1);const reference=dynamic[0];assert.equal(reference.resolution,'resolved');assert.equal(reference.dynamic.anchor,'base');assert(reference.value.endsWith('#base'));assert.equal(reference.dynamic.candidates.length,2);
+  const meanings=reference.dynamic.candidates.map(candidate=>{
+   const scope=graph.scopeAs(candidate.resource,candidate.pointer,'schema');assert(scope&&graph.isEntryUse(scope));
+   const schema=graph.docs.get(candidate.resource).dataNode(candidate.pointer).value;
+   assert.equal(schema.$dynamicAnchor,'base');assert(graph.anchors.get(scope.base+'#base').some(anchor=>anchor.resource===candidate.resource&&anchor.pointer===candidate.pointer));
+   return [schema.type,schema.required??[],Object.keys(schema.properties??{})];
+  });
+  assert.deepEqual(meanings.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))),[['object',['kind'],['kind']],['object',[],[]]].sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
+  const actual=await evaluateSchemas({...capture,runtimeInstances:['{"kind":"cat"}','{}','{"kind":0}'].map(text=>({subject:'response-body',location:'dynamic-candidates',text,schema:{resource:capture.root,pointer:'/components/schemas/Subject'}}))});
+  assert.equal(actual.complete,true,JSON.stringify(actual.findings));assert.deepEqual(actual.runtimeEvaluations.map(value=>value.valid),[true,false,false]);
+ }
+ assert.deepEqual(input.resources.map(resource=>resource.text),before);
 });

@@ -11,7 +11,7 @@ type MigrationApplicationKind='condition'|'dependency'|'allOf'|'anyOf'|'oneOf';
 
 export type ConditionPlan=Readonly<{selected?:'then'|'else'|'both';assertCondition?:boolean;complement?:Record<string,unknown>;
     exactComplement?:Readonly<{field:string;raw:string}>;predicateScopes?:readonly GraphScope[];erase?:boolean;
-    projected?:readonly Readonly<{name:'then'|'else';plan:GuardProjection}>[]}>;
+    projected?:readonly Readonly<{name:'then'|'else';plan:GuardProjection}>[];equivalent?:readonly [GraphScope,GraphScope]}>;
 
 /** Prove reductions using sibling assertions and the actual branch languages.
  * No then/else assertion becomes an unconditional assumption merely because
@@ -124,7 +124,9 @@ export function capturedConditionalPlan(graph:ReferenceGraph,scope:GraphScope,ta
     const predicate=graph.scopeAs(scope.resource,scope.pointer+'/if','schema');
     const constant=predicate?constantCondition(graph,predicate):undefined;
     if(constant!==undefined)return {selected:constant?'then':'else'};
-    return conditionalPlan(graph,scope,target,active,assumptions,guard)??(equivalentConditionBranches(graph,scope)?{selected:'then'}:undefined);
+    return conditionalPlan(graph,scope,target,active,assumptions,guard)??(equivalentConditionBranches(graph,scope)?{
+        selected:'then',equivalent:[graph.scopeAs(scope.resource,scope.pointer+'/then','schema')!,graph.scopeAs(scope.resource,scope.pointer+'/else','schema')!],
+    }:undefined);
 }
 
 /** Prove only annotation-free constants, through captured fixed references.

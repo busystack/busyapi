@@ -46,13 +46,10 @@ export function schemaStringComplement(graph:ReferenceGraph,child:GraphScope):Re
  * allegedly inactive predicate. Independent entries retain their original
  * interpretation; this record relates only this actual not application. */
 export function migrationSchemaStringComplementOutput(graph:ReferenceGraph,scope:GraphScope,target:string):Readonly<{
-    omitted:ReadonlySet<string>;conjunctions:readonly MigrationOutputOccurrence[];preserved:readonly GraphScope[];
-    replacement:Readonly<{context:ReferenceGraph;application:GraphScope;scope:GraphScope;
-        proof:Readonly<{kind:'string-complement';assertion:Readonly<Record<string,unknown>>}>}>;
+    omitted:ReadonlySet<string>;conjunctions:readonly MigrationOutputOccurrence[];
 }>|undefined {
     if(target!=='2.0')return;
     const child=graph.scopeAs(scope.resource,scope.pointer+'/not','schema');if(!child)return;
     const assertion=schemaStringComplement(graph,child);if(!assertion)return;
-    return Object.freeze({omitted:new Set(['not']),conjunctions:Object.freeze([migrationValueOccurrence(assertion)]),preserved:Object.freeze([child]),
-        replacement:Object.freeze({context:graph,application:scope,scope:child,proof:Object.freeze({kind:'string-complement',assertion})})});
+    return Object.freeze({omitted:new Set(['not']),conjunctions:Object.freeze([migrationValueOccurrence(assertion)])});
 }

@@ -246,7 +246,22 @@ export function layoutMigrationOccurrences(roots:readonly MigrationOutputRoot[],
             const doc=occurrence.document,node=doc.dataNode(occurrence.pointer)!;
             const childOverrides=new Map([...node.children.keys()].flatMap(name=>{const at=location(occurrence),field=JSON.stringify([at.resource,at.pointer+'/'+escape(memberName(occurrence,name))]);return overrides.has(field)?[[name,overrides.get(field)] as const]:[]}));
             if(!occurrence.fields?.size&&!occurrence.names?.size&&!occurrence.omitted?.size&&!occurrence.members&&!childOverrides.size)value=capturedMigrationSyntax(doc,occurrence.pointer,originalDocumentMembers.has(occurrence),pointer=>presentation?.({resource:doc.id,pointer}));
-            else if(occurrence.members)value=migrationArraySyntax(occurrence.members.map(render),doc.format,doc.newline,maximumBytes);
+            else if(occurrence.members){
+                const members=occurrence.members.map(render),original=[...node.children.keys()];
+                const prefix=occurrence.members.length>=original.length&&original.every((name,index)=>{
+                    const member=occurrence.members![index];
+                    return member.kind==='captured'&&member.document===doc&&member.pointer===occurrence.pointer+'/'+escape(name)&&
+                        migrationSyntaxUnchanged(members[index]);
+                });
+                if(prefix&&(members.length===original.length||doc.nodes.get(occurrence.pointer)===node)){
+                    if(members.length===original.length)value=capturedMigrationSyntax(doc,occurrence.pointer,originalDocumentMembers.has(occurrence),pointer=>presentation?.({resource:doc.id,pointer}));
+                    else{
+                        const values=new Map(members.slice(original.length).map((member,index)=>[occurrence.pointer+'/'+(original.length+index),member]));
+                        const json=migrationJoinedSyntax(['[',migrationJoinedSyntax(members.map(raw),',',maximumBytes),']'],'',maximumBytes);
+                        value=plannedMigrationSyntax(doc,occurrence.pointer,values,new Map(),new Set(),json,transferredComments.get(doc),originalDocumentMembers.has(occurrence),pointer=>presentation?.({resource:doc.id,pointer}));
+                    }
+                }else value=migrationArraySyntax(members,doc.format,doc.newline,maximumBytes);
+            }
             else{
                 const values=new Map<string,unknown>(),names=new Map<string,string>(),omitted=new Set<string>();
                 for(const [name,value]of childOverrides)values.set(occurrence.pointer+'/'+escape(name),value);
@@ -257,6 +272,13 @@ export function layoutMigrationOccurrences(roots:readonly MigrationOutputRoot[],
                 }
                 for(const [before,after]of occurrence.names??[])if(!occurrence.omitted?.has(before))names.set(occurrence.pointer+'/'+escape(before),nameOf(after,occurrence));
                 for(const name of occurrence.omitted??[])omitted.add(occurrence.pointer+'/'+escape(name));
+                for(const [pointer,value]of values)if(doc.dataNode(pointer)?.value===value&&!doc.nodes.get(pointer)?.alias)values.delete(pointer);
+                for(const [pointer,name]of names)if(segments(pointer).at(-1)===name)names.delete(pointer);
+                for(const pointer of omitted)if(!doc.dataNode(pointer))omitted.delete(pointer);
+                if(!values.size&&!names.size&&!omitted.size){
+                    value=capturedMigrationSyntax(doc,occurrence.pointer,originalDocumentMembers.has(occurrence),pointer=>presentation?.({resource:doc.id,pointer}));
+                    rendered.set(occurrence,value);return value;
+                }
                 const retained=[...node.children.keys()].filter(name=>!occurrence.omitted?.has(name));
                 const valueAt=(name:string)=>occurrence.fields?.has(name)?raw(render(occurrence.fields.get(name)!)):childOverrides.has(name)?raw(childOverrides.get(name)):doc.dataJson(occurrence.pointer+'/'+escape(name));
                 const added=[...occurrence.fields?.keys()??[]].filter(name=>!node.children.has(name)&&!occurrence.omitted?.has(name));

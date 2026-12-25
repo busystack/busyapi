@@ -76,22 +76,19 @@ export class MigrationPatternProperties {
 
     output(scope:GraphScope,target:string,schema:(scope:GraphScope)=>MigrationOutputOccurrence):Readonly<{
         fields:ReadonlyMap<string,MigrationOutputOccurrence>;omitted:ReadonlySet<string>;
-        conjunctions:readonly MigrationOutputOccurrence[];preserved:readonly GraphScope[];
+        conjunctions:readonly MigrationOutputOccurrence[];
     }>|undefined {
         if(target!=='2.0'&&target!=='3.0')return;
         const uses=this.plan(scope);if(!uses)return;
         const document=this.graph.docs.get(scope.resource)!,properties=scope.pointer+'/properties';
-        const fields=new Map<string,MigrationOutputOccurrence>(),omitted=new Set(['patternProperties']),conjunctions:MigrationOutputOccurrence[]=[],preserved:GraphScope[]=[];
+        const fields=new Map<string,MigrationOutputOccurrence>(),omitted=new Set(['patternProperties']),conjunctions:MigrationOutputOccurrence[]=[];
         const mapping=(fields:Iterable<readonly [string,MigrationOutputOccurrence]>):MigrationOutputOccurrence=>({kind:'mapping',fields:new Map(fields)});
-        const independentMap=this.graph.scopeAs(scope.resource,scope.pointer+'/patternProperties','schema');if(independentMap)preserved.push(independentMap);
         const universal=uses.some(use=>use.names===undefined);
-        if(universal){
-            omitted.add('additionalProperties');const additional=this.graph.scopeAs(scope.resource,scope.pointer+'/additionalProperties','schema');if(additional)preserved.push(additional);
-        }
+        if(universal)omitted.add('additionalProperties');
         const placeholders=new Map<string,MigrationOutputOccurrence>();
         for(const use of uses){
+            if(use.names?.length===0)continue;
             const original=this.graph.scopeAs(scope.resource,use.pointer,'schema')!;
-            if(use.names?.length===0){preserved.push(original);continue;}
             if(use.names===undefined){conjunctions.push(mapping([['additionalProperties',schema(original)]]));continue;}
             conjunctions.push(mapping([['properties',mapping(use.names.map(name=>[name,schema(original)] as const))]]));
             // Only the containing additionalProperties needs shielding. A
@@ -107,6 +104,6 @@ export class MigrationPatternProperties {
                 fields:placeholders,origins:[{document,pointer:properties,context:this.graph,scope}],
             }:mapping(placeholders));
         }
-        return Object.freeze({fields,omitted,conjunctions:Object.freeze(conjunctions),preserved:Object.freeze(preserved)});
+        return Object.freeze({fields,omitted,conjunctions:Object.freeze(conjunctions)});
     }
 }

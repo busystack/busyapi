@@ -234,7 +234,7 @@ async function finiteDomainProof(graph:ReferenceGraph,scope:GraphScope,target:st
 
 export type MigrationFiniteDomainOutput=Readonly<{
     fields:ReadonlyMap<string,MigrationOutputOccurrence>;omitted:ReadonlySet<string>;
-    conjunctions:readonly MigrationOutputOccurrence[];preserved:readonly GraphScope[];retained:readonly string[];
+    conjunctions:readonly MigrationOutputOccurrence[];retained:readonly string[];
     replacement:Readonly<{context:ReferenceGraph;application:GraphScope;scopes:readonly GraphScope[];
         proof:Readonly<{kind:'finite-domain';result:FiniteDomainProof}>}>;
 }>;
@@ -249,20 +249,21 @@ export async function compileMigrationFiniteDomainOutput(graph:ReferenceGraph,sc
     const document=graph.docs.get(scope.resource)!,node=document.dataNode(scope.pointer);
     if(!node)return;
     const proof=await finiteDomainProof(graph,scope,target,exampleResources,flatItems,new Set(node.children.keys()));if(!proof)return;
-    const fields=new Map<string,MigrationOutputOccurrence>(),omitted=new Set(proof.fields),preserved=new Set<GraphScope>(),replaced=new Set<GraphScope>(),retained:string[]=[];
+    const fields=new Map<string,MigrationOutputOccurrence>(),omitted=new Set(proof.fields),replaced=new Set<GraphScope>(),retained:string[]=[];
     const mapping=(fields:Iterable<readonly [string,MigrationOutputOccurrence]>):MigrationOutputOccurrence=>Object.freeze({kind:'mapping',fields:new Map(fields)});
     const array=(members:readonly MigrationOutputOccurrence[]):MigrationOutputOccurrence=>Object.freeze({kind:'array',members:[...members]});
     const exact=(raw:string)=>migrationValueOccurrence(new RawJsonValue(raw));
     const assertion=proof.accepted.length?mapping([['enum',exact('['+proof.accepted.join(',')+']')]]):migrationValueOccurrence(restrictedBooleanSchema(false,target));
     for(const name of proof.fields){
         const pointer=scope.pointer+'/'+name,member=document.dataNode(pointer)!;
-        const captured=graph.scopeAs(scope.resource,pointer,'schema');if(captured)preserved.add(captured);
         if(['dependentRequired','minContains','maxContains'].includes(name)){retained.push(name);continue;}
         if(['dependentSchemas','prefixItems','allOf','anyOf','oneOf'].includes(name)||name==='items'&&member.kind==='array')
             for(const key of member.children.keys()){
-                const child=graph.scopeAs(scope.resource,pointer+'/'+escape(key),'schema');if(child){preserved.add(child);replaced.add(child);}
+                const child=graph.scopeAs(scope.resource,pointer+'/'+escape(key),'schema');if(child)replaced.add(child);
             }
-        else if(captured)replaced.add(captured);
+        else{
+            const captured=graph.scopeAs(scope.resource,pointer,'schema');if(captured)replaced.add(captured);
+        }
     }
     if(proof.tupleItems?.length)fields.set('items',mapping([['anyOf',array(proof.tupleItems.map(branch=>mapping([['allOf',array([
         mapping([['enum',exact('['+branch.values.join(',')+']')]]),migrationReferenceOccurrence(callbacks.schema(graph,branch.schema))
@@ -270,8 +271,7 @@ export async function compileMigrationFiniteDomainOutput(graph:ReferenceGraph,sc
     else if(proof.uniformItems)fields.set('items',mapping([]));
     const items=fields.get('items');
     if(items){fields.set('items',Object.freeze({...items,nativeKind:'schema'}));omitted.delete('items');}
-    const candidates=Object.freeze([...preserved]);
-    return Object.freeze({fields,omitted,conjunctions:Object.freeze([assertion]),preserved:candidates,retained:Object.freeze(retained),
+    return Object.freeze({fields,omitted,conjunctions:Object.freeze([assertion]),retained:Object.freeze(retained),
         replacement:Object.freeze({context:graph,application:scope,scopes:Object.freeze([...replaced]),
             proof:Object.freeze({kind:'finite-domain' as const,result:proof})})});
 }

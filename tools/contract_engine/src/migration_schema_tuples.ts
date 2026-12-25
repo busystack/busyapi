@@ -268,10 +268,7 @@ function composedUnevaluatedTuple(graph:ReferenceGraph,scope:GraphScope,target:s
 export function migrationComposedUnevaluatedTupleOutput(graph:ReferenceGraph,scope:GraphScope,target:string,bounds:MigrationArrayBounds,
     schema:(scope:GraphScope,projection?:MigrationSchemaProjection)=>MigrationOutputOccurrence):Readonly<{
         fields:ReadonlyMap<string,MigrationOutputOccurrence>;omitted:ReadonlySet<string>;
-        conjunctions:readonly never[];preserved:readonly GraphScope[];
-        uniform:UniformTuple;
-        replacement:Readonly<{context:ReferenceGraph;application:GraphScope;scope:GraphScope;
-            proof:Readonly<{kind:'composed-unevaluated-tuple';result:NonNullable<ReturnType<typeof composedUnevaluatedTuple>>}>}>;
+        conjunctions:readonly never[];
     }>|undefined {
     const plan=composedUnevaluatedTuple(graph,scope,target,bounds);if(!plan)return;
     const document=graph.docs.get(scope.resource)!,fields=new Map<string,MigrationOutputOccurrence>();
@@ -289,8 +286,5 @@ export function migrationComposedUnevaluatedTupleOutput(graph:ReferenceGraph,sco
     const existing=document.dataNode(scope.pointer+'/maxItems');
     if(upper!==undefined&&(!existing||compare(decimal(document.dataJson(existing.pointer)),decimal(String(upper)))>0))
         fields.set('maxItems',migrationValueOccurrence(new RawJsonValue(String(upper))));
-    return Object.freeze({fields,omitted:new Set(['unevaluatedItems']),conjunctions:Object.freeze([] as const),
-        preserved:Object.freeze([...plan.prefixes,plan.tail]),uniform:plan.uniform,
-        replacement:Object.freeze({context:graph,application:scope,scope:plan.selected,
-            proof:Object.freeze({kind:'composed-unevaluated-tuple',result:plan})})});
+    return Object.freeze({fields,omitted:new Set(['unevaluatedItems']),conjunctions:Object.freeze([] as const)});
 }

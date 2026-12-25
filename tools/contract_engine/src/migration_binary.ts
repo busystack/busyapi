@@ -101,13 +101,16 @@ export class BinaryUses {
             }
         }
     }
-    async prepare(scopes:Iterable<GraphScope>=migrationScopes(this.contexts)):Promise<void>{
-        const uses:BinaryUse[]=[];
+    async prepare(scopes:Iterable<GraphScope>=migrationScopes(this.contexts)):Promise<ReadonlyMap<GraphScope,readonly BinaryUse[]>>{
+        const uses:BinaryUse[]=[],inspected=new Map<GraphScope,readonly BinaryUse[]>();
         // Conversion visits every captured entry. Private consumers of a
         // secondary API need certificates even when the primary entry reaches
         // only one unrelated schema in that same physical document.
-        for(const scope of scopes)if(scope.kind==='schema')uses.push(...this.inspect(scope).filter(rawBinaryUse));
+        for(const scope of scopes)if(scope.kind==='schema'){
+            const captured=this.inspect(scope);inspected.set(scope,captured);uses.push(...captured.filter(rawBinaryUse));
+        }
         await this.constraints.prepare(uses);
+        return inspected;
     }
     rawCompatible(use:Use,family:string):boolean {
         const seen=new Set<string>();
@@ -313,9 +316,8 @@ type BinaryPlan=Readonly<{
     formatConjunct?:SourceLocation;inactiveContent?:GraphScope;
 }>;
 
-/** Original binary applicability and inverse assertions are selected once.
- * The temporary writer and final occurrence output share this exact policy;
- * neither a target spelling nor a prepared physical owner proves a raw use. */
+/** Original binary applicability and inverse assertions select the final
+ * occurrence program. A target spelling alone cannot prove a raw use. */
 function binaryUpgradePlan(analysis:BinaryUses,context:ReferenceGraph,scope:GraphScope,target:string,issue:MigrationIssue,
     selectedUses?:readonly BinaryUse[]):BinaryPlan|undefined {
     const document=context.docs.get(scope.resource)!,value=document.dataNode(scope.pointer)?.value,from=scope.family;
@@ -441,11 +443,8 @@ export type MigrationBinaryOutput=Readonly<{
     program:string;
     fields:ReadonlyMap<string,MigrationOutputOccurrence>;omitted:ReadonlySet<string>;
     conjunctions:readonly MigrationOutputOccurrence[];history:readonly SourceLocation[];
-    representation:MigrationBinaryRepresentation;preserved:readonly GraphScope[];
+    representation:MigrationBinaryRepresentation;
     unapplied:readonly Readonly<{scope:GraphScope;proof:Readonly<{kind:'raw-non-string-content';representation:MigrationBinaryRepresentation;applicationPath?:readonly BinaryStep[]}>}>[];
-    replacement?:Readonly<{context:ReferenceGraph;application:GraphScope;scope:GraphScope;
-        proof:Readonly<{kind:'binary-representation';fields:readonly string[];result:BinaryPlan;
-            constraints:ReturnType<BinaryConstraintProofs['output']>;uses:readonly BinaryUse[]|undefined;applicationPath?:readonly BinaryStep[]}>}>;
 }>;
 
 /** Actual media selection carries every prepared raw path through containing
@@ -454,7 +453,7 @@ export type MigrationBinaryOutput=Readonly<{
  * No generated assertion is parsed or assigned an intermediate coordinate. */
 export function compileMigrationBinaryOutput(analysis:BinaryUses,context:ReferenceGraph,scope:GraphScope,target:string,issue:MigrationIssue,
     selectedUses?:readonly BinaryUse[],applicationPath?:readonly BinaryStep[]):MigrationBinaryOutput|undefined {
-    const original=context.docs.get(scope.resource)!.dataNode(scope.pointer)!,value=original.value,from=scope.family;
+    const value=context.docs.get(scope.resource)!.dataNode(scope.pointer)!.value,from=scope.family;
     if(!value||typeof value!=='object'||Array.isArray(value)||context.referenceObject(value,scope)||
         !(from==='2.0'&&target==='3.0'||(from==='2.0'||from==='3.0')&&modernFamily(target)||modernFamily(from)&&(target==='2.0'||target==='3.0')))return;
     const sources=selectedUses===undefined?undefined:new Set(selectedUses.map(use=>use.source));
@@ -487,16 +486,10 @@ export function compileMigrationBinaryOutput(analysis:BinaryUses,context:Referen
         formatConjunct:plan.formatConjunct?value.format:null,
         preserved:plan.inactiveContent?[plan.inactiveContent.resource,plan.inactiveContent.pointer]:null,
     });
-    const changed=fields.size||omitted.size||conjunctions.length||history.size;
     return Object.freeze({program,fields,omitted,conjunctions:Object.freeze(conjunctions),representation:plan.representation,
-        preserved:Object.freeze(plan.inactiveContent?[plan.inactiveContent]:[]),
         unapplied:Object.freeze(plan.inactiveContent?[Object.freeze({scope:plan.inactiveContent,
             proof:Object.freeze({kind:'raw-non-string-content' as const,representation:plan.representation,...(prefix===undefined?{}:{applicationPath:prefix})})})]:[]),
-        history:Object.freeze([...history.values()]),...(changed?{replacement:Object.freeze({context,application:scope,scope,
-            proof:Object.freeze({kind:'binary-representation' as const,fields:Object.freeze([...new Set([
-                ...fields.keys(),...omitted,...[...history.values()].map(location=>segments(location.pointer).at(-1)!)
-            ])].filter(name=>original.children.has(name))),
-                result:plan,constraints,uses:prepared===undefined?undefined:Object.freeze(prepared),...(prefix===undefined?{}:{applicationPath:prefix})})})}:{})});
+        history:Object.freeze([...history.values()])});
 }
 
 /** Propagate already-proved local effects over original Schema dependencies.

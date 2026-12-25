@@ -94,7 +94,7 @@ export class MigrationEvaluatedProperties {
         return this.merge(parts);
     }
     output(scope:GraphScope,target:string,schema:(scope:GraphScope)=>MigrationOutputOccurrence):
-        Readonly<{omitted:ReadonlySet<string>;conjunctions:readonly MigrationOutputOccurrence[];preserved:readonly GraphScope[]}>|undefined {
+        Readonly<{omitted:ReadonlySet<string>;conjunctions:readonly MigrationOutputOccurrence[]}>|undefined {
         if(target!=='2.0'&&target!=='3.0')return;
         const original=this.graph.scopeAs(scope.resource,scope.pointer+'/unevaluatedProperties','schema');if(!original)return;
         const coverage=this.coverage(scope,true);if(!coverage)return;
@@ -113,6 +113,6 @@ export class MigrationEvaluatedProperties {
         };
         for(const name of names)apply(selected(coverage,name),()=>mapping([['properties',mapping([[name,schema(original)]])]]));
         apply(coverage.all,()=>mapping([['properties',mapping(names.map(name=>[name,mapping([])] as const))],['additionalProperties',schema(original)]]));
-        return Object.freeze({omitted:new Set(['unevaluatedProperties']),conjunctions:Object.freeze(conjunctions),preserved:Object.freeze([original])});
+        return Object.freeze({omitted:new Set(['unevaluatedProperties']),conjunctions:Object.freeze(conjunctions)});
     }
 }

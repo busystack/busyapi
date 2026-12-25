@@ -76,9 +76,7 @@ function containsPlan(graph:ReferenceGraph,scope:GraphScope,target:string,bounds
 }
 
 export type MigrationContainsOutput=Readonly<{
-    omitted:ReadonlySet<string>;conjunctions:readonly MigrationOutputOccurrence[];preserved:readonly GraphScope[];
-    replacement:Readonly<{context:ReferenceGraph;application:GraphScope;scope:GraphScope;
-        proof:Readonly<{kind:'contains-count';result:NonNullable<ReturnType<typeof containsPlan>>}>}>;
+    omitted:ReadonlySet<string>;conjunctions:readonly MigrationOutputOccurrence[];
 }>;
 
 /** Count tests suppress their predicate annotations. A separate successful
@@ -132,6 +130,5 @@ export function migrationSchemaContainsOutput(graph:ReferenceGraph,scope:GraphSc
         }
     }
     if(limits.size)conjunctions.unshift(mapping(limits));
-    return Object.freeze({omitted:new Set(['contains','minContains','maxContains']),conjunctions:Object.freeze(conjunctions),preserved:Object.freeze([contains]),
-        replacement:Object.freeze({context:graph,application:scope,scope:contains,proof:Object.freeze({kind:'contains-count',result:plan})})});
+    return Object.freeze({omitted:new Set(['contains','minContains','maxContains']),conjunctions:Object.freeze(conjunctions)});
 }

@@ -1,7 +1,8 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const YAML=require('yaml');
-const {analyse,inspect}=require('./dist/model.cjs');
+const {analyse,inspect,createGraph}=require('./dist/model.cjs');
+const {requestOperation}=require('./dist/execution.cjs');
 const {planMigration}=require('./dist/migration.cjs');
 const {SourceDocument}=require('./dist/document.cjs');
 
@@ -50,7 +51,29 @@ for(const format of ['yaml','json'])for(const targetVersion of ['3.2.1','3.0.4']
  input.resources[0].text=encode(document);input.resources.push({id:part,generation:5,text:encode(operation)});
  const original=input.resources.map(resource=>resource.text),result=await planMigration({...input,targetVersion,destination:'file:///roles-output/'});
  if(targetVersion==='3.2.1'){
-  assert.equal(result.complete,true,JSON.stringify(result.problems));assert.equal(result.outputs.length,2);
+  assert.equal(result.complete,true,JSON.stringify(result.problems));assert.equal(result.status,'faithfully-convertible');
+  const sources=new Map(input.resources.map(resource=>[resource.id,resource.text]));
+  assert.deepEqual(new Set(result.changes.filter(change=>!change.createdFrom).map(change=>change.resource)),new Set(sources.keys()));
+  assert.equal(new Set(result.changes.map(change=>change.destination)).size,result.changes.length);
+  assert.deepEqual(new Set(result.changes.map(change=>change.destination)),new Set(result.outputs.map(output=>output.id)));
+  for(const change of result.changes){
+   if(sources.has(change.resource))assert.equal(change.before,sources.get(change.resource));
+   else {assert(sources.has(change.createdFrom),'Every derived output retains its captured source owner');assert.equal(change.before,'');}
+   assert.equal(result.outputs.find(output=>output.id===change.destination).text,change.after);
+  }
+  const cold={root:result.outputRoot,snapshot:'cold-shared-roles',resources:result.outputs.map(output=>({id:output.id,text:output.text,generation:0}))};
+  for(const capture of [input,cold]){
+   assert.equal(analyse(capture).status,'complete');
+   const operations=createGraph(capture).graph.operations().filter(operation=>operation.role==='operation');
+   assert.equal(operations.length,1);const operation=operations[0];assert.equal(operation.path,'/p');assert.equal(operation.method,'get');
+   const plan=requestOperation({...capture,resource:operation.source.resource,pointer:operation.source.pointer,occurrence:operation.occurrence});
+   assert.deepEqual(plan.security.requirements.map(({schemes,scopes})=>({schemes,scopes})),[{schemes:['Key'],scopes:{Key:['reader','雪']}}]);
+   assert.equal(plan.security.anonymous,false);assert.equal(plan.security.schemes.Key.type,'apiKey');
+   assert.equal(plan.security.schemes.Key.in,'header');assert.equal(plan.security.schemes.Key.parameterName,'X-Key');
+   const owner=plan.security.requirements[0].source.resource;
+   if(capture===input)assert.equal(owner,part);
+   else assert(result.changes.some(change=>change.destination===owner),'The cold requirement belongs to an actual reviewed output');
+  }
   assert.equal(result.invariants.requests,'effective-url-serialization-security-and-media');
  }else{
   assert.equal(result.status,'blocked');assert.deepEqual(result.outputs,[]);

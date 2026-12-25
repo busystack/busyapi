@@ -39,9 +39,7 @@ function unevaluatedSelections(context:ReferenceGraph,scope:GraphScope):readonly
 }
 export type MigrationUnevaluatedOutput=Readonly<{
     fields:ReadonlyMap<string,MigrationOutputOccurrence>;names:ReadonlyMap<string,string>;omitted:ReadonlySet<string>;
-    conjunctions:readonly never[];preserved:readonly never[];tail?:GraphScope;
-    unapplied:readonly Readonly<{context:ReferenceGraph;application:GraphScope;scope:GraphScope;
-        proof:Readonly<{kind:'unevaluated-local-mapping';mapping:'inactive';field:Field;contains?:GraphScope;containsConstant?:boolean}>}>[];
+    conjunctions:readonly never[];tail?:GraphScope;
 }>;
 
 /** The canonical local coverage certificate selects the original child. A
@@ -52,17 +50,14 @@ export function compileMigrationUnevaluatedOutput(context:ReferenceGraph,scope:G
     if(target!=='2.0'&&target!=='3.0')return;
     const selections=unevaluatedSelections(context,scope).filter(selection=>selected(selection.field));if(!selections.length)return;
     const fields=new Map<string,MigrationOutputOccurrence>(),names=new Map<string,string>(),omitted=new Set<string>();
-    const unapplied:MigrationUnevaluatedOutput['unapplied'][number][]=[];let tail:GraphScope|undefined;
+    let tail:GraphScope|undefined;
     for(const selected of selections){
         if(selected.mode==='inactive'){
-            omitted.add(selected.field);unapplied.push(Object.freeze({context,application:scope,scope:selected.scope,
-                proof:Object.freeze({kind:'unevaluated-local-mapping',mapping:selected.mode,field:selected.field,
-                    contains:selected.contains,containsConstant:selected.containsConstant})}));
+            omitted.add(selected.field);
         }else{
             names.set(selected.field,selected.destination);fields.set(selected.field,schema(context,selected.scope));
             if(selected.field==='unevaluatedItems')tail=selected.scope;
         }
     }
-    return Object.freeze({fields,names,omitted,conjunctions:Object.freeze([] as const),preserved:Object.freeze([] as const),
-        ...(tail?{tail}:{}),unapplied:Object.freeze(unapplied)});
+    return Object.freeze({fields,names,omitted,conjunctions:Object.freeze([] as const),...(tail?{tail}:{})});
 }

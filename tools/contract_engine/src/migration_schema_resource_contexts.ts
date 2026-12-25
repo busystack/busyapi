@@ -80,7 +80,7 @@ export function capturedSchemaResources(graph:ReferenceGraph,includeDeclarations
  * Anchorless forwarding frames may split/merge only with anchorless frames;
  * those frames cannot change the first matching dynamic binding. */
 export function proveMigrationSchemaResources(source:ReferenceGraph,target:ReferenceGraph,
-    mapped:(at:SourceLocation,scope:GraphScope)=>readonly SourceLocation[],issue:MigrationIssue,preserveFamily=false):void {
+    mapped:(at:SourceLocation,scope:GraphScope)=>readonly SourceLocation[],issue:MigrationIssue):void {
     const captured=capturedSchemaResources(source),retained=capturedSchemaResources(target);
     const incoming=new Map<string,Set<string>>(),dynamic=new Set<string>(),critical=new Set<string>();let work=0;
     const inspect=()=>{if(++work>2000000)throw new SourceError('limit.migration.resources','Resource ownership proof exceeds 2000000 states');};
@@ -118,16 +118,16 @@ export function proveMigrationSchemaResources(source:ReferenceGraph,target:Refer
                 const scope=target.scopeAs(at.resource,at.pointer,'schema');return scope&&target.isEntryUse(scope)?[scope]:[];
             });
             // Legacy lowering has a different, explicit fixed-binding proof.
-            if(!preserveFamily&&locations.length&&locations.every(scope=>!modernFamily(scope.family)))continue;
+            if(locations.length&&locations.every(scope=>!modernFamily(scope.family)))continue;
             if(!locations.length){issue(member,'migration.invariant.resource-owner','A captured schema resource member has no retained semantic owner','implementation');continue;}
             for(const scope of locations){
                 // An explicit family conversion owns its native annotation
                 // mappings. Its un-authored known default follows that family;
                 // authored dialects remain a separate, exact resource contract.
-                const defaultTransition=!preserveFamily&&!authoredDialect&&modernFamily(member.family)&&modernFamily(scope.family)&&
+                const defaultTransition=!authoredDialect&&modernFamily(member.family)&&modernFamily(scope.family)&&
                     member.family!==scope.family&&sameSchemaDialect(member.dialect,defaultSchemaDialect(member.family))&&
                     sameSchemaDialect(scope.dialect,defaultSchemaDialect(scope.family));
-                inspect();if(!sameSchemaDialect(scope.dialect,member.dialect)&&!defaultTransition||preserveFamily&&scope.family!==member.family)
+                inspect();if(!sameSchemaDialect(scope.dialect,member.dialect)&&!defaultTransition)
                     issue(member,'migration.invariant.resource-dialect','The retained schema resource changes its captured effective dialect or family','implementation');
                 destinations.add(schemaResourceContextIdentity(scope));
             }

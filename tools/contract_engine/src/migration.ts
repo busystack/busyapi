@@ -133,7 +133,7 @@ export async function planMigration(input:MigrationInput) {
             capturedDefaults.push(...await planMigrationDiscriminatorDefaults(input,context,issue,choose,originalDiscriminatorChoice));
     }catch(error){refused(error,{resource:input.root,pointer:''});}
     if(!problems.length)try{
-        const graphs=initialContexts.map(context=>context.graph),native=target.family==='2.0'?{contexts:graphs,models:[],flat:[],operations:[],roots:[],security:[],parameterArrays:[],parameterMaps:[],media:{bodies:[],responses:[]}}:planSwaggerUpgrade(initial.graph,issue,graphs,target.family);
+        const graphs=initialContexts.map(context=>context.graph),native=target.family==='2.0'?{contexts:graphs,models:[],flat:[],operations:[],roots:[],security:[],parameterArrays:[],parameterMaps:[],media:{bodies:[],responses:[]},terms:[]}:planSwaggerUpgrade(initial.graph,issue,graphs,target.family);
         if(!problems.length){
             occurrenceOutput=await compileMigrationOutput(graphs,graphs.map(context=>({context,scope:context.scopeAs(context.root,'','root')!})),native,planSwaggerDispatch(target.family==='2.0'?[]:graphs),target.family,target.declaredVersion,issue,input.destination,
                 {external:(location,namespace)=>externalExamples!.inlineCapture(location,namespace),examples:initial.exampleResources,securityNames:capturedSecurityNames(),markdown:markdownContexts,defaultMappings:capturedDefaults,
@@ -252,7 +252,7 @@ export async function planMigration(input:MigrationInput) {
             proveMigrationOperationMedia(context.graph,ownerGraph,mapped,issue);
             proveMigrationObjectMetadata(context.graph,ownerGraph,mappedParameter,issue,parameterProfiles);
             serverContexts.push({source:context.graph,target:targetGraph,pairs:operationPairs,parameters:parameterProfiles,targetEntryName:root===input.root?'migrated':'resource_'+digest(root).slice(0,24)});
-            proveMigrationConnections(context.graph,ownerGraph,mapped,issue,true,{family:target.family,kind:reference=>occurrenceOutput!.referenceKind(context.graph,reference),ignoredBodies:occurrenceOutput.ignoredBodies.map(output=>output.proof),inactiveEncodings:occurrenceOutput.inactiveEncodings,substitutions:occurrenceOutput.connectionSubstitutions,inactiveContent:occurrenceOutput.inactiveContent,conditionalComplements:occurrenceOutput.conditionalComplements,unreachableTuples:occurrenceOutput.unreachableTuples,schemaReferenceBindings:reference=>occurrenceOutput!.schemaReferenceBindings(context.graph,reference)});
+            proveMigrationConnections(context.graph,ownerGraph,mapped,issue,{family:target.family,kind:reference=>occurrenceOutput!.referenceKind(context.graph,reference),ignoredBodies:occurrenceOutput.ignoredBodies.map(output=>output.proof),inactiveEncodings:occurrenceOutput.inactiveEncodings,substitutions:occurrenceOutput.connectionSubstitutions,inactiveContent:occurrenceOutput.inactiveContent,conditionalComplements:occurrenceOutput.conditionalComplements,unreachableTuples:occurrenceOutput.unreachableTuples,schemaReferenceBindings:reference=>occurrenceOutput!.schemaReferenceBindings(context.graph,reference)});
             if(modernFamily(target.family))proveMigrationSchemaResources(context.graph,targetGraph,mapped,issue);
             const alternatives=migrationSecurityAlternativeProjection(context.graph,targetGraph,input.resources,mapped);
             alternativeBounds.push(...alternatives.bounds);

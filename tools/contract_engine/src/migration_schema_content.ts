@@ -3,7 +3,7 @@ import type { GraphScope, ReferenceGraph } from './reference_graph';
 import type { SourceLocation } from './source_plan';
 
 export type MigrationContentOutput=Readonly<{
-    omitted:ReadonlySet<string>;conjunctions:readonly never[];preserved:readonly never[];
+    omitted:ReadonlySet<string>;conjunctions:readonly never[];
     history:readonly SourceLocation[];
     unapplied:readonly Readonly<{context:ReferenceGraph;application:GraphScope;scope:GraphScope;
         proof:Readonly<{kind:'inactive-content';domains:ReadonlySet<string>;mediaTypeAbsent:boolean}>}>[];
@@ -28,6 +28,6 @@ export function compileMigrationContentOutput(context:ReferenceGraph,scope:Graph
     if(noStrings)for(const name of ['contentEncoding','contentMediaType'])if(Object.hasOwn(value,name)){
         omitted.add(name);history.push(Object.freeze({resource:scope.resource,pointer:scope.pointer+'/'+name}));
     }
-    return omitted.size?Object.freeze({omitted,conjunctions:Object.freeze([] as const),preserved:Object.freeze([] as const),
+    return omitted.size?Object.freeze({omitted,conjunctions:Object.freeze([] as const),
         history:Object.freeze(history),unapplied:Object.freeze(unapplied)}):undefined;
 }

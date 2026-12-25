@@ -45,6 +45,11 @@ relation; the redundant exported origins array is gone. Language implication,
 evaluated annotations, dynamic references, exact values and resource identities
 retain their actual semantic proofs.
 
+Fifteen Schema adapters no longer construct unused preservation lists. Five
+unread replacement wrappers, three unread unapplied lists, an unused tuple result
+and duplicate dependency assignments are also removed. Their actual selection
+plans and the certificates consumed by final validation remain.
+
 All captured complete descriptions remain independently published entries.
 Another API's use cannot give a secondary entry with empty Paths a native inactive
 Path Item category in Swagger. The converter reports that precise target
@@ -68,7 +73,35 @@ source interpretation; genuinely synthesized proof roots remain separate.
 
 ## Qualification in progress — 2026-12-25
 
-The current complete candidate has not been qualified. The first assembly attempt
+The current complete candidate has not been qualified. A frozen `ef5e042`
+candidate assembled with the pinned SDK and passed full static analysis, renderer
+assets and installed-artifact smoke. It failed its behavioral gates: Engine
+stopped at the eleventh of 216 suites, and Core completed with 3,980 passes and
+93 failures. Flutter recorded 1,273 passes and 21 distinct failed cases before
+an owned invocation was stopped after obsolete held-RPC fixtures contaminated
+the asynchronous test harness. Its raw zero exit on interruption is not a pass;
+the remaining widget population is unqualified. The source, installed candidate,
+worker cohort and SDK guards were unchanged. The complete rejected receipt is
+retained under `architecture-20261225/manual-ef5e042/`.
+
+A later frozen Node diagnostic exercised all 216 registered commands across a
+15-suite prefix and 201-suite continuation. It remains rejected: the built-in
+reporters recorded 20,211 passes and 699 failures, with 50 custom Engine checks
+reported separately. Test preparation had omitted the actual worker inventory;
+many mock cases therefore failed before HTTP execution. Preparation now copies
+that existing inventory alongside its four workers, and all 15 tooling checks
+pass. No semantic test was removed to bypass admission.
+
+The fresh `040243` source candidate assembled successfully with all four actual
+workers, 45 prepared files and six AOT test children. Eight focused suites recorded
+1,421 passes and five failures. Real HTTP charset/optional-parameter cases and both
+sample lifecycle suites passed. The remaining unchanged YAML aliases exposed an
+unnecessary physical-node requirement for a no-op array. Its two-line correction
+passes all 744 Server and 61 YAML ownership cases; the native-connection suite
+passes all 12 cases after comparing its ordinary values without requiring an
+object prototype. These scoped results do not qualify the complete population.
+
+The first assembly attempt
 stopped before building because the installed SDK had changed to Flutter 3.50.1 /
 Dart 3.14.0. The exact pinned Flutter 3.47.5 / Dart 3.13.4 archive has since been
 verified and extracted into a private project cache. The installed SDK is unchanged.
@@ -102,9 +135,9 @@ linked measurement record. No release or push has been made.
 
 ## Structural measurements and remaining acceptance
 
-At the current source checkpoint, the four runtime areas contain 118,886 tracked
-lines: 6,153 fewer than `0bf8a5a`, but 117 more than baseline `7cc6ab6`. The engine
-contains 314 fewer lines than that baseline. Tests, documentation and generated
+At the current source checkpoint, the four runtime areas contain 118,905 tracked
+lines: 6,134 fewer than `0bf8a5a`, but 136 more than baseline `7cc6ab6`. The engine
+contains 304 fewer lines than that baseline. Tests, documentation and generated
 files are excluded. Seven obsolete production modules, the old execution paths
 and the unused alternate window-close policy are removed. Whole-application net
 line reduction is not claimed.
@@ -122,6 +155,14 @@ indexes stay distinct; malformed SHA input on a graph hit still rejects. Fresh a
 cached multipart preparation each admit their 50-byte payload once. These counts
 measure actual admission work, not general physical copying or application memory.
 
+An actual framed-process probe on `040243` sends a 1,048,579-byte body in 34 stream
+continuations against a 2,097,450-byte capture. The continuations transmit
+1,402,731 bytes and receive 15,501 bytes, including framing and base64 overhead;
+none carries full source or an unfinished record. An ordinary analysis completes
+while the stream holds an unfinished record. Engine process peak RSS reaches
+292,540 KiB with both consumers present. This is one observation, without a
+physical-copy, latency or whole-application memory improvement claim.
+
 Acceptance still requires complete current Engine/Core/Flutter checks, actual
 installed artifacts, remaining memory and
 transmission measurements, and the original native editing journey. Exact native
@@ -129,42 +170,35 @@ input must survive Source/Design transitions, history, save, recovery and indepe
 reopening. The earlier native loss remains unresolved and must not be inferred fixed
 from hashing, viewport or conversion changes.
 
-## Last executed native input reproduction — 2026-11-15
+## Last executed native input reproduction — 2026-12-25
 
-A fresh private release assembly of committed `486fa51` ran the unchanged
-`--version 3.0.4 --format yaml --edit` journey on the same official Flutter
-3.47.5/native host. The fast Title burst retained `edited 3.` rather than
-`edited 3.0.4`. The driver failed before save, history and reopen. The 430-byte
-source file stayed unchanged. Tracked source, candidate and SDK guards pass;
-the actual four helpers and resource-package components match their inventory.
-This is a new reproduction on the committed editing/lifecycle/capture changes,
-including incremental viewport indexing. It does not identify the cause of
-input loss and excludes the concurrent conversion work. Native and release
-acceptance remain unqualified. Exact command, source/artifact identities,
-control tree, screenshots and memory evidence are retained under
-`build/diagnostics/architecture-20261115/native-486fa51/`.
+The unchanged `--version 3.0.4 --format yaml --edit` journey ran on the fresh
+`040243` source candidate with official Flutter 3.47.5. Title retained `ed`
+instead of `edited 3.0.4`. The driver failed before save, history or reopening;
+the original 430 bytes remain identical. Kernel-recorded application peak RSS
+was 445,248 KiB, a single observation without a performance comparison. The
+candidate and source remain unchanged. Evidence is retained under
+`architecture-20261225/native-editing-040243/`. Native and release acceptance
+remain unqualified.
 
-A separate app-only passive observer build reproduces the same journey failure
-with Title retaining `edit`. Its 90 records are contiguous and untainted; all
-12 input updates complete their original channel handlers. The first four reach
-the mounted writable field and its current draft. Tab precedes focus loss and
-`TextInput.clearClient`; updates five through twelve, including the complete
-`edited 3.0.4`, then arrive for retired client 1. There is no replacement client
-in this trace. The unchanged official framework returns when its current
-connection is null, before dispatching those updates to the field. No controller
-reconciliation write or disposal occurs in the recorded interval. This locates
-the observed loss at input delivery after client retirement; it does not explain
-the preceding native queue delay or reconstruct the untraced nine-character
-failure. A subsequent read-only source audit finds ordinary Tab traversal and
-no app-owned focus/session defect in this evidence; the queue that delayed input
-remains unidentified. No SDK/provider/input-pacing workaround was applied. The original
-candidate and evidence remain unchanged. The independent trace audit, exact
-overlay, source/artifact guards and raw log are retained under
-`build/diagnostics/architecture-20261115/native-observer-486fa51/`.
+A separate owned debug instance on the same source completed explicit hot reload
+through its verified app URI: two of 2,396 libraries reloaded in 714 ms. No Dart
+runtime errors were reported. The owned app and runner exited normally; frozen
+source and release-bundle guards stayed unchanged, and the debug SDK/library
+passed the existing verifier. Initial native accessibility-bus warnings remain
+in its log; this developer check does not qualify accessibility or native input.
+Receipts are under `architecture-20261225/owned-hot-reload-040243/`.
 
-The official SDK remains Flutter 3.47.5, framework
+The earlier independent two-field reproduction and passive observer remain in the
+[historical record](native-openapi-support-history.md). That observer saw complete
+input updates arrive after their client retired, without a controller write or
+field disposal. It did not establish the preceding queue-delay cause. The new
+untraced failure must not be assigned that cause without evidence. An ordinary
+field comparison on untouched official SDKs is being prepared; no SDK adoption
+or native-failure waiver follows from its setup.
+
+The supported official SDK remains Flutter 3.47.5, framework
 `6a19cca56475dbfba1478ee68d7bd0c2ef891da1`, engine
 `af7e796e161ae0bb1ff0758c71a7105418bd9ded`, Dart 3.13.4.
 No SDK/vendor patch, input throttling or session/provider workaround has been
-applied. Earlier BusyAPI and independent two-field reproductions, host details
-and read-only upstream comparisons remain in the historical record.
+applied.

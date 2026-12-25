@@ -11,7 +11,7 @@ import {migrationAddressOccurrence,migrationValueOccurrence,
 
 export type MigrationReferenceOutput=Readonly<{
     fields:ReadonlyMap<string,MigrationOutputOccurrence>;omitted:ReadonlySet<string>;
-    conjunctions:readonly MigrationOutputOccurrence[];preserved:readonly GraphScope[];history:readonly SourceLocation[];
+    conjunctions:readonly MigrationOutputOccurrence[];history:readonly SourceLocation[];
     retain?:true;boolean?:MigrationOutputOccurrence;additionalProperties?:MigrationOutputOccurrence;
 }>;
 
@@ -27,12 +27,12 @@ export function compileMigrationReferenceOutput(context:ReferenceGraph,scope:Gra
         selected?:(field:string)=>boolean;
     }>):MigrationReferenceOutput {
     const document=context.docs.get(scope.resource)!,raw=document.dataNode(scope.pointer)!.value;
-    const fields=new Map<string,MigrationOutputOccurrence>(),omitted=new Set<string>(),conjunctions:MigrationOutputOccurrence[]=[],preserved:GraphScope[]=[],history:SourceLocation[]=[];
+    const fields=new Map<string,MigrationOutputOccurrence>(),omitted=new Set<string>(),conjunctions:MigrationOutputOccurrence[]=[],history:SourceLocation[]=[];
     const origin=(pointer=scope.pointer)=>({document,pointer,context,scope});
     const value=(value:unknown):MigrationOutputOccurrence=>Object.freeze({...migrationValueOccurrence(value),origin:origin(),nativeKind:'schema'});
     const selected=(name:string)=>callbacks.selected?.(name)!==false;
     const result=(extra:Pick<MigrationReferenceOutput,'retain'|'boolean'|'additionalProperties'>={}):MigrationReferenceOutput=>
-        Object.freeze({fields,omitted,conjunctions:Object.freeze(conjunctions),preserved:Object.freeze(preserved),history:Object.freeze(history),...extra});
+        Object.freeze({fields,omitted,conjunctions:Object.freeze(conjunctions),history:Object.freeze(history),...extra});
     if(callbacks.boolean){
         const fact=callbacks.boolean;
         return result({boolean:value(fact.assertion),...(fact.additionalPropertiesParent?{additionalProperties:value(fact.value)}:{})});
@@ -62,10 +62,6 @@ export function compileMigrationReferenceOutput(context:ReferenceGraph,scope:Gra
             for(const name of ['$id','$anchor'])if(Object.hasOwn(raw,name))omitted.add(name);
             for(const keyword of schemaDefinitionKeywords)if(selected(keyword)&&document.dataNode(scope.pointer+'/'+keyword)){
                 omitted.add(keyword);history.push({resource:scope.resource,pointer:scope.pointer+'/'+keyword});
-                for(const name of document.dataNode(scope.pointer+'/'+keyword)!.children.keys()){
-                    const child=context.scopeAs(scope.resource,scope.pointer+'/'+keyword+'/'+escape(name),'schema');
-                    if(child)preserved.push(child);
-                }
             }
         }
         if(selected('$dynamicAnchor')&&Object.hasOwn(raw,'$dynamicAnchor')){

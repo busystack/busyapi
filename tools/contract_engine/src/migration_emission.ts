@@ -106,8 +106,11 @@ function capturedSourceSyntax(doc:SourceDocument,pointer:string,emitted?:ReturnT
   comments:[...new Map([...outerCommentRanges(doc,pointer,true),...doc.comments(pointer,true)].map(range=>[range[0],range])).values()].sort((a,b)=>a[0]-b[0]).map(range=>doc.text.slice(...range))};
 }
 export function capturedMigrationSyntax(doc:SourceDocument,pointer:string,originalDocument=false,presentation?:(pointer:string)=>void):MigrationSyntax {
- const node=doc.nodes.get(pointer);if(node?.alias)presentation?.(pointer);
- return capturedSourceSyntax(doc,pointer,node&&!node.alias?emitMigrationDocument(doc,new Map(),new Map(),new Set(),pointer,undefined,originalDocument,presentation):undefined);
+ const node=doc.nodes.get(pointer);
+ if(node?.alias&&originalDocument)return {...capturedSourceSyntax(doc,pointer),text:doc.text.slice(...node.range),format:doc.format,indent:doc.indent(node.range[0])};
+ if(node?.alias)presentation?.(pointer);
+ const result=capturedSourceSyntax(doc,pointer,node&&!node.alias?emitMigrationDocument(doc,new Map(),new Map(),new Set(),pointer,undefined,originalDocument,presentation):undefined);
+ return node?.alias?{...result,unchanged:false}:result;
 }
 /** Render one already-qualified captured occurrence. This is the immutable
  * output compiler's CST boundary; it returns exact syntax/data without a
@@ -316,8 +319,17 @@ export function emitMigrationDocument(doc:SourceDocument,values:ReadonlyMap<stri
         for(let first=0;first<children.length;first++)if(names.has(children[first])){
             let last=first;while(last+1<children.length&&names.has(children[last+1]))last++;
             const removal=doc.mappingRemovalEdit(parent,first,last);let replacement=removal.replacement;
+            if(first===0&&last===children.length-1){
+                const additions=[...desired].filter(([pointer])=>pointer.slice(0,pointer.lastIndexOf('/'))===parent&&!doc.dataNode(pointer));
+                if(additions.length){
+                    const final=migrationMappingSyntax(new Map(additions.map(([pointer,value])=>[segments(pointer).at(-1)!,value])),doc.format,doc.newline);
+                    const edit=syntaxEdit(doc,parent,final);removal.range[0]=edit.range[0];removal.range[1]=edit.range[1];replacement=edit.replacement;
+                    for(const [pointer]of additions)desired.delete(pointer);
+                }
+            }
             if(capture!==undefined&&parent===capture){
                 const bounds=doc.node(capture).range;
+                // Bound the final edit, including a whole-mapping replacement.
                 // A detached block mapping starts after its parent's sequence
                 // marker. That marker belongs to the retained parent, never
                 // to the copied mapping's first-field omission.
@@ -330,14 +342,6 @@ export function emitMigrationDocument(doc:SourceDocument,values:ReadonlyMap<stri
                     }
                 }
                 if(removal.range[1]>bounds[1]&&/^[ \t\r\n]*$/.test(doc.text.slice(bounds[1],removal.range[1])))removal.range[1]=bounds[1];
-            }
-            if(first===0&&last===children.length-1){
-                const additions=[...desired].filter(([pointer])=>pointer.slice(0,pointer.lastIndexOf('/'))===parent&&!doc.dataNode(pointer));
-                if(additions.length){
-                    const final=migrationMappingSyntax(new Map(additions.map(([pointer,value])=>[segments(pointer).at(-1)!,value])),doc.format,doc.newline);
-                    const edit=syntaxEdit(doc,parent,final);removal.range[0]=edit.range[0];removal.range[1]=edit.range[1];replacement=edit.replacement;
-                    for(const [pointer]of additions)desired.delete(pointer);
-                }
             }
             if(doc.format==='yaml'){
                 const notes=doc.comments(parent,true).filter(range=>range[0]>=removal.range[0]&&range[1]<=removal.range[1]&&

@@ -98,13 +98,12 @@ function constantContainsPlan(graph:ReferenceGraph,scope:GraphScope){
     if(present&&constant===undefined)return;
     const limits:Readonly<{field:'minItems'|'maxItems';raw:string}>[]=[],omitted:string[]=[];
     const minimum=present?(Object.hasOwn(value,'minContains')?doc.dataJson(scope.pointer+'/minContains'):'1'):undefined;
-    let covered:GraphScope|undefined;
     if(present){
         if(constant===true){
             limits.push(Object.freeze({field:'minItems',raw:minimum!}));
             if(Object.hasOwn(value,'maxContains'))limits.push(Object.freeze({field:'maxItems',raw:doc.dataJson(scope.pointer+'/maxContains')}));
             if(Object.hasOwn(value,'unevaluatedItems')&&(typeof value.unevaluatedItems==='boolean'||matchesAll(value.unevaluatedItems))){
-                omitted.push('unevaluatedItems');covered=graph.scopeAs(scope.resource,scope.pointer+'/unevaluatedItems','schema');
+                omitted.push('unevaluatedItems');
             }
         }else if(compare(decimal(minimum!),decimal('0'))>0)
             limits.push(Object.freeze({field:'minItems',raw:'1'}),Object.freeze({field:'maxItems',raw:'0'}));
@@ -112,7 +111,7 @@ function constantContainsPlan(graph:ReferenceGraph,scope:GraphScope){
     }
     for(const field of ['minContains','maxContains'])if(Object.hasOwn(value,field))omitted.push(field);
     if(!omitted.length)return;
-    return Object.freeze({contains,constant,minimum,covered,limits:Object.freeze(limits),omitted:Object.freeze(omitted)});
+    return Object.freeze({limits:Object.freeze(limits),omitted:Object.freeze(omitted)});
 }
 
 const strongerBound=(raw:string,existing:string|undefined,upper:boolean)=>existing===undefined||
@@ -120,15 +119,12 @@ const strongerBound=(raw:string,existing:string|undefined,upper:boolean)=>existi
 
 export type MigrationConstantContainsOutput=Readonly<{
     fields:ReadonlyMap<string,MigrationOutputOccurrence>;omitted:ReadonlySet<string>;
-    conjunctions:readonly MigrationOutputOccurrence[];preserved:readonly GraphScope[];
-    replacement?:Readonly<{context:ReferenceGraph;application:GraphScope;scope:GraphScope;
-        proof:Readonly<{kind:'constant-contains';result:NonNullable<ReturnType<typeof constantContainsPlan>>}>}>;
-    unapplied:readonly Readonly<{scope:GraphScope;proof:Readonly<{kind:'constant-contains-items-covered';result:NonNullable<ReturnType<typeof constantContainsPlan>>}>}>[];
+    conjunctions:readonly MigrationOutputOccurrence[];
 }>;
 
 /** The original annotation-free truth certificate replaces only the contains
  * application. Coverage can make an actual unevaluated child unapplied; its
- * independent Schema interpretation remains a preserved output candidate. */
+ * independent Schema entries retain their original interpretation. */
 export function migrationConstantContainsOutput(graph:ReferenceGraph,scope:GraphScope,target:string):MigrationConstantContainsOutput|undefined {
     if(!modernFamily(scope.family)||target!=='2.0'&&target!=='3.0')return;
     const plan=constantContainsPlan(graph,scope);if(!plan)return;
@@ -138,12 +134,7 @@ export function migrationConstantContainsOutput(graph:ReferenceGraph,scope:Graph
         if(strongerBound(limit.raw,original?document.dataJson(scope.pointer+'/'+limit.field):undefined,limit.field==='maxItems'))
             fields.set(limit.field,migrationValueOccurrence(new RawJsonValue(limit.raw)));
     }
-    const preserved=Object.freeze([plan.contains,plan.covered].filter((scope):scope is GraphScope=>scope!==undefined));
-    return Object.freeze({fields,omitted:new Set(plan.omitted),conjunctions:Object.freeze([]),preserved,
-        ...(plan.contains?{replacement:Object.freeze({context:graph,application:scope,scope:plan.contains,
-            proof:Object.freeze({kind:'constant-contains' as const,result:plan})})}:{}),
-        unapplied:Object.freeze(plan.covered&&plan.contains?[Object.freeze({scope:plan.covered,
-            proof:Object.freeze({kind:'constant-contains-items-covered' as const,result:plan})})]:[])});
+    return Object.freeze({fields,omitted:new Set(plan.omitted),conjunctions:Object.freeze([])});
 }
 
 function arrayAlternativesPlan(graph:ReferenceGraph,scope:GraphScope){
@@ -166,9 +157,7 @@ function arrayAlternativesPlan(graph:ReferenceGraph,scope:GraphScope){
 
 export type MigrationArrayAlternativesOutput=Readonly<{
     fields:ReadonlyMap<string,MigrationOutputOccurrence>;omitted:ReadonlySet<string>;
-    conjunctions:readonly MigrationOutputOccurrence[];preserved:readonly GraphScope[];
-    replacement:Readonly<{context:ReferenceGraph;application:GraphScope;scope:GraphScope;
-        proof:Readonly<{kind:'array-upper-alternatives';result:NonNullable<ReturnType<typeof arrayAlternativesPlan>>}>}>;
+    conjunctions:readonly MigrationOutputOccurrence[];
 }>;
 
 export function migrationArrayAlternativesOutput(graph:ReferenceGraph,scope:GraphScope,target:string,
@@ -177,7 +166,5 @@ export function migrationArrayAlternativesOutput(graph:ReferenceGraph,scope:Grap
     const plan=arrayAlternativesPlan(graph,scope);if(!plan)return;
     const selected=plan.choices[plan.selected];
     return Object.freeze({fields:new Map(),omitted:new Set(['anyOf']),
-        conjunctions:Object.freeze([migrationReferenceOccurrence(schema(selected))]),preserved:plan.choices,
-        replacement:Object.freeze({context:graph,application:scope,scope:selected,
-            proof:Object.freeze({kind:'array-upper-alternatives' as const,result:plan})})});
+        conjunctions:Object.freeze([migrationReferenceOccurrence(schema(selected))])});
 }

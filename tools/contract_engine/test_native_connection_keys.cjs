@@ -21,6 +21,18 @@ function capture(format,named=false,external=false){
  return {root,snapshot:'native-keys',resources:[{id:root,text:encode(data),generation:1},...(external?[{id:model,text:encode(choice),generation:2}]:[])]};
 }
 function mappings(packet){return createGraph(packet).graph.entryReferences().filter(reference=>reference.connection==='discriminator');}
+function nativeTarget(graph,resource,pointer,kind){
+ const seen=new Set();
+ for(let count=0;count<128;count++){
+  const id=JSON.stringify([resource,pointer]);assert(!seen.has(id),'A native target must not acquire a forwarding cycle');seen.add(id);
+  const scope=graph.scopeAs(resource,pointer,kind);assert(scope&&graph.isEntryUse(scope));
+  const reference=graph.referenceAs(resource,pointer,'$ref',kind);
+  if(!reference)return scope;
+  assert.equal(reference.resolution,'resolved');assert.equal(reference.connection,undefined);
+  resource=reference.targetResource;pointer=reference.targetPointer;
+ }
+ assert.fail('A native target exceeds the captured reference bound');
+}
 async function outcomes(packet){
  const result=await evaluateSchemas({...packet,runtimeInstances:['{"kind":"chosen","n":9007199254740993.00}','{"kind":"$dynamicRef"}','{"kind":"unknown"}','{"kind":0}','{}','{"kind":"chosen","n":9007199254740992}'].map(text=>({subject:'response-body',location:'application/json',text,schema:{resource:packet.root,pointer:'/components/schemas/Parent'}}))});
  assert.equal(result.complete,true,JSON.stringify(result.findings));return result.runtimeEvaluations.map(value=>value.valid);
@@ -41,7 +53,14 @@ for(const format of ['json','yaml'])for(const named of [false,true])test(`${form
  assert.equal(review.complete,true,JSON.stringify(review.problems));
  const output={root:review.outputRoot,snapshot:'cold-native-keys',resources:review.outputs.map(resource=>({id:resource.id,text:resource.text,generation:0}))};
  assert.equal(analyse(output).status,'complete');assert.deepEqual(await outcomes(output),expected);
- for(const reference of mappings(output)){assert.equal(reference.resolution,'resolved');assert.equal(reference.dynamic,undefined);if(named)assert.equal(reference.value,'Choice');}
+ const graph=createGraph(output).graph,connections=mappings(output);assert.deepEqual(connections.map(reference=>reference.keyword).sort(),[...keys].sort());
+ for(const reference of connections){
+  assert.equal(reference.resolution,'resolved');assert.equal(reference.dynamic,undefined);
+  const target=nativeTarget(graph,reference.targetResource,reference.targetPointer,'schema');
+  const schema=graph.docs.get(target.resource).dataNode(target.pointer).value;
+  assert.equal(schema.type,'object');assert.deepEqual(schema.required,['kind']);assert.equal(schema.properties.kind.type,'string');
+  assert.equal(graph.docs.get(target.resource).dataJson(target.pointer+'/properties/n/enum/0'),'9007199254740993.00');
+ }
  assert.deepEqual(createGraph(output).docs.get(output.root).dataNode('/x-literal').value,document.dataNode('/x-literal').value);
  assert.deepEqual(input.resources.map(resource=>resource.text),frozen);
  // The same spelling in a real Schema Object retains dynamic candidates.
@@ -97,7 +116,12 @@ for(const format of ['json','yaml'])test(`${format} URI security key normalizati
  const requirement=graph.docs.get(output.root).dataNode('/security/0').value;
  assert.deepEqual(Object.values(requirement),[['role-0'],['role-1'],['role-2']]);assert.equal(new Set(Object.keys(requirement)).size,3);
  const references=graph.entryReferences().filter(reference=>reference.connection==='security');assert.equal(references.length,3);
- for(const reference of references){assert.equal(reference.resolution,'resolved');assert.equal(reference.dynamic,undefined);assert.equal(reference.targetPointer,'');assert.equal(reference.targetResource,references[0].targetResource);}
+ for(const reference of references){
+  assert.equal(reference.resolution,'resolved');assert.equal(reference.dynamic,undefined);
+  assert.equal(reference.targetResource,references[0].targetResource);assert.equal(reference.targetPointer,references[0].targetPointer);
+  const target=nativeTarget(graph,reference.targetResource,reference.targetPointer,'security');
+  assert.deepEqual({...graph.docs.get(target.resource).dataNode(target.pointer).value},{type:'apiKey',in:'header',name:'X-Key'});
+ }
  const view=inspect({...output,resource:output.root,pointer:'/security/0'});assert.equal(view.references.length,3);
  assert.deepEqual(input.resources.map(resource=>resource.text),original);
 });

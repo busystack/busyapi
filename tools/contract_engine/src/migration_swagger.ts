@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {componentNamePolicy,permitsMemberName} from './member_names';
-import type {ReferenceGraph,GraphScope} from './reference_graph';
+import {documentUriBase,resolveUri,type ReferenceGraph,type GraphScope} from './reference_graph';
 import {escape,SourceError} from './document';
 import type {SourceLocation} from './source_plan';
 import {documentUriValidity} from './document_uris';
@@ -11,6 +11,7 @@ import {planSwaggerMedia,type MigrationSwaggerMedia,type MigrationSwaggerMediaUs
 import {modernFamily} from './specification';
 import {migrationOperationUses} from './migration_operation_contexts';
 import type {MigrationFieldPlan} from './migration_emission';
+import type {MigrationTermsOutput} from './migration_terms';
 
 const schemaFields=['type','format','items','default','maximum','exclusiveMaximum','minimum','exclusiveMinimum','maxLength','minLength','pattern','maxItems','minItems','uniqueItems','enum','multipleOf'];
 type Serialization=Readonly<{style:string;explode:boolean}>;
@@ -38,6 +39,7 @@ export type MigrationSwaggerUpgradePlan=Readonly<{
     parameterArrays:readonly Readonly<{context:ReferenceGraph;scope:GraphScope;members:readonly Readonly<ParameterOccurrence>[]}>[];
     parameterMaps:readonly Readonly<{context:ReferenceGraph;scope:GraphScope;members:readonly Readonly<{name:string;parameter:Readonly<ParameterOccurrence>}>[]}>[];
     media:MigrationSwaggerMedia;
+    terms:readonly MigrationTermsOutput[];
 }>;
 const at=(scope:SourceLocation,name:string):SourceLocation=>Object.freeze({resource:scope.resource,pointer:scope.pointer+'/'+escape(name)});
 const capturedParameter=(parameter:ParameterOccurrence):Readonly<ParameterOccurrence>=>Object.freeze({...parameter,
@@ -71,6 +73,9 @@ export function planSwaggerUpgrade(graph:ReferenceGraph,issue:MigrationIssue,con
         }
         return Object.freeze({style:format==='ssv'?'spaceDelimited':format==='pipes'?'pipeDelimited':['query','formData'].includes(value.in)?'form':'simple',explode:format==='multi'});
     };
+    // Carry the accepted document-URI meaning to modern targets; 3.0 keeps
+    // the reviewed value in its separate Server-relative URL interpretation.
+    const terms:MigrationTermsOutput[]=[];
     for(const {graph:context,scope}of scopes)if(scope.kind==='info'){
         const value=context.docs.get(scope.resource)!.dataNode(scope.pointer)?.value?.termsOfService;
         if(typeof value!=='string')continue;
@@ -78,7 +83,8 @@ export function planSwaggerUpgrade(graph:ReferenceGraph,issue:MigrationIssue,con
         if(validity!=='valid')issue(location,'migration.info.terms-uri',validity==='unsupported'
             ?'The Terms of Service text uses URI syntax that cannot be evaluated; migration cannot establish a target URL'
             :'Swagger Terms of Service text is not a URI reference; provide an intentional target URL before migration',validity==='unsupported'?'implementation':'target-representation');
-        else issue(location,'migration.info.terms-uri-activation','Swagger Terms of Service is text; confirm that this exact value is intended to become a URL','decision',['interpret-terms-as-uri']);
+        else if(issue(location,'migration.info.terms-uri-activation','Swagger Terms of Service is text; confirm that this exact value is intended to become a URL','decision',['interpret-terms-as-uri'])&&modernFamily(targetFamily))
+            terms.push(Object.freeze({context,scope,source:location,uri:resolveUri(value,documentUriBase(context,scope)).href}));
     }
     const models:MigrationSwaggerUpgradePlan['models'][number][]=[],roots:MigrationSwaggerUpgradePlan['roots'][number][]=[];
     for(const [resource,specification]of graph.specifications)if(specification.family==='2.0'){
@@ -178,6 +184,6 @@ export function planSwaggerUpgrade(graph:ReferenceGraph,issue:MigrationIssue,con
         const servers=declared.children.has('schemes')?Object.freeze(swaggerServers(context,use.source.resource,use.source.pointer,()=>({resource:context.root,pointer:'',generation:0,range:[0,0]})).map(({url})=>Object.freeze({url}))):undefined;
         operations.push(Object.freeze({context,use,body:body?capturedParameter(body):undefined,forms,consumes,produces,servers,formContent:Object.freeze(formContent)}));
     }
-    return Object.freeze({contexts:Object.freeze([...contexts]),models:Object.freeze(models),flat:Object.freeze(flat),operations:Object.freeze(operations),roots:Object.freeze(roots),
+    return Object.freeze({contexts:Object.freeze([...contexts]),models:Object.freeze(models),flat:Object.freeze(flat),operations:Object.freeze(operations),roots:Object.freeze(roots),terms:Object.freeze(terms),
         security:Object.freeze(security),parameterArrays:Object.freeze(parameterArrays),parameterMaps:Object.freeze(parameterMaps),media:planSwaggerMedia(contexts,operations,issue)});
 }

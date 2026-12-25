@@ -104,7 +104,7 @@ export function compileMigrationGuardOutput(context:ReferenceGraph,projection:Gu
 
 export type MigrationDependenciesOutput=Readonly<{
     fields:ReadonlyMap<string,MigrationOutputOccurrence>;names:ReadonlyMap<string,string>;omitted:ReadonlySet<string>;
-    conjunctions:readonly MigrationOutputOccurrence[];preserved:readonly GraphScope[];
+    conjunctions:readonly MigrationOutputOccurrence[];
 }>;
 
 /** Original presence and guard certificates select final conjunction members.
@@ -119,16 +119,15 @@ export function compileMigrationDependenciesOutput(context:ReferenceGraph,scope:
     if(target!=='2.0'&&target!=='3.0')return;
     const document=context.docs.get(scope.resource)!,value=document.dataNode(scope.pointer)?.value;
     if(!value||typeof value!=='object'||Array.isArray(value)||context.referenceObject(value,scope))return;
-    const omitted=new Set<string>(),conjunctions:MigrationOutputOccurrence[]=[],preserved=new Set<GraphScope>();
+    const omitted=new Set<string>(),conjunctions:MigrationOutputOccurrence[]=[];
     const fields=new Map<string,MigrationOutputOccurrence>(),names=new Map<string,string>(),requirements=callbacks.requirements;
     const captured=(pointer:string)=>capturedMigrationOccurrence(document,pointer,{context,scope});
     const dependentRequired=callbacks.selected?.('dependentRequired')!==false?document.dataNode(scope.pointer+'/dependentRequired'):undefined;
     const dependentSchemas=callbacks.selected?.('dependentSchemas')!==false?document.dataNode(scope.pointer+'/dependentSchemas'):undefined;
     if(!dependentRequired&&!dependentSchemas)return;
-    const candidate=(pointer:string)=>{const schema=context.scopeAs(scope.resource,pointer,'schema');if(schema)preserved.add(schema);};
-    const result=():MigrationDependenciesOutput=>Object.freeze({fields,names,omitted,conjunctions:Object.freeze(conjunctions),preserved:Object.freeze([...preserved])});
+    const result=():MigrationDependenciesOutput=>Object.freeze({fields,names,omitted,conjunctions:Object.freeze(conjunctions)});
     if(dependentRequired){
-        omitted.add('dependentRequired');candidate(scope.pointer+'/dependentRequired');
+        omitted.add('dependentRequired');
         if(dependentRequired.kind!=='object'){
             issue({...scope,pointer:scope.pointer+'/dependentRequired'},'migration.schema.dependent-required','Expected a captured dependentRequired map before conversion','source-incomplete');return result();
         }
@@ -158,7 +157,7 @@ export function compileMigrationDependenciesOutput(context:ReferenceGraph,scope:
         }
     }
     if(dependentSchemas){
-        omitted.add('dependentSchemas');candidate(scope.pointer+'/dependentSchemas');
+        omitted.add('dependentSchemas');
         if(dependentSchemas.kind!=='object'){
             issue({...scope,pointer:scope.pointer+'/dependentSchemas'},'migration.schema.dependent-schemas','Expected a captured dependentSchemas map before conversion','source-incomplete');return result();
         }
@@ -166,7 +165,7 @@ export function compileMigrationDependenciesOutput(context:ReferenceGraph,scope:
         for(const trigger of dependentSchemas.children.keys()){
             const pointer=scope.pointer+'/dependentSchemas/'+escape(trigger),schema=context.scopeAs(scope.resource,pointer,'schema');
             if(!schema){issue({...scope,pointer},'migration.schema.dependent-schemas','A dependent schema has no captured original interpretation','source-incomplete');return result();}
-            if(requirements.absent(scope,trigger)){preserved.add(schema);continue;}
+            if(requirements.absent(scope,trigger))continue;
             if(target!=='2.0'){
                 conjunctions.push(mapping([['anyOf',array([
                     mapping([['not',mapping([['type',literalValue('object')],['required',literalValue([trigger])]])]]),
@@ -175,11 +174,11 @@ export function compileMigrationDependenciesOutput(context:ReferenceGraph,scope:
             }
             if(requirements.forbidden(scope,trigger)){
                 conjunctions.push(mapping([['properties',mapping([[trigger,migrationGuardLiteral(restrictedBooleanSchema(false,target),target)]])]]));
-                preserved.add(schema);continue;
+                continue;
             }
             const proof=proofs!,existing=constantSchemaAssertion(context,schema),constant=existing??(proof.validationConstant(schema)===false?false:
                 proof.annotationsCoveredByProperties(schema,new Set(Object.keys(value.properties??{})))&&proof.implies(scope,schema)?true:undefined);
-            if(constant===true){preserved.add(schema);continue;}
+            if(constant===true)continue;
             if(constant===false){conjunctions.push(mapping([['properties',mapping([[trigger,callbacks.schema(context,schema)]])]]));continue;}
             const direct=proof.neutralWithoutProperty(schema,trigger)||requirements.requires(scope,trigger)&&
                 (requirements.objectOnly(scope)||proof.neutralOutside(schema,new Set(['object'])));
@@ -191,7 +190,7 @@ export function compileMigrationDependenciesOutput(context:ReferenceGraph,scope:
                     'The captured property-presence proof exhausted its budget before establishing a faithful Swagger 2.0 mapping':
                     'The captured presence, native-domain, guarded-composition and finite-language proofs did not establish a faithful Swagger assertion and annotation mapping for this dependency','implementation');return result();
             }
-            if(projection){conjunctions.push(callbacks.project(context,projection));preserved.add(schema);}
+            if(projection)conjunctions.push(callbacks.project(context,projection));
             else conjunctions.push(callbacks.schema(context,schema));
         }
     }

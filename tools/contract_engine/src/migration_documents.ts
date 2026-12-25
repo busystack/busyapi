@@ -1,7 +1,7 @@
 import {createGraph,type Resource} from './engine';
 import type {MigrationIssue} from './migration_schema';
 import {sourceValueIdentity,type SourceLocation} from './source_plan';
-import {supportedSchemaDialect,schemaResourceContextIdentity,sameSchemaDialect,type ReferenceGraph,type GraphScope,type GraphReference} from './reference_graph';
+import {supportedSchemaDialect,schemaResourceContextIdentity,type ReferenceGraph,type GraphScope,type GraphReference} from './reference_graph';
 import {escape,segments,SourceError} from './document';
 import {modernFamily} from './specification';
 import {projectSchemaReference} from './schema_reference_projection';
@@ -242,35 +242,34 @@ export type MigrationInactiveContent=Readonly<{
     proof:MigrationContentOutput['unapplied'][number]['proof']|MigrationBinaryOutput['unapplied'][number]['proof'];
 }>;
 
-/** Native target validity alone cannot establish that an implicit name still
- * selects the original definition. Prove its relocated physical owner for
- * every source entry, including names that intentionally vary by entry. Before
- * a family conversion/omission, ownership separation also proves static edges. */
-export function proveMigrationConnections(source:ReferenceGraph,target:ReferenceGraph,mapped:(location:SourceLocation,scope:GraphScope|undefined)=>readonly SourceLocation[],issue:MigrationIssue,includeStatic=false,conversion?:Readonly<{family:string;kind:(reference:GraphReference)=>string;ignoredBodies?:readonly MigrationOperationBodyOutput['proof'][];inactiveEncodings?:readonly NonNullable<MigrationEncodingOutput['inactiveResponse']>[];substitutions?:readonly MigrationConnectionSubstitution[];inactiveContent?:readonly MigrationInactiveContent[];conditionalComplements?:readonly MigrationConditionalComplementLocation[];unreachableTuples?:readonly MigrationUnreachableTuple[];schemaReferenceBindings?:(reference:GraphReference)=>readonly MigrationSchemaReferenceBinding[]} >):void {
+/** Native target validity alone cannot establish that a reference or implicit
+ * name still selects the original definition. Check its actual final occurrence
+ * for every source entry, including names that intentionally vary by entry. */
+export function proveMigrationConnections(source:ReferenceGraph,target:ReferenceGraph,mapped:(location:SourceLocation,scope:GraphScope|undefined)=>readonly SourceLocation[],issue:MigrationIssue,conversion:Readonly<{family:string;kind:(reference:GraphReference)=>string;ignoredBodies:readonly MigrationOperationBodyOutput['proof'][];inactiveEncodings:readonly NonNullable<MigrationEncodingOutput['inactiveResponse']>[];substitutions:readonly MigrationConnectionSubstitution[];inactiveContent:readonly MigrationInactiveContent[];conditionalComplements:readonly MigrationConditionalComplementLocation[];unreachableTuples:readonly MigrationUnreachableTuple[];schemaReferenceBindings:(reference:GraphReference)=>readonly MigrationSchemaReferenceBinding[]} >):void {
     let work=0;
     const inspect=()=>{if(++work>2000000)throw new SourceError('limit.migration.owners','Connection ownership proof exceeds 2000000 captured states');};
     const identity=(field:SourceLocation,kind:string,connection:string|undefined)=>JSON.stringify([
         field.resource,field.pointer,kind,connection==='operationId'||connection==='operationRef'?'operation':connection??'',
     ]);
-    const connections=new Map(target.entryReferences().filter(reference=>reference.connection||(includeStatic||reference.kind==='schema')&&['$ref','$dynamicRef'].includes(reference.keyword)).map(reference=>[
+    const connections=new Map(target.entryReferences().filter(reference=>reference.connection||['$ref','$dynamicRef'].includes(reference.keyword)).map(reference=>[
         identity({...reference,pointer:reference.pointer+'/'+escape(reference.keyword)},reference.kind,reference.connection),reference]));
     const mappedSchemas=(location:SourceLocation)=>mapped(location,source.scopeAs(location.resource,location.pointer,'schema')).filter(location=>{
         const scope=target.scopeAs(location.resource,location.pointer,'schema');return scope!==undefined&&target.isEntryUse(scope);
     });
     const ignoredScopes=new Set<GraphScope>();
-    for(const proof of conversion?.ignoredBodies??[])if(proof.context===source&&proof.operation.family==='3.0'&&
+    for(const proof of conversion.ignoredBodies)if(proof.context===source&&proof.operation.family==='3.0'&&
         proof.applicability.length&&proof.applicability.every(active=>!active)){
         const body=source.scopeAs(proof.operation.resource,proof.operation.pointer+'/requestBody','request-body');
         if(body)for(const scope of source.containedScopes(body)){inspect();ignoredScopes.add(scope);}
     }
-    for(const proof of conversion?.inactiveEncodings??[])if(proof.context===source&&conversion?.family==='3.2'&&
+    for(const proof of conversion.inactiveEncodings)if(proof.context===source&&conversion.family==='3.2'&&
         ['3.0','3.1'].includes(proof.occurrence.use.family)&&proof.occurrence.context.kind==='response'&&
         proof.encoding.resource===proof.occurrence.definition.resource&&proof.encoding.pointer===proof.occurrence.definition.pointer+'/encoding')
         for(const scope of source.containedScopes(proof.encoding)){inspect();ignoredScopes.add(scope);}
     const inactiveContent=new Set<GraphScope>();
-    for(const fact of conversion?.inactiveContent??[]){
+    for(const fact of conversion.inactiveContent){
         inspect();const {application,scope,proof}=fact;
-        if(fact.context!==source||!['2.0','3.0'].includes(conversion!.family)||
+        if(fact.context!==source||!['2.0','3.0'].includes(conversion.family)||
             application.kind!=='schema'||source.scopeAs(application.resource,application.pointer,'schema')!==application||
             scope.resource!==application.resource||scope.pointer!==application.pointer+'/contentSchema'||
             source.scopeAs(scope.resource,scope.pointer,'schema')!==scope)continue;
@@ -280,7 +279,7 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
         if(unapplied)for(const child of source.containedScopes(scope)){inspect();if(child.kind==='schema')inactiveContent.add(child);}
     }
     const substitutions=new Map<GraphReference,MigrationConnectionSubstitution[]>();
-    for(const substitution of conversion?.substitutions??[]){
+    for(const substitution of conversion.substitutions){
         inspect();if(substitution.context!==source)continue;
         const values=substitutions.get(substitution.reference)??[];values.push(substitution);substitutions.set(substitution.reference,values);
     }
@@ -313,7 +312,7 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
             if(!substitution.outputs.length||new Set(substitution.outputs.map(at=>JSON.stringify([at.resource,at.pointer]))).size!==substitution.outputs.length)return false;
             if(substitution.kind==='server-route-application'){
                 const {application}=substitution,{scope,chain,routes}=application,index=chain.indexOf(owner);
-                if(conversion!.family!=='2.0'||reference.kind!=='path-item'||application.context!==source||
+                if(conversion.family!=='2.0'||reference.kind!=='path-item'||application.context!==source||
                     scope.resource!==source.root||scope.kind!=='path-item'||!scope.pointer.startsWith('/paths/')||
                     source.scopeAs(scope.resource,scope.pointer,'path-item')!==scope||!source.isEntryUse(scope)||
                     chain[0]!==scope||index<0||chain[index+1]!==captured||!capturedChain(chain,'path-item')||!routes.length||
@@ -333,7 +332,7 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
             }
             if(substitution.kind==='example-literal'){
                 const {chain,proof}=substitution,index=chain.indexOf(owner);
-                if(conversion!.family!=='2.0'||reference.kind!=='example'||index<0||chain[index+1]!==captured||
+                if(conversion.family!=='2.0'||reference.kind!=='example'||index<0||chain[index+1]!==captured||
                     !proof.examples.includes(chain)||!source.isEntryUse(chain[0])||!capturedChain(chain,'example'))return false;
                 // The coordinator has checked this producer's literal bytes.
                 // Bind the consumed Example edge to that actual native field;
@@ -350,7 +349,7 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
             if(substitution.kind==='named-multipart-application'){
                 const {effect}=substitution,proof=effect.named,certificate=proof?.certificate,occurrence=effect.occurrence;
                 if(!proof||!certificate||!proof.equivalent||!occurrence||effect.context!==source||reference.kind!=='schema'||!captured||
-                    !['3.0','3.1'].includes(conversion!.family)||proof.qualifiedTarget!==conversion!.family||
+                    !['3.0','3.1'].includes(conversion.family)||proof.qualifiedTarget!==conversion.family||
                     effect.scope!==occurrence.definition||effect.scope.family!=='3.2'||
                     source.scopeAs(effect.scope.resource,effect.scope.pointer,'media')!==effect.scope||
                     occurrence.entry!==source.root||source.scopeAs(occurrence.use.resource,occurrence.use.pointer,'media')!==occurrence.use||
@@ -392,7 +391,7 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
                 // This record binds the existing array-to-named certificate
                 // to its emitted Media Schema. Final positional/Named proofs
                 // still establish the complete language and wire mapping.
-                return media?.family===conversion!.family&&output?.family===conversion!.family&&
+                return media?.family===conversion.family&&output?.family===conversion.family&&
                     target.isEntryUse(media)&&target.isEntryUse(output);
             }
             const native=substitution.kind==='native-declaration'?substitution.replacement:undefined;
@@ -400,7 +399,7 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
                 substitution.kind==='security-definition'||substitution.kind==='security-flow'?'security':substitution.kind==='media-envelope'||substitution.kind==='media-declaration'?'media':'parameter';
             if((native?![native.application.kind,'media'].includes(reference.kind):substitution.kind==='parameter-application'?!['schema','media'].includes(reference.kind):reference.kind!==kind)||!substitution.outputs.every(at=>{
                 inspect();const scope=target.scopeAs(at.resource,at.pointer,kind);
-                return scope!==undefined&&target.isEntryUse(scope)&&scope.family===conversion!.family;
+                return scope!==undefined&&target.isEntryUse(scope)&&scope.family===conversion.family;
             }))return false;
             if(substitution.kind==='security-definition'){
                 if(substitution.target!==captured)return false;
@@ -409,7 +408,7 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
             }
             if(substitution.kind==='security-flow'){
                 const definition=substitution.definition,edge=definition.inlinedReferences.find(edge=>edge.reference===reference);
-                return conversion!.family==='2.0'&&definition.context===source&&edge?.context===source&&
+                return conversion.family==='2.0'&&definition.context===source&&edge?.context===source&&
                     edge.application===definition.sourceScope&&edge.scope===owner&&edge.target===captured&&
                     source.isEntryUse(definition.sourceScope)&&edge.chain[0]===definition.sourceScope&&
                     edge.chain.at(-1)===definition.definitionScope&&capturedChain(edge.chain,'security');
@@ -426,7 +425,7 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
             }
             if(substitution.kind==='native-declaration'){
                 const {replacement,occurrence}=substitution,{application,scope,proof}=replacement,chain=proof.chain;
-                if(conversion!.family!=='2.0'||replacement.context!==source||
+                if(conversion.family!=='2.0'||replacement.context!==source||
                     !(proof.kind==='flat-native-declaration'?['header','parameter'].includes(application.kind):
                         application.kind===(proof.kind==='native-response'?'response':'request-body'))||
                     source.scopeAs(application.resource,application.pointer,application.kind)!==application||!source.isEntryUse(application)||
@@ -467,10 +466,10 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
         });
     };
     const replacedConditional=(reference:GraphReference,captured:GraphScope|undefined,targets:readonly SourceLocation[]):boolean=>{
-        if(conversion?.family!=='2.0'||reference.kind!=='schema'||reference.keyword!=='$ref'||reference.connection||!captured||!targets.length||
+        if(conversion.family!=='2.0'||reference.kind!=='schema'||reference.keyword!=='$ref'||reference.connection||!captured||!targets.length||
             source.referenceAs(reference.resource,reference.pointer,'$ref','schema')!==reference)return false;
         const owner=source.referenceOwner(reference);
-        return (conversion.conditionalComplements??[]).some(({proof,output,complement})=>{
+        return conversion.conditionalComplements.some(({proof,output,complement})=>{
             inspect();const {application,plan,predicateScopes}=proof;
             if(proof.context!==source||!owner||application.kind!=='schema'||
                 source.scopeAs(application.resource,application.pointer,'schema')!==application||!source.isEntryUse(application)||
@@ -496,10 +495,10 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
         });
     };
     const unreachableTuple=(reference:GraphReference,targets:readonly SourceLocation[]):boolean=>{
-        if(conversion?.family!=='2.0'||reference.kind!=='schema'||reference.keyword!=='$ref'||reference.connection||!targets.length||
+        if(conversion.family!=='2.0'||reference.kind!=='schema'||reference.keyword!=='$ref'||reference.connection||!targets.length||
             source.referenceAs(reference.resource,reference.pointer,'$ref','schema')!==reference)return false;
         const owner=source.referenceOwner(reference);
-        return (conversion.unreachableTuples??[]).some(({fact,output})=>{
+        return conversion.unreachableTuples.some(({fact,output})=>{
             inspect();const scope=fact.scope;
             if(fact.context!==source||fact.target!=='2.0'||fact.provedMaximum!==0||!fact.uniform||fact.uniform.selected||
                 source.scopeAs(scope.resource,scope.pointer,'schema')!==scope||!source.isEntryUse(scope)||
@@ -516,30 +515,23 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
     };
     for(const reference of source.entryReferences()){
         inspect();
-        if((!reference.connection&&reference.keyword!=='$dynamicRef'&&!(includeStatic&&reference.keyword==='$ref'))||reference.resolution!=='resolved')continue;
+        if((!reference.connection&&!['$ref','$dynamicRef'].includes(reference.keyword))||reference.resolution!=='resolved')continue;
         const field={resource:reference.resource,pointer:reference.pointer+'/'+escape(reference.keyword)};
-        const targetKind=conversion?.kind(reference)??reference.kind;
+        const targetKind=conversion.kind(reference);
         const connectionAt=(field:SourceLocation)=>connections.get(identity(field,targetKind,reference.connection));
         const captured=source.scopeAs(reference.targetResource!,reference.targetPointer!,reference.kind);
         const canonical=(at:SourceLocation)=>reference.connection==='security'?securityConnectionTarget(target,at,inspect):at;
-        const original=reference.connection==='security'&&captured?securityConnectionTarget(source,captured,inspect):captured;
-        const expected=original&&source.scopeAs(original.resource,original.pointer,reference.kind);
         const originalFields=mapped(field,source.referenceOwner(reference)),fields=originalFields.filter(field=>connectionAt(field)!==undefined),targets=mapped({resource:reference.targetResource!,pointer:reference.targetPointer!},captured)
             .map(canonical)
             .filter(location=>{
-                if(!includeStatic)return true;
                 const scope=target.scopeAs(location.resource,location.pointer,targetKind);
-                // Ownership preparation preserves the exact interpretation. A
-                // completed family compiler instead proves the same captured
-                // target's explicit final occurrence in its declared family.
-                return scope!==undefined&&target.isEntryUse(scope)&&(conversion!==undefined?scope.family===conversion.family:
-                    scope.family===expected?.family&&sameSchemaDialect(scope.dialect,expected?.dialect));
+                return scope!==undefined&&target.isEntryUse(scope)&&scope.family===conversion.family;
             });
         // The accepted omission retires only this original native application.
         // An independently delivered field still proves its actual endpoint.
         if(!fields.length&&ignoredScopes.has(source.referenceOwner(reference)!))continue;
         const owner=source.referenceOwner(reference);
-        if(!fields.length&&conversion?.family==='2.0'&&reference.keyword==='$ref'&&!reference.connection&&
+        if(!fields.length&&conversion.family==='2.0'&&reference.keyword==='$ref'&&!reference.connection&&
             reference.kind==='header'&&owner?.kind==='header'&&inactiveMigrationHeader(source,owner))continue;
         if(reference.keyword==='$ref'&&!reference.connection&&inactiveContent.has(source.referenceOwner(reference)!)&&
             !originalFields.some(at=>target.docs.get(at.resource)?.dataNode(at.pointer)))continue;
@@ -547,7 +539,7 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
         if(!originalFields.some(at=>target.docs.get(at.resource)?.dataNode(at.pointer))&&replacedConditional(reference,captured,targets))continue;
         if(!originalFields.some(at=>target.docs.get(at.resource)?.dataNode(at.pointer))&&unreachableTuple(reference,targets))continue;
         const intended=reference.kind==='schema'&&reference.keyword==='$ref'&&!reference.connection?
-            conversion?.schemaReferenceBindings?.(reference)??[]:[];
+            conversion.schemaReferenceBindings(reference):[];
         if(!fields.length||fields.some(field=>{
             const connection=connectionAt(field);
             if(!connection||connection.resolution!=='resolved')return true;
@@ -557,7 +549,7 @@ export function proveMigrationConnections(source:ReferenceGraph,target:Reference
             // a different field's partial program is not an alternative.
             if(qualified.length){
                 const scope=target.scopeAs(actual.resource,actual.pointer,'schema');
-                return !scope||!target.isEntryUse(scope)||scope.family!==conversion!.family||
+                return !scope||!target.isEntryUse(scope)||scope.family!==conversion.family||
                     qualified.some(binding=>binding.target.resource!==actual.resource||binding.target.pointer!==actual.pointer);
             }
             return !targets.some(target=>target.resource===actual.resource&&target.pointer===actual.pointer);
