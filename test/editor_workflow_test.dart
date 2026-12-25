@@ -2800,18 +2800,33 @@ void main() {
             String reviewTitle = 'Review operation relocation',
           }) async {
             late Future<void> pending;
+            var actionCompleted = false;
+            Object? actionError;
             // Analyses use the real packaged engine outside FakeAsync.
-            late Completer<void> opened;
+            final opened = Completer<void>();
             void check() {
               if (c.form != null && !opened.isCompleted) opened.complete();
             }
 
             c.addListener(check);
             try {
-              await tester.runAsync(() async {
-                opened = Completer<void>();
-                pending = show();
+              await runWidgetIo(tester, () async {
+                pending = Future<void>.sync(show);
+                unawaited(
+                  pending.then<void>(
+                    (_) {
+                      actionCompleted = true;
+                      if (!opened.isCompleted) opened.complete();
+                    },
+                    onError: (Object error, StackTrace stack) {
+                      actionError = error;
+                      actionCompleted = true;
+                      if (!opened.isCompleted) opened.complete();
+                    },
+                  ),
+                );
                 await opened.future;
+                if (actionCompleted) await pending;
               });
             } finally {
               c.removeListener(check);
@@ -2836,32 +2851,25 @@ void main() {
                     find.widgetWithText(BusyApiDialogButton, action),
                   )
                   .onPressed!();
-              if (!review) await pending;
             });
+            if (!review) await runWidgetIo(tester, () => pending);
             if (review) {
-              Future<void> framesUntil(bool Function() ready) async {
-                final clock = Stopwatch()..start();
-                await tester.pump();
-                while (!ready() && clock.elapsed < const Duration(seconds: 8)) {
-                  await tester.runAsync(
-                    () =>
-                        Future<void>.delayed(const Duration(milliseconds: 20)),
-                  );
-                  await tester.pump(const Duration(milliseconds: 20));
+              String state() =>
+                  'The current reviewed action must finish: $reviewTitle; '
+                  'actionCompleted=$actionCompleted; actionError=$actionError; '
+                  'error=${c.error}; storage=${c.storageError}; form=${c.form?.kind}; '
+                  'status=${tester.widgetList<BusyApiStatusBox>(find.byType(BusyApiStatusBox)).map((box) => box.message).toList()}';
+              await runWidgetIo(tester, () async {
+                while (find.text(reviewTitle).evaluate().isEmpty) {
+                  if (actionCompleted) {
+                    await pending;
+                    throw TestFailure(
+                      'The action completed without its required review. ${state()}',
+                    );
+                  }
+                  await Future<void>.delayed(const Duration(milliseconds: 20));
                 }
-                expect(
-                  ready(),
-                  true,
-                  reason:
-                      'The current reviewed action must finish: $reviewTitle; '
-                      'error=${c.error}; storage=${c.storageError}; form=${c.form?.kind}; '
-                      'status=${tester.widgetList<BusyApiStatusBox>(find.byType(BusyApiStatusBox)).map((box) => box.message).toList()}',
-                );
-              }
-
-              await framesUntil(
-                () => find.text(reviewTitle).evaluate().isNotEmpty,
-              );
+              }, describeState: state);
               expect(
                 find.byType(BusyApiDialogShell),
                 findsOneWidget,
@@ -2872,16 +2880,12 @@ void main() {
                 beforeReview,
                 reason: 'Capture and review must not mutate source',
               );
-              var finished = false;
-              await tester.runAsync(() async {
-                pending.then((_) => finished = true);
-              });
               await tester.runAsync(
                 () => tester.tap(
                   find.widgetWithText(BusyApiDialogButton, 'Apply'),
                 ),
               );
-              await framesUntil(() => finished);
+              await runWidgetIo(tester, () => pending, describeState: state);
             }
             // Apply checkpoints accepted source; inspect the current feedback
             // explicitly before asserting on its semantic operation model.

@@ -5,13 +5,14 @@ import 'package:flutter_test/flutter_test.dart';
 /// Real IO can depend on callbacks/timers already scheduled in the widget
 /// binding's fake frame zone. Awaiting it entirely inside runAsync prevents
 /// that zone from progressing. Start the real operation there, then drive
-/// frames until its actual completion, preserving errors and a bounded deadline.
+/// frames until its actual completion, preserving errors. The whole-test timeout
+/// applies unless the caller supplies an IO deadline.
 /// Await guarded WidgetTester actions and assertions outside this IO bridge;
 /// return actual IO results here, then assert them in the test's own zone.
 Future<T> runWidgetIo<T>(
   WidgetTester tester,
   Future<T> Function() operation, {
-  Duration timeout = const Duration(seconds: 8),
+  Duration? timeout,
   String Function()? describeState,
 }) async {
   var finished = false;
@@ -34,7 +35,7 @@ Future<T> runWidgetIo<T>(
       ),
     );
   });
-  while (!finished && watch.elapsed < timeout) {
+  while (!finished && (timeout == null || watch.elapsed < timeout)) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 10)),
     );

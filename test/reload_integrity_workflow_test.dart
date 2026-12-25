@@ -394,13 +394,22 @@ void main() {
             await tester.pumpAndSettle();
             final row = find.widgetWithText(BusyApiActionRow, '200');
             await waitFor(
-              () => row.evaluate().any(
-                (element) => (element.widget as BusyApiActionRow).onTap != null,
-              ),
+              () =>
+                  (c.projection?['operations'] as List? ?? const [])
+                      .cast<Map<String, dynamic>>()
+                      .any(
+                        (operation) =>
+                            c.isSelected(operation) && c.scopeSafe(operation),
+                      ) &&
+                  row.evaluate().any(
+                    (element) =>
+                        (element.widget as BusyApiActionRow).onTap != null,
+                  ),
             );
+            expect(c.release.isCompleted, false);
             await tester.runAsync(() => tester.ensureVisible(row));
             await tester.runAsync(() => tester.tap(row));
-            await waitFor(() => c.form != null);
+            await waitFor(() => c.form?.kind == 'response');
             await tester.pumpAndSettle();
             await tester.runAsync(
               () => tester.enterText(

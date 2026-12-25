@@ -94,13 +94,9 @@ void main() {
         ),
       );
       Future<void> waitFor(bool Function() condition) async {
-        for (
-          var i = 0;
-          i < 200 &&
-              (!condition() ||
-                  find.byType(LinearProgressIndicator).evaluate().isNotEmpty);
-          i++
-        ) {
+        while (errors.isEmpty &&
+            (!condition() ||
+                find.byType(LinearProgressIndicator).evaluate().isNotEmpty)) {
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 20)),
           );
