@@ -391,6 +391,25 @@ x-payload: {\u0024ref: literal payload}\r
         'resourceMappings': {'https://example.test/a': 'a.json'},
       }),
     );
+    final aliasText = jsonEncode({
+      'version': 1,
+      'roots': [
+        {'name': 'Main', 'path': 'openapi.json'},
+      ],
+      'resourceMappings': {
+        'https://example.test/a': './a.json',
+        'https://example.test/b': 'nested/../a.json',
+      },
+    });
+    // The reader normalizes paths; only acquisition can determine whether
+    // distinct keys are retrieval aliases of actual declared identities.
+    await validate(aliasText);
+    final root = File('${dir.path}/openapi.json'),
+        fragment = File('${dir.path}/a.json'),
+        manifest = File('${dir.path}/busyapi.yaml');
+    expect(await root.exists(), false);
+    expect(await fragment.exists(), false);
+    expect(await manifest.exists(), false);
     for (final value in [
       {
         'version': 1,
@@ -398,14 +417,6 @@ x-payload: {\u0024ref: literal payload}\r
         'resourceMappings': {
           'https://EXAMPLE.test:443/a': 'a.json',
           'https://example.test/a': 'different.json',
-        },
-      },
-      {
-        'version': 1,
-        'roots': [],
-        'resourceMappings': {
-          'https://example.test/a': './a.json',
-          'https://example.test/b': 'nested/../a.json',
         },
       },
       {
@@ -430,6 +441,28 @@ x-payload: {\u0024ref: literal payload}\r
       validate('version: 1\nresourceMappings: [\n'),
       throwsA(isA<CoreFailure>()),
     );
+    const rootText =
+        r'{"openapi":"3.2.1","info":{"title":"Alias admission","version":"1"},"paths":{},"components":{"schemas":{"Use":{"$ref":"https://example.test/a"}}}}';
+    const fragmentText = '{"type":"integer"}';
+    await root.writeAsString(rootText);
+    await fragment.writeAsString(fragmentText);
+    await manifest.writeAsString(aliasText);
+    final project = await BusyProject.open(dir.path, engine);
+    projects.add(project);
+    // This source has no declared identity authorizing the second key.
+    await expectLater(
+      project.check(project.roots.single.id),
+      throwsA(
+        isA<CoreFailure>().having(
+          (error) => error.code,
+          'code',
+          'resource.base.ambiguous',
+        ),
+      ),
+    );
+    expect(await root.readAsBytes(), utf8.encode(rootText));
+    expect(await fragment.readAsBytes(), utf8.encode(fragmentText));
+    expect(await manifest.readAsBytes(), utf8.encode(aliasText));
     expect(await Directory('${dir.path}/unpublished').exists(), false);
   });
   for (final sample in [('3.1.2', false), ('3.2.1', false), ('3.2.1', true)]) {

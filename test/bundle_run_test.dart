@@ -179,7 +179,6 @@ void main() {
               await runWidgetIo(
                 tester,
                 () => finished.future,
-                timeout: workBound,
                 describeState: () =>
                     '${run.failure}; ${run.phase}; $publicationPhases',
               );
