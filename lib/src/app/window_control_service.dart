@@ -8,8 +8,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:window_manager/window_manager.dart';
 
-enum WindowCloseAction { cancel, discard, save }
-
 abstract interface class NativeWindowController {
   Future<void> setPreventClose(bool value);
 
@@ -124,41 +122,6 @@ class WindowControlService extends ChangeNotifier {
       }
     } finally {
       _fullScreenChangeInProgress = false;
-    }
-  }
-
-  Future<void> handleCloseRequest({
-    required bool hasUnsavedChanges,
-    required bool confirmCloseWithUnsavedChanges,
-    required Future<WindowCloseAction?> Function() showCloseDialog,
-    required Future<bool> Function() saveChanges,
-    Future<void> Function()? beforeClose,
-    Future<void> Function()? discardChanges,
-  }) async {
-    if (_closeInProgress) {
-      return;
-    }
-    if (!hasUnsavedChanges || !confirmCloseWithUnsavedChanges) {
-      await beforeClose?.call();
-      await closeWindow();
-      return;
-    }
-
-    final action = await showCloseDialog();
-    switch (action) {
-      case WindowCloseAction.discard:
-        await discardChanges?.call();
-        await closeWindow();
-      case WindowCloseAction.save:
-        if (await saveChanges()) {
-          await beforeClose?.call();
-          await closeWindow();
-        } else {
-          await _nativeWindow.setPreventClose(true);
-        }
-      case WindowCloseAction.cancel:
-      case null:
-        await _nativeWindow.setPreventClose(true);
     }
   }
 
