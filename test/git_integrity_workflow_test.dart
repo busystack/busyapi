@@ -70,8 +70,9 @@ void main() {
           await fixtureGit(['add', 'openapi.yaml']);
           await fixtureGit(['commit', '-m', 'base']);
           await fixtureGit(['branch', 'feature']);
-          if (scenario == 'stage')
+          if (scenario == 'stage') {
             await file.writeAsString(baseline.replaceFirst('BASE', 'REVIEWED'));
+          }
           await controller.initialize();
           await controller.open(file.path);
         });
@@ -196,8 +197,9 @@ void main() {
           });
         }
       } finally {
-        if (delayed.started && !delayed.result.isCompleted)
+        if (delayed.started && !delayed.result.isCompleted) {
           delayed.result.complete(null);
+        }
         await tester.pumpWidget(const SizedBox.shrink());
         await runWidgetIo(tester, controller.shutdown);
         controller.dispose();

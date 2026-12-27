@@ -7,7 +7,6 @@ import 'package:busyapi/src/designer/designer.dart';
 import 'package:busyapi/src/reference/reference_view.dart';
 import 'package:busyapi/src/workspace/request_run.dart';
 import 'package:busyapi/src/workspace/git_workspace.dart';
-import 'package:busyapi/src/comparison/review_comparison.dart';
 import 'package:busyapi/src/workspace/test_run.dart';
 import 'package:busyapi/src/app/busyapi_design.dart';
 import 'package:busyapi/src/platform/secret_store.dart';

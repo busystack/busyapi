@@ -60,7 +60,7 @@ Future<void> showGitWorkspace(
   VoidCallback? unregister;
   try {
     repository = await client.discover(project.access.boundary);
-    if (!current()) return;
+    if (!context.mounted || !current()) return;
     final l10n = context.l10n;
     final captured = repository;
     if (captured == null || captured.bare) {
@@ -277,8 +277,9 @@ Future<String?> _presentGitMenu(
           ),
     ],
   );
-  if (!result.available)
+  if (!result.available) {
     throw const git.GitException(git.GitErrorCode.unavailable);
+  }
   final index = result.selectedIndex;
   return context.mounted &&
           index != null &&
