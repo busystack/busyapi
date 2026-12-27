@@ -15,6 +15,7 @@ export 'src/form_media_types.dart';
 export 'src/multipart_encoding.dart';
 export 'src/oauth.dart';
 export 'src/git.dart';
+export 'src/git_runtime.dart';
 export 'src/semantic_diff.dart';
 export 'src/contract_test.dart';
 export 'src/reports.dart';

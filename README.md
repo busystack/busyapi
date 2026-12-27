@@ -113,7 +113,7 @@ For `diff`, code `1` means the chosen failure threshold was met; for `test`, it 
 
 ### Requirements
 
-- **Flutter 3.47.5 / Dart 3.13.4**, **Node 24.15.0** (complete matching distribution, including npm), and **Python 3.11+**.
+- **Flutter 3.50.1 / Dart 3.14.0**, **Node 24.15.0** (complete matching distribution, including npm), and **Python 3.11+**.
 - GTK 3, libhandy, libsecret, and GTK3-compatible **WebKitGTK 4.1**, plus `clang`, `cmake`, `ninja-build`, and `pkg-config`.
 - On distributions using Debian-style development packages: `libgtk-3-dev`, `libhandy-1-dev`, `libwebkit2gtk-4.1-dev`, and `libsecret-1-dev`.
 - The official, unmodified Flutter SDK at the pinned revision. Linux builds use its mode-matched engine and bundled Dart SDK.
@@ -122,7 +122,7 @@ Set `BUSYAPI_FLUTTER` to the pinned Flutter SDK and `BUSYAPI_NODE` to the verifi
 
 ### Prepare the toolchain
 
-Use the official Flutter 3.47.5 SDK with Dart 3.13.4 from the
+Use the official Flutter 3.50.1 SDK with Dart 3.14.0 from the
 [Flutter SDK archive](https://docs.flutter.dev/install/archive). Before using an
 existing SDK, check its origin and verify the selected inputs without executing it:
 
@@ -173,7 +173,20 @@ all ordinary Engine suites, renderer checks and their original Node flags.
 The separate kernel isolation harness remains a required CI gate. Registered renderer checks retain exact dependency, notice and output checks. Ordinary application builds reuse
 prepared assets without downloading them. The governance isolation path requires **Landlock ABI 3** and **libseccomp 2.5.5+**; missing required isolation is not treated as a successful policy run. See [Architecture](docs/architecture.md) and [Third-party distribution](docs/third-party.md) for platform and dependency boundaries.
 
-### Build and launch
+#### Git workspace and build verification
+
+Open the canonical Git worktree root as a BusyAPI project to use the shared
+Commit and Git Log workspace. Use **Semantic review** for OpenAPI-specific
+changes between a historical contract and the active authoring state.
+
+Use `BUSYAPI_FLUTTER=/home/albert/flutter/bin/flutter` for the local official
+SDK and `tools/check_git_presentation.sh --shared-suite` to audit BusyAPI's
+integration and run the shared engine, Flutter and native accessibility suites.
+After provisioning build dependencies, set `BUSYAPI_BUILD_OFFLINE=1` for locked
+offline restoration. The Linux bundle carries Git and its native helper
+alongside the desktop and CLI executables.
+
+## Build and launch
 
 ```sh
 tools/build_linux.sh release

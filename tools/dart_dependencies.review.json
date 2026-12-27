@@ -20,6 +20,24 @@
       "obligations": "Retain original copyright, license conditions and disclaimer; no contributor-name endorsement."
     },
     {
+      "name": "busystack_git",
+      "version": "0.1.1",
+      "source": "https://github.com/busystack/busystack_git/tree/24467ba0911ae2dacf5004e8634ecc5bb5804d75",
+      "revision": "24467ba0911ae2dacf5004e8634ecc5bb5804d75",
+      "notices": [
+        {
+          "file": "busystack_git/LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        }
+      ],
+      "sourceSha256": "d97aaaddaaaa56995de533e32d6fd0987734530ba128a0cf6dd042c7f73deafb",
+      "sourceFiles": 31,
+      "license": "Apache-2.0",
+      "purpose": "Shared headless Git engine, repository identity and isolated clone execution.",
+      "distribution": "Linked Dart code. Original license and release source identity retained.",
+      "obligations": "Retain original licensing and attribution."
+    },
+    {
       "name": "collection",
       "version": "1.19.1",
       "source": "https://pub.dev/packages/collection/versions/1.19.1",

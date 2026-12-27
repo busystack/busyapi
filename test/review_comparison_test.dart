@@ -6,7 +6,7 @@ import 'package:busyapi/src/comparison/source_comparison_pagination.dart';
 import 'package:busyapi/src/comparison/source_comparison_view.dart';
 import 'package:busyapi/src/workspace/project_search.dart';
 import 'package:busyapi_core/busyapi_core.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 SourceComparison compare(String before, String after) => compareSource(

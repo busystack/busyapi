@@ -7,6 +7,7 @@ from verify_documentation_runtime import verify as verify_documentation_runtime
 from verify_resource_package_assets import verify as verify_resource_package_assets
 from verify_m3_assets import verify as verify_m3_assets
 from prepare_generator import verify as verify_generator
+from verify_git_runtime import verify as verify_git_runtime
 from verify_flutter_sdk import verify_installed as verify_flutter_sdk
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('bundle',type=pathlib.Path)
@@ -49,6 +50,7 @@ verify_resource_package_assets(bundle)
 verify_m3_assets(bundle)
 verify_generator(bundle/'libexec/busyapi/generator')
 verify_flutter_sdk(bundle)
+verify_git_runtime(bundle)
 # A profile/debug build can leave its kernel asset in shared native staging.
 # The shipped AOT application reads libapp.so; do not package an old kernel.
 if (bundle/'lib/libapp.so').is_file():

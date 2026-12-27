@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-IDENTITIES = ('name', 'version', 'source', 'archiveSha256', 'pubspecSha256',
+IDENTITIES = ('name', 'version', 'source', 'archiveSha256', 'revision', 'pubspecSha256',
               'notices', 'sourceSha256', 'sourceFiles', 'linuxNativePlugin',
               'license', 'purpose', 'distribution', 'obligations')
 

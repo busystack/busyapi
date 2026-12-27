@@ -736,3 +736,34 @@ The core rechecks its captured buffers and disk inputs before atomic output
 publication; live source is never a migration destination. Implementation
 coverage and remaining blockers are recorded in the support matrix.
 The [migration guide](migration.md) describes the desktop and CLI review flow.
+
+## Shared Git integration
+
+The desktop Git command attaches a shared `GitSession` to the project's
+canonical worktree root. The shared Git workspace mounts `GitFeatureSidebar`
+and renders independent `GitReview` tabs through `GitReviewSurface`. BusyAPI
+supplies the window, native menus, translations and project navigation. The
+session starts with restricted reads. A user can explicitly trust the current
+attachment. Mutations that can replace files are gated by pending authoring
+edits, and draft messages have conditional, durable storage under the
+application state directory. Semantic OpenAPI comparisons keep their existing
+contract review route.
+
+BusyAPI Core uses the headless engine for repository discovery, status, imports
+and typed workflows. Import retains its private publication stage and isolates
+Git configuration. Historical acquisition combines commit-bound file reads
+with the OpenAPI source graph and its own per-resource and aggregate limits.
+The 0.1.1 public API lacks merge-base and general revision resolution and fixes
+historical blob reads at 4 MiB. The existing bounded historical adapter and
+legacy reviewed-index API remain in Core. They use the shared process
+supervisor. Retire that compatibility code when a released API can preserve
+the same bounds and reviewed-content contracts.
+
+CMake discovers the locked Git engine through Pub, then builds its supplied
+native helper and Git runtime. The CLI and desktop select the same runtime by
+the installed executable's location. Tests can explicitly select separately
+provisioned runtime binaries via `BUSYSTACK_GIT_EXECUTABLE` and
+`BUSYSTACK_GIT_HELPER_PATH`. The UI package supplies the Linux accessibility
+plugin and the source audit. Its published consumer consistency checker
+recognizes BusyMark and BusyFiles, so BusyAPI runs the native presentation
+audit directly against its host adapter.

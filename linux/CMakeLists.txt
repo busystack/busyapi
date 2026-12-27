@@ -1,5 +1,5 @@
 # Project-level configuration.
-cmake_minimum_required(VERSION 3.13)
+cmake_minimum_required(VERSION 3.24)
 project(runner LANGUAGES CXX)
 # Explicit editor development excludes optional tool assets, never release checks.
 set(BUSYAPI_EDITOR_DEVELOPMENT OFF)
@@ -162,3 +162,5 @@ include(dart_notices.cmake)
 include(resource_package_assets.cmake)
 include(font_notices.cmake)
 include(application_notices.cmake)
+
+include(git_runtime.cmake)

@@ -18,7 +18,7 @@ import 'package:busyapi/src/source/source_editor.dart';
 import 'package:busyapi/src/workspace/workspace_controller.dart';
 import 'package:busyapi/src/workspace/api_tree_row.dart';
 import 'package:busyapi/src/workspace/workspace_tab_button.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:busyapi/src/platform/native_menu_service.dart';
 import 'package:busyapi/src/platform/gtk_animation_settings_service.dart';

@@ -13,7 +13,7 @@ def verify(bundle):
     content=dict(record)
     identity=content.pop('identity',None)
     if (record.get('version')!=1 or record.get('producer')!='busyapi-resource-package-runtime'
-            or record.get('producerVersion')!='1' or record.get('sdk')!='3.13.4'
+            or record.get('producerVersion')!='1' or record.get('sdk')!='3.14.0'
             or record.get('node')!='24.15.0' or not isinstance(record.get('files'),dict)
             or len(record['files'])>1024 or identity!=hashlib.sha256(json.dumps(content,separators=(',',':'),ensure_ascii=False).encode()).hexdigest()):
         raise RuntimeError('Invalid resource-package runtime identity')

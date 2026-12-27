@@ -1,11 +1,11 @@
 {
   "version": 1,
-  "frameworkVersion": "3.47.5",
-  "frameworkRevision": "6a19cca56475dbfba1478ee68d7bd0c2ef891da1",
-  "engineRevision": "af7e796e161ae0bb1ff0758c71a7105418bd9ded",
-  "dartVersion": "3.13.4",
+  "frameworkVersion": "3.50.1",
+  "frameworkRevision": "ae9b586f34a8443573f82ef57c3bf914a908cbf7",
+  "engineRevision": "4d35714800b9266b6693a58e1225ecd7e9e45ed7",
+  "dartVersion": "3.14.0",
   "target": "linux-x64",
-  "source": "https://github.com/flutter/flutter/tree/6a19cca56475dbfba1478ee68d7bd0c2ef891da1",
+  "source": "https://github.com/flutter/flutter/tree/ae9b586f34a8443573f82ef57c3bf914a908cbf7",
   "archiveIndex": "https://docs.flutter.dev/install/archive",
   "license": "BSD-3-Clause",
   "modes": {
@@ -16,13 +16,13 @@
   "upstream": {
     "releaseIndex": "https://storage.googleapis.com/flutter_infra_release/releases/releases_linux.json",
     "sdk": {
-      "url": "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.47.5-stable.tar.xz",
-      "sha256": "2132e990f236f8d22e7c6314b29a191a95b10d7cbcfec9b4e2e303d996652cbb",
-      "size": 1576266884,
-      "generation": "1789763843072636",
+      "url": "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.1-stable.tar.xz",
+      "sha256": "4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678",
+      "size": 1518418752,
+      "generation": "1795134300667219",
       "attestation": {
-        "url": "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.47.5-stable.tar.xz.intoto.jsonl",
-        "sha256": "7a5c23e27ed1044ab8ef185e0cda568aca31194d35c4f3d5a1f414def7c410bd",
+        "url": "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.1-stable.tar.xz.intoto.jsonl",
+        "sha256": "863de54bbf6ce06ff6cf89dcee5a8451b893ef9daf0c84bbacb3a06cfff19fcc",
         "predicateType": "https://slsa.dev/provenance/v0.2",
         "signingKeys": [
           "gcpkms://projects/chops-kms/locations/global/keyRings/chrome-official/cryptoKeys/official-signing-key/cryptoKeyVersions/1"
@@ -31,71 +31,71 @@
     },
     "engine": {
       "debug": {
-        "url": "https://storage.googleapis.com/flutter_infra_release/flutter/af7e796e161ae0bb1ff0758c71a7105418bd9ded/linux-x64-debug/linux-x64-flutter-gtk.zip",
-        "sha256": "2d292648be8ddad16c3d040798b616e403715dcd38388d7ebcea5513ee4f080a",
-        "size": 17556243,
-        "generation": "1789585081305580",
+        "url": "https://storage.googleapis.com/flutter_infra_release/flutter/4d35714800b9266b6693a58e1225ecd7e9e45ed7/linux-x64-debug/linux-x64-flutter-gtk.zip",
+        "sha256": "b1d5701aac2944005b96872e768201d5ceb7e3f90d99acd34e827f5db8fd62de",
+        "size": 17598012,
+        "generation": "1794986405419674",
         "attestation": {
-          "url": "https://storage.googleapis.com/flutter_infra_release/flutter/af7e796e161ae0bb1ff0758c71a7105418bd9ded/linux-x64-debug/linux-x64-flutter-gtk.zip.intoto.jsonl",
-          "sha256": "6deefb2e4d32d05ec75949186793388adf34e2a5d244211403304b09681f7102",
+          "url": "https://storage.googleapis.com/flutter_infra_release/flutter/4d35714800b9266b6693a58e1225ecd7e9e45ed7/linux-x64-debug/linux-x64-flutter-gtk.zip.intoto.jsonl",
+          "sha256": "afc5cdab056a9474a155399b45015082e095615a97bda4cccfe311f2a45e09af",
           "predicateType": "https://slsa.dev/provenance/v0.2",
           "signingKeys": [
             "gcpkms://projects/chops-kms/locations/global/keyRings/chrome-official/cryptoKeys/official-signing-key/cryptoKeyVersions/1"
           ]
         },
         "member": "libflutter_linux_gtk.so",
-        "memberSha256": "7a5698608a3c79ad3f123a74bce8074339ffa1a83c896d73ae853c9f92a43cc3"
+        "memberSha256": "3671a1f7d588b7f4297c2fd4e72a25c0a4471ea351b4d70677f99d9467b22cfa"
       },
       "profile": {
-        "url": "https://storage.googleapis.com/flutter_infra_release/flutter/af7e796e161ae0bb1ff0758c71a7105418bd9ded/linux-x64-profile/linux-x64-flutter-gtk.zip",
-        "sha256": "51e1ddfc6699593fa5392a346bee38398655831e436e70501dbca7c4b212d373",
-        "size": 9327656,
-        "generation": "1789585050345755",
+        "url": "https://storage.googleapis.com/flutter_infra_release/flutter/4d35714800b9266b6693a58e1225ecd7e9e45ed7/linux-x64-profile/linux-x64-flutter-gtk.zip",
+        "sha256": "9949f8e366c7c8cf4d9a50fade6607f3f32c8de7b03e79cca0b33968a09de3c5",
+        "size": 9482823,
+        "generation": "1794986393379540",
         "attestation": {
-          "url": "https://storage.googleapis.com/flutter_infra_release/flutter/af7e796e161ae0bb1ff0758c71a7105418bd9ded/linux-x64-profile/linux-x64-flutter-gtk.zip.intoto.jsonl",
-          "sha256": "894fdb90a6c0f6798fb0427577c64854557eaa784ea35091fa6e509ccd4e21f1",
+          "url": "https://storage.googleapis.com/flutter_infra_release/flutter/4d35714800b9266b6693a58e1225ecd7e9e45ed7/linux-x64-profile/linux-x64-flutter-gtk.zip.intoto.jsonl",
+          "sha256": "499d80ec2ac35be5c0e00bfb5b90c2c36c473c8a0f1b0aa20a2620f0807a14b5",
           "predicateType": "https://slsa.dev/provenance/v0.2",
           "signingKeys": [
             "gcpkms://projects/chops-kms/locations/global/keyRings/chrome-official/cryptoKeys/official-signing-key/cryptoKeyVersions/1"
           ]
         },
         "member": "libflutter_linux_gtk.so",
-        "memberSha256": "c3820f8b16ba0f69f5e628468be981bce498adf34e8d83d54b334e5bfbd24aff"
+        "memberSha256": "b322c8637551809531f1f6742d1c9ef19f0e44d0d3ce2ae094b80f08aa28a7b0"
       },
       "release": {
-        "url": "https://storage.googleapis.com/flutter_infra_release/flutter/af7e796e161ae0bb1ff0758c71a7105418bd9ded/linux-x64-release/linux-x64-flutter-gtk.zip",
-        "sha256": "5a6d8366cee62f088cce88d0ca88cb784149667749d94917cce0b5d19b5b5a12",
-        "size": 8681958,
-        "generation": "1789585604499144",
+        "url": "https://storage.googleapis.com/flutter_infra_release/flutter/4d35714800b9266b6693a58e1225ecd7e9e45ed7/linux-x64-release/linux-x64-flutter-gtk.zip",
+        "sha256": "aac268d6421af245e9ce03f371e846ad2e6b6aa8a91333a2f9a78a8c119ac54d",
+        "size": 8823313,
+        "generation": "1794986383236285",
         "attestation": {
-          "url": "https://storage.googleapis.com/flutter_infra_release/flutter/af7e796e161ae0bb1ff0758c71a7105418bd9ded/linux-x64-release/linux-x64-flutter-gtk.zip.intoto.jsonl",
-          "sha256": "cfd4caf4d95ff7bae1bb1523de06faa6958853849aedde24d7643ecd0a562c31",
+          "url": "https://storage.googleapis.com/flutter_infra_release/flutter/4d35714800b9266b6693a58e1225ecd7e9e45ed7/linux-x64-release/linux-x64-flutter-gtk.zip.intoto.jsonl",
+          "sha256": "62fc67c88af47949b71113110055d6f0060153e3b6253b7464bc812b430dec20",
           "predicateType": "https://slsa.dev/provenance/v0.2",
           "signingKeys": [
             "gcpkms://projects/chops-kms/locations/global/keyRings/chrome-official/cryptoKeys/official-signing-key/cryptoKeyVersions/1"
           ]
         },
         "member": "libflutter_linux_gtk.so",
-        "memberSha256": "d57449a5c2ee39e77b9e3488f0703b165c67e0b3c554089f388db96484ae62f1"
+        "memberSha256": "8fc5c4ee6a20215f54c332c7b8910c482434247e451f24cfd7d3225f0a28066b"
       }
     },
     "dart": {
-      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/af7e796e161ae0bb1ff0758c71a7105418bd9ded/dart-sdk-linux-x64.zip",
-      "sha256": "fe8dac5ad2d90d4bc6d285a3abbcc0e8bc07faee1bb3d4001d588c065e5441c1",
-      "size": 238712835,
-      "generation": "1789587052882600",
+      "url": "https://storage.googleapis.com/flutter_infra_release/flutter/4d35714800b9266b6693a58e1225ecd7e9e45ed7/dart-sdk-linux-x64.zip",
+      "sha256": "62886210d58c796a161d8021b5d307272dfc37c13a11ba656c9af2d16b9e73f6",
+      "size": 267307034,
+      "generation": "1794986695908157",
       "attestation": {
-        "url": "https://storage.googleapis.com/flutter_infra_release/flutter/af7e796e161ae0bb1ff0758c71a7105418bd9ded/dart-sdk-linux-x64.zip.intoto.jsonl",
-        "sha256": "5dfe35e34462f07cc0290071f6a070208b3fa3617ae7582ac1d4f829bc516ee7",
+        "url": "https://storage.googleapis.com/flutter_infra_release/flutter/4d35714800b9266b6693a58e1225ecd7e9e45ed7/dart-sdk-linux-x64.zip.intoto.jsonl",
+        "sha256": "6634e8b7e3ac46ef1830a14130e130063ea08845942ba91cc83b71955fea7aef",
         "predicateType": "https://slsa.dev/provenance/v0.2",
         "signingKeys": [
           "gcpkms://projects/chops-kms/locations/global/keyRings/chrome-official/cryptoKeys/official-signing-key/cryptoKeyVersions/1"
         ]
       },
       "member": "dart-sdk/bin/dartaotruntime",
-      "memberSha256": "b5d1e787ec2243de46e1ceea0a35fdd48dbb6950dcf9cc54d940c66790af8fb6",
+      "memberSha256": "c97004ecd074ebabc2eb09e69cb9f35f7345eb5a168ca2bec21815668da4f82a",
       "executableMember": "dart-sdk/bin/dart",
-      "executableSha256": "327991241585ee23f10d8b239a3f8484cb55e5060c665700d19d7e01e62ec94a"
+      "executableSha256": "6f40046d43f5dcd51f788e41c2da23d4e425f8581cd0a38cb6fa4631b37d064b"
     }
   }
 }

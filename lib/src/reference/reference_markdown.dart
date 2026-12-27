@@ -1,7 +1,7 @@
 // Document block geometry adapted from BusyMark, Copyright 2026 BusyStack
 // (Apache-2.0). BusyAPI adds bounded read-only projection and no resource loads.
 import 'package:busyapi_core/busyapi_core.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../app/busyapi_design.dart';

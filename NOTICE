@@ -48,3 +48,6 @@ share/licenses/busyapi-dart. The generated HTML character-reference table
 includes WHATWG data under its BSD-3-Clause source-code incorporation grant;
 its copyright and full license accompany that distribution. Native Markdown
 presentation geometry adapts BusyMark's document controls as identified above.
+BusyAPI integrates busystack_git and busystack_git_flutter under the Apache
+License, Version 2.0. The installed Git 2.56.0 distribution includes its
+original license and corresponding upstream source archive.

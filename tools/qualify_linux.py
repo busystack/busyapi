@@ -62,6 +62,10 @@ def qualify(flutter):
     if source != capture(ROOT, source=True):
         raise RuntimeError('Candidate inputs changed during assembly; retry qualification')
     candidate = capture(BUNDLE)
+    environment.update(
+        BUSYSTACK_GIT_EXECUTABLE=str(BUNDLE / 'libexec/git-runtime/bin/git'),
+        BUSYSTACK_GIT_HELPER_PATH=str(BUNDLE / 'libexec/busyapi/busystack-git-helper'),
+    )
     run(flutter, 'analyze', '--no-pub')
     run('tools/build_engine.sh', 'prepare-tests')
     run('tools/prepare_test_runtime.sh', '--helpers-only')

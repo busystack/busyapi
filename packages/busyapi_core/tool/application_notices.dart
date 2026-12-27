@@ -132,7 +132,8 @@ Future<ApplicationNoticeInputs> inspectApplicationNotices({
       throw StateError('Invalid compiled dependency name');
     final directory = packages[name]!,
         entry = (lock['packages'] as YamlMap)[name];
-    if (entry is! YamlMap || !{'sdk', 'hosted'}.contains(entry['source']))
+    if (entry is! YamlMap ||
+        !{'sdk', 'hosted', 'git'}.contains(entry['source']))
       throw StateError('Unreviewed application dependency source: $name');
     final specificationBytes = await read(
       p.join(directory.path, 'pubspec.yaml'),
@@ -140,7 +141,7 @@ Future<ApplicationNoticeInputs> inspectApplicationNotices({
     );
     final specification = loadYaml(utf8.decode(specificationBytes)) as YamlMap;
     if (specification['name'] != name ||
-        entry['source'] == 'hosted' &&
+        entry['source'] != 'sdk' &&
             specification['version'] != entry['version'])
       throw StateError('Application dependency differs from its lock: $name');
     final originalNotices = <Map<String, Object?>>[];
@@ -218,9 +219,16 @@ Future<ApplicationNoticeInputs> inspectApplicationNotices({
       'version': entry['source'] == 'sdk'
           ? sdk['frameworkVersion']
           : entry['version'],
-      'source': entry['source'] == 'sdk'
-          ? 'https://github.com/flutter/flutter/tree/${sdk['frameworkRevision']}/packages/$name'
-          : '${entry['description']['url']}/packages/$name/versions/${entry['version']}',
+      'source': switch (entry['source']) {
+        'sdk' =>
+          'https://github.com/flutter/flutter/tree/${sdk['frameworkRevision']}/packages/$name',
+        'git' =>
+          'https://github.com/busystack/$name/tree/${entry['description']['resolved-ref']}',
+        _ =>
+          '${entry['description']['url']}/packages/$name/versions/${entry['version']}',
+      },
+      if (entry['source'] == 'git')
+        'revision': entry['description']['resolved-ref'],
       if (entry['source'] == 'hosted')
         'archiveSha256': entry['description']['sha256'],
       'pubspecSha256': digest(specificationBytes),
@@ -293,6 +301,7 @@ assembleApplicationNotices({
     'version',
     'source',
     'archiveSha256',
+    'revision',
     'pubspecSha256',
     'notices',
     'sourceSha256',

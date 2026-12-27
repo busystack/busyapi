@@ -72,6 +72,8 @@ def verify(prime, *, packaged=False, application_assets=False):
         verify_generator(prime / 'libexec/busyapi/generator')
         from tools.verify_flutter_sdk import verify_installed as verify_flutter_sdk
         verify_flutter_sdk(prime)
+        from tools.verify_git_runtime import verify as verify_git_runtime
+        verify_git_runtime(prime)
 
 
 if __name__ == '__main__':

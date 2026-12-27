@@ -1,6 +1,6 @@
 // Adapted from _PropertySection in BusyMark's writerside_properties.dart.
 // Copyright 2026 BusyStack (Apache-2.0). Retains BusyAPI drafts while hidden.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'busyapi_design.dart';
 import 'busyapi_glyphs.dart';

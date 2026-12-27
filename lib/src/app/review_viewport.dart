@@ -1,7 +1,7 @@
 // Bounded list/editor region composed from BusyMark's dialog and list metrics.
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'busyapi_design.dart';
 

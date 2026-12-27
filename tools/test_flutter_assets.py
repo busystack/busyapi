@@ -33,7 +33,7 @@ class FlutterAssets(unittest.TestCase):
         self.assertTrue(asset.is_file(), 'Build the normal native release first')
         self.assertEqual(hashlib.sha256(asset.read_bytes()).hexdigest(),
                          '17ebce595bdc436d2302d7cfed53704a0b6049593b7c20870940e6c7c9554b96',
-                         'Ship the unchanged pinned Yaru 10.2.0 icon font')
+                         'Ship the unchanged pinned Yaru 12.0.0 icon font')
         charset = subprocess.check_output(
             ['fc-query', '--format=%{charset}', str(asset)], text=True).split()
         def contains(point):

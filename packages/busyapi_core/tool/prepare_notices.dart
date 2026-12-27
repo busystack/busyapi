@@ -152,8 +152,10 @@ Future<void> main(List<String> arguments) async {
       throw StateError('Invalid dependency name');
     final directory = packages[name],
         entry = (lock['packages'] as YamlMap)[name];
-    if (directory == null || entry is! YamlMap || entry['source'] != 'hosted')
-      throw StateError('Unresolved/non-hosted core dependency: $name');
+    if (directory == null ||
+        entry is! YamlMap ||
+        !{'hosted', 'git'}.contains(entry['source']))
+      throw StateError('Unresolved core dependency: $name');
     final specification = loadYaml(
       await File(p.join(directory.path, 'pubspec.yaml')).readAsString(),
     ) as YamlMap;
@@ -209,9 +211,13 @@ Future<void> main(List<String> arguments) async {
     records[name] = {
       'name': name,
       'version': entry['version'],
-      'source':
-          '${entry['description']['url']}/packages/$name/versions/${entry['version']}',
-      'archiveSha256': entry['description']['sha256'],
+      'source': entry['source'] == 'git'
+          ? 'https://github.com/busystack/$name/tree/${entry['description']['resolved-ref']}'
+          : '${entry['description']['url']}/packages/$name/versions/${entry['version']}',
+      if (entry['source'] == 'git')
+        'revision': entry['description']['resolved-ref']
+      else
+        'archiveSha256': entry['description']['sha256'],
       'notices': notices,
       'sourceSha256': sha256
           .convert(utf8.encode(sourceIdentity.toString()))
@@ -253,6 +259,7 @@ Future<void> main(List<String> arguments) async {
       'version',
       'source',
       'archiveSha256',
+      'revision',
       'notices',
       'sourceSha256',
       'sourceFiles',

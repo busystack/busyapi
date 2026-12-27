@@ -10,9 +10,14 @@ jobs:
           node-version: '24.15.0'
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.47.5'
+          flutter-version: '3.50.1'
           channel: stable
-      - run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libhandy-1-dev libwebkit2gtk-4.1-dev libsecret-1-dev openjdk-17-jdk-headless xvfb dbus-x11 strace
+      - run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libhandy-1-dev libwebkit2gtk-4.1-dev libsecret-1-dev libcurl4-openssl-dev libssl-dev libexpat1-dev zlib1g-dev openjdk-17-jdk-headless xvfb dbus-x11 strace
+      - name: Verify published shared Git inputs and suites
+        run: |
+          flutter pub get --enforce-lockfile
+          (cd packages/busyapi_core && dart pub get --enforce-lockfile)
+          tools/check_git_presentation.sh --shared-suite
       - name: Acquire the locked M3 build tool
         run: python3 tools/prepare_m3_tools.py --output build/m3-tools --provision
       - name: Provision exact build-only policy declarations

@@ -1,17 +1,17 @@
 {
   "version": 1,
-  "sdk": "3.13.4",
-  "sdkRevision": "b530c21f7de367b94fb04787bfed9d8e989d75e8",
+  "sdk": "3.14.0",
+  "sdkRevision": "fa8c1270c374c1346931583a17c3b7f278d3822d",
   "sdkLicenseSha256": "2cfa3ee8e7512e6d44c854b986510810fadc815f93f890373b3a81c1b6ccd256",
-  "aotRuntimeSha256": "b5d1e787ec2243de46e1ceea0a35fdd48dbb6950dcf9cc54d940c66790af8fb6",
-  "source": "https://github.com/dart-lang/sdk/blob/b530c21f7de367b94fb04787bfed9d8e989d75e8/DEPS",
+  "aotRuntimeSha256": "c97004ecd074ebabc2eb09e69cb9f35f7345eb5a168ca2bec21815668da4f82a",
+  "source": "https://github.com/dart-lang/sdk/blob/fa8c1270c374c1346931583a17c3b7f278d3822d/DEPS",
   "scope": "Pinned Linux amd64 SDK AOT runtime build-input closure, with conservative configured-header/runtime-builtins notices. Not the Flutter engine, system C runtime or complete Linux distribution clearance.",
   "network": "No service, account, licence key, update check, download or telemetry is introduced by this notice assembly. Runtime IO capabilities remain subject to BusyAPI's application/resource boundaries and separate behavior tests.",
   "components": [
     {
       "name": "Dart SDK runtime",
-      "version": "3.13.4",
-      "source": "https://github.com/dart-lang/sdk/tree/b530c21f7de367b94fb04787bfed9d8e989d75e8",
+      "version": "3.14.0",
+      "source": "https://github.com/dart-lang/sdk/tree/fa8c1270c374c1346931583a17c3b7f278d3822d",
       "license": "BSD-3-Clause + original PATENT_GRANT",
       "purpose": "Independent AOT CLI and resource-package loader runtime, not the compiler or DevTools assets.",
       "distribution": "Embedded in the selected SDK Linux amd64 AOT runtime; code/header coverage is conservative, not a claim that every upstream feature or test is linked.",
@@ -20,7 +20,7 @@
         {
           "file": "DART-PATENT_GRANT",
           "sha256": "5eb258078d275a51cae5dc4b4bed2743f86487905c442ae53fa918431ad23326",
-          "source": "https://github.com/dart-lang/sdk/blob/b530c21f7de367b94fb04787bfed9d8e989d75e8/PATENT_GRANT",
+          "source": "https://github.com/dart-lang/sdk/blob/fa8c1270c374c1346931583a17c3b7f278d3822d/PATENT_GRANT",
           "form": "Complete original notice/attribution text."
         }
       ]
@@ -28,7 +28,7 @@
     {
       "name": "double-conversion",
       "version": "7630f84a10f9428b041d0471e71a562141e9684b (Dart-vendored)",
-      "source": "https://github.com/dart-lang/sdk/tree/b530c21f7de367b94fb04787bfed9d8e989d75e8/third_party/double-conversion",
+      "source": "https://github.com/dart-lang/sdk/tree/fa8c1270c374c1346931583a17c3b7f278d3822d/third_party/double-conversion",
       "license": "BSD-3-Clause",
       "purpose": "Runtime numeric conversion; Dart's vendoring adaptations are upstream SDK work, not BusyAPI changes.",
       "distribution": "Embedded in the selected SDK Linux amd64 AOT runtime; code/header coverage is conservative, not a claim that every upstream feature or test is linked.",
@@ -37,7 +37,7 @@
         {
           "file": "double-conversion-LICENSE",
           "sha256": "4af93c12062c58058378de2397dc1c92bbff9ddfb1d583a01c84127557ce97ca",
-          "source": "https://github.com/dart-lang/sdk/blob/b530c21f7de367b94fb04787bfed9d8e989d75e8/third_party/double-conversion/LICENSE",
+          "source": "https://github.com/dart-lang/sdk/blob/fa8c1270c374c1346931583a17c3b7f278d3822d/third_party/double-conversion/LICENSE",
           "form": "Complete original notice/attribution text."
         }
       ]
@@ -45,7 +45,7 @@
     {
       "name": "V8 Irregexp",
       "version": "254cc758346f10be2a7e22e55d90d4defe9cad74 (Dart-adapted)",
-      "source": "https://github.com/dart-lang/sdk/tree/b530c21f7de367b94fb04787bfed9d8e989d75e8/runtime/vm/regexp",
+      "source": "https://github.com/dart-lang/sdk/tree/fa8c1270c374c1346931583a17c3b7f278d3822d/runtime/vm/regexp",
       "license": "BSD-3-Clause",
       "purpose": "Dart RegExp implementation; not V8's JS engine, browser or test suites.",
       "distribution": "Embedded in the selected SDK Linux amd64 AOT runtime; code/header coverage is conservative, not a claim that every upstream feature or test is linked.",
@@ -61,8 +61,8 @@
     },
     {
       "name": "BoringSSL",
-      "version": "2e508c973d634b3aa51b71db5062bc6b096e5031",
-      "source": "https://boringssl.googlesource.com/boringssl/+/2e508c973d634b3aa51b71db5062bc6b096e5031",
+      "version": "c7eb007fd10627f1abb41a3e368b85e24cd20af9",
+      "source": "https://boringssl.googlesource.com/boringssl/+/c7eb007fd10627f1abb41a3e368b85e24cd20af9",
       "license": "Apache-2.0",
       "purpose": "SDK secure-IO implementation; notice retention does not enable network/authentication in BusyAPI.",
       "distribution": "Embedded in the selected SDK Linux amd64 AOT runtime; code/header coverage is conservative, not a claim that every upstream feature or test is linked.",
@@ -71,21 +71,21 @@
         {
           "file": "boringssl-LICENSE",
           "sha256": "827c8d8fc207c2392794eef9e00fe246f9f61fdcc132556c275be3dd8c3cd97f",
-          "source": "https://boringssl.googlesource.com/boringssl/+/2e508c973d634b3aa51b71db5062bc6b096e5031/LICENSE",
+          "source": "https://boringssl.googlesource.com/boringssl/+/c7eb007fd10627f1abb41a3e368b85e24cd20af9/LICENSE",
           "form": "Complete original notice/attribution text."
         },
         {
           "file": "boringssl-AUTHORS",
           "sha256": "6e5283f25977ae2fbbf5fd8a840b7184b2b48915279c10bf01107263d3f26936",
-          "source": "https://boringssl.googlesource.com/boringssl/+/2e508c973d634b3aa51b71db5062bc6b096e5031/AUTHORS",
+          "source": "https://boringssl.googlesource.com/boringssl/+/c7eb007fd10627f1abb41a3e368b85e24cd20af9/AUTHORS",
           "form": "Complete original notice/attribution text."
         }
       ]
     },
     {
       "name": "ICU",
-      "version": "a86a32e67b8d1384b33f8fa48c83a6079b86f8cd",
-      "source": "https://chromium.googlesource.com/chromium/deps/icu/+/a86a32e67b8d1384b33f8fa48c83a6079b86f8cd",
+      "version": "d578f2e8b7bd5938e21cfb6bf15c079e0aa5b738",
+      "source": "https://chromium.googlesource.com/chromium/deps/icu/+/d578f2e8b7bd5938e21cfb6bf15c079e0aa5b738",
       "license": "Unicode-3.0 and original ICU/data/software notices (see complete LICENSE)",
       "purpose": "SDK Unicode implementation and embedded data. This is the SDK revision, not the different Flutter-engine ICU revision.",
       "distribution": "Embedded in the selected SDK Linux amd64 AOT runtime; code/header coverage is conservative, not a claim that every upstream feature or test is linked.",
@@ -93,8 +93,8 @@
       "notices": [
         {
           "file": "icu-LICENSE",
-          "sha256": "451167c55c0fa447cc2d5632714f5e3c567fe4f1e1badefab2c1333852198aca",
-          "source": "https://chromium.googlesource.com/chromium/deps/icu/+/a86a32e67b8d1384b33f8fa48c83a6079b86f8cd/LICENSE?format=TEXT",
+          "sha256": "e55522d81edc687a341a4411e0776e54ca654e90147f354a90458aaced4116af",
+          "source": "https://chromium.googlesource.com/chromium/deps/icu/+/d578f2e8b7bd5938e21cfb6bf15c079e0aa5b738/LICENSE?format=TEXT",
           "form": "Complete original notice/attribution text."
         }
       ]

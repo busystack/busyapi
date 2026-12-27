@@ -6,7 +6,7 @@ import 'dart:typed_data';
 import 'dart:ui' show BoxHeightStyle, BoxWidthStyle, FontFeature;
 
 import 'package:busyapi_core/busyapi_core.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';

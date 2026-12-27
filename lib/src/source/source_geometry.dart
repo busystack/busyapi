@@ -2,7 +2,7 @@
 // Modified for BusyAPI's bounded source window and incremental scroll geometry.
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:busyapi_core/busyapi_core.dart';
 
 const sourceTextHeightBehavior = TextHeightBehavior(

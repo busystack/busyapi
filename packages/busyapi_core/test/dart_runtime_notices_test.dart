@@ -16,7 +16,7 @@ void main() {
     'actual pinned AOT runtime retains all original and nested notices offline',
     () async {
       final result = await collectDartRuntimeNotices(repository, sdk);
-      expect(result.inventory['sdk'], '3.13.4');
+      expect(result.inventory['sdk'], '3.14.0');
       expect((result.inventory['components'] as List).length, 10);
       final review = jsonDecode(
         await File(p.join(repository.path, 'tools/dart_runtime.review.json'))

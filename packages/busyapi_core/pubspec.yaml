@@ -3,8 +3,13 @@ description: Display-independent BusyAPI buffer, project and engine core.
 version: 0.1.0
 publish_to: none
 environment:
-  sdk: '>=3.13.4 <4.0.0'
+  sdk: '>=3.14.0 <4.0.0'
 dependencies:
+  busystack_git:
+    git:
+      url: https://github.com/busystack/busystack_git.git
+      tag_pattern: v{{version}}
+    version: ^0.1.1
   crypto: 3.0.7
   ffi: 2.2.0
   markdown: 7.3.1

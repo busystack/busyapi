@@ -1,6 +1,6 @@
 // Composed from BusyMark's compact document headers, EditorScrollBody and
 // semantic surfaces. BusyAPI tools retain their on-demand controller ownership.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../app/busyapi_design.dart';
 import '../app/busyapi_glyphs.dart';

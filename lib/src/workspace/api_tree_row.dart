@@ -1,6 +1,6 @@
 // Adapted from BusyMark's sidebar tree geometry and native row surface,
 // Copyright 2026 BusyStack (Apache-2.0). No filesystem or Git UI is included.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../app/busyapi_design.dart';

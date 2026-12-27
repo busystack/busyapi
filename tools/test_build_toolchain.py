@@ -165,7 +165,7 @@ class BuildToolchain(unittest.TestCase):
 
     def test_concurrent_sdk_probes_have_unique_cleaned_metadata(self):
         flutter = self.root / 'flutter'
-        flutter.write_text('#!/bin/sh\nmetadata_path="$(readlink /proc/$$/fd/1)"\nprintf \'%s\\n\' "$metadata_path" >> "$SDK_META_LOG"\nprintf \'{"frameworkVersion":"3.47.5","dartSdkVersion":"3.13.4"}\\n\'\n')
+        flutter.write_text('#!/bin/sh\nmetadata_path="$(readlink /proc/$$/fd/1)"\nprintf \'%s\\n\' "$metadata_path" >> "$SDK_META_LOG"\nprintf \'{"frameworkVersion":"3.50.1","dartSdkVersion":"3.14.0"}\\n\'\n')
         flutter.chmod(0o755)
         script = 'set -euo pipefail; source tools/node_toolchain.sh; flutter_bin="$SELECTED_FLUTTER"; busyapi_sdk_metadata'
         log = self.root/'metadata-paths'

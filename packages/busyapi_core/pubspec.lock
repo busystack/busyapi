@@ -41,6 +41,15 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.1.2"
+  busystack_git:
+    dependency: "direct main"
+    description:
+      path: "."
+      resolved-ref: "24467ba0911ae2dacf5004e8634ecc5bb5804d75"
+      tag-pattern: "v{{version}}"
+      url: "https://github.com/busystack/busystack_git.git"
+    source: git
+    version: "0.1.1"
   cli_config:
     dependency: transitive
     description:
@@ -394,4 +403,4 @@ packages:
     source: hosted
     version: "3.1.3"
 sdks:
-  dart: ">=3.13.4 <4.0.0"
+  dart: ">=3.14.0 <4.0.0"

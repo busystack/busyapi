@@ -4,7 +4,7 @@ import 'dart:async';
 import 'package:busyapi/src/app/system_accent.dart';
 import 'package:busyapi/src/platform/linux_gtk_accent_service.dart';
 import 'package:dbus/dbus.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class FakeAccentSource implements LinuxAccentSource {
   FakeAccentSource(

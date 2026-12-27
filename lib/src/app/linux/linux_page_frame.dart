@@ -1,6 +1,6 @@
 // Adapted from BusyMark, Copyright 2026 BusyStack (Apache-2.0).
 // Modified for BusyAPI namespaces and contract authoring.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../busyapi_design.dart';
 import '../localization.dart';

@@ -9,7 +9,7 @@ import 'package:busyapi/src/app/busyapi_design.dart';
 import 'package:busyapi/src/workspace/request_run.dart';
 import 'package:busyapi/src/workspace/workspace_controller.dart';
 import 'package:busyapi_core/busyapi_core.dart' show OperationRequestDraft;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:busyapi/src/platform/secret_store.dart';
 import 'package:busyapi/src/comparison/review_comparison.dart';

@@ -2,8 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:busyapi_core/busyapi_core.dart';
+import 'package:busystack_git_flutter/busystack_git_flutter.dart' show GitDismissalRegistry;
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
@@ -29,6 +30,7 @@ import '../workspace/bundle_run.dart';
 import '../workspace/request_run.dart';
 import '../workspace/mock_run.dart';
 import '../workspace/git_workspace.dart';
+import '../workspace/semantic_review.dart';
 import '../workspace/test_run.dart';
 import '../workspace/governance_dialog.dart';
 import '../workspace/output_destination.dart';
@@ -306,7 +308,10 @@ class _BusyApiAppState extends ConsumerState<BusyApiApp> {
         brightness: Brightness.dark,
         accentColor: accent,
       ),
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
       supportedLocales: AppLocalizations.supportedLocales,
       builder: (context, child) => BusyApiCommandRegistryScope(
         registry: commands,
@@ -385,6 +390,7 @@ class WorkspaceScreen extends ConsumerStatefulWidget {
 }
 
 class WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
+  final gitDismissal = GitDismissalRegistry();
   WorkspaceController get c => widget.controller;
   bool sidebar = true, files = false, problems = false;
   bool _settingsOpen = false;
@@ -636,7 +642,7 @@ class WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     _closing = true;
     var closed = false;
     try {
-      if (!await protect() || !mounted) return;
+      if (!await gitDismissal.mayDismiss() || !await protect() || !mounted) return;
       // Stop accepting appearance changes before draining their writer. Keep
       // this boundary through workspace shutdown and native window closure.
       setState(() => _closeCommitted = true);
@@ -2935,7 +2941,7 @@ BusyApiCommandRegistry _workspaceCommands(
     command(
       'git',
       (l) => l.gitChanges,
-      (s) => showGitWorkspace(s.context, c),
+      (s) => showGitWorkspace(s.context, c, dismissal: s.gitDismissal),
       enabled: project,
     ),
     command(

@@ -7,7 +7,7 @@ import 'package:busyapi/src/app/busyapi_search_field.dart';
 import 'package:busyapi/src/app/command_registry.dart';
 import 'package:busyapi/src/workspace/search_session.dart';
 import 'package:busyapi/src/workspace/search_sidebar.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 Widget searchTestHost(
   BusyApiSearchSession session, {

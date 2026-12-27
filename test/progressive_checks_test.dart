@@ -13,7 +13,7 @@ import 'package:busyapi/src/workspace/problems_panel.dart';
 import 'package:busyapi/src/workspace/document_status_bar.dart';
 import 'package:busyapi/src/workspace/workspace_controller.dart';
 import 'package:busyapi_core/busyapi_core.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';

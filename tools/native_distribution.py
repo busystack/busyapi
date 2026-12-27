@@ -218,6 +218,13 @@ def collect(bundle: Path) -> tuple[dict, dict[str, bytes], dict[str, Path]]:
                 'libexec/busyapi/resource-package-loader',
                 'libexec/busyapi/policy-isolation.node', 'libexec/busyapi/policy-launcher')
     entries = [bundle / name for name in required]
+    if (bundle / 'share/busyapi/git-packages.json').is_file():
+        entries.extend(bundle / name for name in (
+            'libexec/busyapi/busystack-git-helper',
+            'libexec/git-runtime/bin/git',
+            'libexec/git-runtime/libexec/git-core/git-remote-http',
+            'libexec/git-runtime/libexec/git-core/git-credential-libsecret',
+        ))
     generator_launcher = bundle / 'libexec/busyapi/generator/generator-launcher'
     if generator_launcher.exists():
         entries.append(generator_launcher)

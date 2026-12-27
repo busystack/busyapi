@@ -2,7 +2,7 @@
 // Copyright 2026 BusyStack (Apache-2.0). BusyAPI search and command bindings.
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:busyapi_core/busyapi_core.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;

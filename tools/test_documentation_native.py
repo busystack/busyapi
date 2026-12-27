@@ -98,8 +98,8 @@ def main():
             subprocess.run(['node', str(ROOT / 'tools/documentation_renderers/test_native_fixtures.mjs'), str(Path(staging) / 'renderer-assets')], check=True, cwd=ROOT, timeout=30, env=build_environment)
         if args.production:
             dart = os.environ.get('BUSYAPI_DART') or shutil.which('dart')
-            if not dart or '3.13.4' not in subprocess.check_output([dart, '--version'], text=True):
-                raise RuntimeError('Set BUSYAPI_DART to the pinned Dart 3.13.4 SDK for production fixture capture')
+            if not dart or '3.14.0' not in subprocess.check_output([dart, '--version'], text=True):
+                raise RuntimeError('Set BUSYAPI_DART to the pinned Dart 3.14.0 SDK for production fixture capture')
             for family in ['20', '30', '31', '32']:
                 if production_case and not args.case.endswith('-' + family):
                     continue

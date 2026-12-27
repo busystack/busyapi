@@ -1,11 +1,13 @@
 """Installed headless commands and output ownership; no GUI/browser acceptance claim."""
 import argparse,pathlib,subprocess,tempfile,json,os,shutil,sys,hashlib
+from verify_git_runtime import verify as verify_git_runtime
 from verify_flutter_sdk import verify_installed as verify_flutter_sdk
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('bundle',type=pathlib.Path)
 args=parser.parse_args()
 bundle=args.bundle.resolve();cli=bundle/'busyapi'
 verify_flutter_sdk(bundle)
+verify_git_runtime(bundle)
 environment=dict(os.environ,PATH='/nonexistent',NODE_OPTIONS='--require=/project-injection-must-not-load.cjs',NODE_PATH='/project-injection',DISPLAY='',WAYLAND_DISPLAY='')
 def run(*args):return subprocess.run([str(cli),*map(str,args)],env=environment,cwd='/tmp',capture_output=True,text=True,timeout=30)
 
@@ -53,8 +55,29 @@ def exports(project,source,temporary):
             assert b'Smoke' in outputs[0][entry] and b'NOTICE.txt' in outputs[0][entry]
             assert 'NOTICE.txt' in outputs[0] and 'README.txt' in outputs[0]
         assert source.read_bytes()==before,'An output command changed canonical source'
+def git_import_and_history(root):
+    original = root / 'git source'
+    clone = root / 'git import'
+    created = run('init', original, '--title', 'Git runtime smoke', '--api-version', '1')
+    assert created.returncode == 0, created.stderr
+    executable = bundle / 'libexec/git-runtime/bin/git'
+    for arguments in [
+        ['init'], ['add', '.'],
+        ['-c', 'user.name=BusyAPI fixture', '-c', 'user.email=fixture@example.invalid',
+         'commit', '-m', 'Baseline'],
+    ]:
+        subprocess.run([str(executable), *arguments], cwd=original, env=environment,
+                       check=True, capture_output=True, timeout=30)
+    imported = run('import', original, '--kind', 'git', '--output', clone, '--json')
+    assert imported.returncode == 0, imported.stdout + imported.stderr
+    assert (clone / '.git').is_dir()
+    compared = run('diff', clone, '--merge-base', 'HEAD', '--json')
+    assert compared.returncode == 0, compared.stdout + compared.stderr
+
+
 with tempfile.TemporaryDirectory(prefix='busyapi-artifact-smoke-') as tmp:
     root=pathlib.Path(tmp)
+    git_import_and_history(root)
     for version in ['2.0','3.0.0','3.0.4','3.1.0','3.1.2','3.2.0','3.2.1']:
         for format in ['yaml','json']:
             project=root/(version+'-'+format);created=run('init',project,'--title','Smoke','--api-version','1.0.0','--openapi',version,'--format',format);assert created.returncode==0,created.stderr

@@ -26,8 +26,8 @@ busyapi_sdk_metadata() {
 import json, sys
 with open(sys.argv[1]) as source:
     value = json.load(source)
-assert value['frameworkVersion'] == '3.47.5', 'Use the pinned Flutter 3.47.5 SDK'
-assert value['dartSdkVersion'] == '3.13.4', 'Use Dart 3.13.4 from the pinned SDK'
+assert value['frameworkVersion'] == '3.50.1', 'Use the pinned Flutter 3.50.1 SDK'
+assert value['dartSdkVersion'] == '3.14.0', 'Use Dart 3.14.0 from the pinned SDK'
 PY
   )
 }

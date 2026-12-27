@@ -1,5 +1,5 @@
 // Adapted from BusyMark's document_status_bar.dart (Apache-2.0).
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../app/busyapi_design.dart';
 

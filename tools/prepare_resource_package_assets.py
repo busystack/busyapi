@@ -17,8 +17,8 @@ ROOT = Path(__file__).resolve().parent.parent
 def prepare(output, dart, contract, notices):
     if platform.system()!='Linux' or platform.machine()!='x86_64':
         raise RuntimeError('The pinned resource-package runtime targets Linux amd64')
-    if 'Dart SDK version: 3.13.4 ' not in subprocess.check_output([str(dart), '--version'], text=True):
-        raise RuntimeError('Use the locked Dart 3.13.4 build SDK; no runtime compiler is downloaded')
+    if 'Dart SDK version: 3.14.0 ' not in subprocess.check_output([str(dart), '--version'], text=True):
+        raise RuntimeError('Use the locked Dart 3.14.0 build SDK; no runtime compiler is downloaded')
     output.mkdir(parents=True, exist_ok=True)
     inputs = [Path(__file__).resolve(), ROOT/'pubspec.lock', ROOT/'tools/dart_dependencies.review.json',
               ROOT/'packages/busyapi_core/pubspec.lock', ROOT/'packages/busyapi_core/pubspec.yaml',
@@ -68,7 +68,7 @@ def prepare(output, dart, contract, notices):
                             '-o', str(target)], cwd=ROOT, check=True)
             copy_atomic(target, loader, 0o755)
             record = Path(stage)/'build.json'
-            record.write_text(json.dumps({'version':1,'inputs':signature,'sdk':'3.13.4',
+            record.write_text(json.dumps({'version':1,'inputs':signature,'sdk':'3.14.0',
                                           'loaderSha256':digest(loader)})+'\n')
             copy_atomic(record, receipt)
     files = {'libexec/busyapi/resource-package-loader':digest(loader)}
@@ -94,7 +94,7 @@ def prepare(output, dart, contract, notices):
         symbols = subprocess.check_output(['readelf','--version-info',str(binary)], text=True)
         versions.update(re.findall(r'Name: ((?:GLIBC|GLIBCXX|CXXABI)_[\d.]+)',symbols))
     descriptor = {'version':1,'producer':'busyapi-resource-package-runtime','producerVersion':'1',
-                  'sourceInputIdentity':signature,'sdk':'3.13.4','node':'24.15.0',
+                  'sourceInputIdentity':signature,'sdk':'3.14.0','node':'24.15.0',
                   'sdkRevision':sdk_revision,
                   'compilerSha256':compiler_digest,
                   'aotRuntimeSha256':runtime_digest,

@@ -13,7 +13,8 @@ import 'package:busyapi/src/app/busyapi_design.dart';
 import 'package:busyapi/src/platform/secret_store.dart';
 import 'package:busyapi/src/workspace/workspace_controller.dart';
 import 'package:busyapi_core/busyapi_core.dart';
-import 'package:flutter/material.dart';
+import 'package:busystack_git_flutter/busystack_git_flutter.dart' as shared;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -84,40 +85,18 @@ void main() {
         ),
       );
       final errors = <Object>[];
-      final contractRow = find.byKey(const ValueKey('openapi.yaml'));
-      final stageContract = find.descendant(
-        of: contractRow,
-        matching: find.byWidgetPredicate(
-          (widget) =>
-              widget is BusyApiCompactIconButton &&
-              widget.tooltip == 'Stage reviewed disk content',
-        ),
-      );
       Future<void> waitFor(bool Function() condition) async {
+        final clock = Stopwatch()..start();
         while (errors.isEmpty &&
-            (!condition() ||
-                find.byType(LinearProgressIndicator).evaluate().isNotEmpty)) {
+            !condition() &&
+            clock.elapsed < const Duration(seconds: 30)) {
           await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
           );
-          await tester.pump(const Duration(milliseconds: 20));
+          await tester.pump(const Duration(milliseconds: 25));
         }
         expect(errors, isEmpty);
-        expect(
-          find.byType(LinearProgressIndicator),
-          findsNothing,
-          reason:
-              'status=${tester.widgetList<BusyApiStatusBox>(find.byType(BusyApiStatusBox)).map((w) => w.message).toList()}; '
-              'reviewed=${contractRow.evaluate().length}',
-        );
-        expect(
-          condition(),
-          true,
-          reason:
-              'status=${tester.widgetList<BusyApiStatusBox>(find.byType(BusyApiStatusBox)).map((w) => w.message).toList()}; '
-              'busy=${find.byType(LinearProgressIndicator).evaluate().length}; '
-              'fields=${tester.widgetList<TextField>(find.byWidgetPredicate((w) => w is TextField)).map((w) => w.controller?.text).toList()}',
-        );
+        expect(condition(), isTrue);
       }
 
       try {
@@ -153,67 +132,51 @@ void main() {
             ),
           ),
         );
-        await tester.tap(find.text('Open Git'));
-        await waitFor(() => stageContract.evaluate().isNotEmpty);
-        expect(find.textContaining('new-api'), findsWidgets);
-        await tester.ensureVisible(stageContract);
-        await tester.tap(stageContract);
+        await tester.runAsync(() => tester.tap(find.text('Open Git')));
+        await waitFor(
+          () => find.byType(shared.GitWorkspace).evaluate().isNotEmpty,
+        );
+        final session = tester
+            .widget<shared.GitWorkspace>(find.byType(shared.GitWorkspace))
+            .session;
+        await waitFor(() => session.snapshot != null);
+        expect(session.snapshot!.head, isNull);
+        expect(session.snapshot!.branch, 'new-api');
+        expect(find.byType(shared.GitCommitView), findsNothing);
+        await tester.tap(find.text('Trust workspace'));
         await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(BusyApiDialogButton, 'Apply'));
+        await tester.tap(find.text('Trust workspace').last);
         await waitFor(
           () =>
-              find.byType(BusyApiRawSourceView).evaluate().isNotEmpty &&
-              stageContract.evaluate().any(
-                (entry) =>
-                    (entry.widget as BusyApiCompactIconButton).onPressed !=
-                    null,
-              ),
+              find.byType(shared.GitCommitView).evaluate().isNotEmpty &&
+              !session.refreshing,
         );
-        await tester.ensureVisible(stageContract);
-        await tester.tap(stageContract);
+        await tester.runAsync(() async {
+          final staged = await session.stagePaths([
+            shared.RepoPath.text('openapi.yaml'),
+          ], reviewed: session.snapshot!);
+          expect(staged?.completed, isTrue, reason: '${staged?.error}');
+          final reviewed = session.snapshot!;
+          final outcome = await session.mutate(
+            shared.CommitIndex(
+              'First native reviewed commit',
+              expectedHead: reviewed.head,
+              expectedIndex: reviewed.indexToken,
+            ),
+          );
+          expect(outcome?.completed, isTrue, reason: '${outcome?.error}');
+        });
+        await tester.tap(find.text('Git Log').first);
         await waitFor(
-          () => find
-              .descendant(of: contractRow, matching: find.byTooltip('Unstage'))
-              .evaluate()
-              .isNotEmpty,
+          () => find.byType(shared.GitLogView).evaluate().isNotEmpty,
         );
-        await waitFor(
-          () =>
-              tester
-                  .widget<TextField>(
-                    find.widgetWithText(TextField, 'Commit message'),
-                  )
-                  .enabled !=
-              false,
-        );
-        await tester.enterText(
-          find.widgetWithText(TextField, 'Commit message'),
-          'First native reviewed commit',
-        );
-        await tester.pump();
-        await waitFor(
-          () =>
-              tester
-                  .widget<ElevatedButton>(
-                    find.widgetWithText(
-                      ElevatedButton,
-                      'Commit reviewed index',
-                    ),
-                  )
-                  .onPressed !=
-              null,
-        );
-        await tester.tap(find.text('Commit reviewed index'));
-        await waitFor(() => find.byTooltip('Unstage').evaluate().isEmpty);
-        tester
-            .widget<BusyApiPopupSelector<int>>(
-              find.byType(BusyApiPopupSelector<int>),
-            )
-            .onSelected(1);
-        await tester.pumpAndSettle();
-        await waitFor(
-          () => find.text('First native reviewed commit').evaluate().isNotEmpty,
-        );
+        await tester.runAsync(() async {
+          final history = await session.client.history(session.repository);
+          expect(
+            history.commits.single.subject,
+            'First native reviewed commit',
+          );
+        });
         expect(contract.readAsStringSync(), contains('title: First'));
       } finally {
         await tester.pumpWidget(const SizedBox.shrink());

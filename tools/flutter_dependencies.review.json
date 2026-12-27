@@ -2,28 +2,28 @@
   "version": 1,
   "scope": "Reviewed original installed Flutter/Linux compiler and native-plugin inputs; source sets are conservative, not AOT symbol reachability.",
   "sdk": {
-    "frameworkVersion": "3.47.5",
-    "frameworkRevision": "6a19cca56475dbfba1478ee68d7bd0c2ef891da1",
-    "engineRevision": "af7e796e161ae0bb1ff0758c71a7105418bd9ded",
-    "engineContentHash": "ab598368592da0064197e2bc15c7f5b0a2c6bb1f",
-    "engineNoticeSha256": "3c0040023a5789bf56d6bf41fd44f08b21758523d41f128fb7dd6beb398d1191",
+    "frameworkVersion": "3.50.1",
+    "frameworkRevision": "ae9b586f34a8443573f82ef57c3bf914a908cbf7",
+    "engineRevision": "4d35714800b9266b6693a58e1225ecd7e9e45ed7",
+    "engineContentHash": "51379e6df48ea8ee7205623b90fe66491cad8df3",
+    "engineNoticeSha256": "0d5050142d6b4605704d8844fcd5656ac23e718cf8f7d1e41149950da5edb4ef",
     "engineNotice": "flutter-sdk/ENGINE-THIRD-PARTY-NOTICES",
     "engineNoticeScope": "Original selected SDK aggregate; actual upstream-engine/native-library licence choices require their separate distribution review."
   },
   "packages": [
     {
       "name": "animated_vector",
-      "version": "0.2.2",
-      "source": "https://pub.dev/packages/animated_vector/versions/0.2.2",
-      "archiveSha256": "f1beb10e6fcfd8bd15abb788e20345def786d1c7391d7c1426bb2a1f2adf2132",
-      "pubspecSha256": "42e6ab3678a88a06b0fa77143927e602851e04d5ae2e4f8f1b82c072096730f3",
+      "version": "0.2.3",
+      "source": "https://pub.dev/packages/animated_vector/versions/0.2.3",
+      "archiveSha256": "44c09df5b11a8416c49dfd7433cc08714308addda61acdd8b97ea87a7d8e8f76",
+      "pubspecSha256": "211d40fee66a576c4f70d1b9c250223d4c847d2b0f4644875dbfc3b2fefb9711",
       "notices": [
         {
           "file": "animated_vector/LICENSE",
           "sha256": "85274b98938da3f9de3ca722ed3c1d1e452612c13f5bb41b88c1e55cfa0ce103"
         }
       ],
-      "sourceSha256": "9b5045aa5c368d7c9610d3a4814fcbb981dfe324849acd6a3cfa9524d451f481",
+      "sourceSha256": "cea96d981d0af48466128b2d58842b3cd87d9d16eae103e46c3a33b96f097d0c",
       "sourceFiles": 14,
       "linuxNativePlugin": false,
       "license": "MIT",
@@ -33,17 +33,17 @@
     },
     {
       "name": "animated_vector_annotations",
-      "version": "0.2.2",
-      "source": "https://pub.dev/packages/animated_vector_annotations/versions/0.2.2",
-      "archiveSha256": "07c1ea603a2096f7eb6f1c2b8f16c3c330c680843ea78b7782a3217c3c53f979",
-      "pubspecSha256": "2848ca97f580ed27aa3265f447439faf054c178f4494a94faa7fcec31bcbc9eb",
+      "version": "0.3.0",
+      "source": "https://pub.dev/packages/animated_vector_annotations/versions/0.3.0",
+      "archiveSha256": "c1bf348882940b64d7b86b8fc09572310a5dc28091cdde8436156844ca15a30d",
+      "pubspecSha256": "318e90cc83fb042992c03ee212717c8e1049a8c2cdf268b7999879600bc82f2e",
       "notices": [
         {
           "file": "animated_vector_annotations/LICENSE",
           "sha256": "85274b98938da3f9de3ca722ed3c1d1e452612c13f5bb41b88c1e55cfa0ce103"
         }
       ],
-      "sourceSha256": "156a35a6907eb98218f1593f9789f6af9dab71f4437509e98d034a830f0f3c87",
+      "sourceSha256": "fedea54cea939337b8f56478bf584f7727321ed9da4be651c55c433ccf93dd46",
       "sourceFiles": 2,
       "linuxNativePlugin": false,
       "license": "MIT",
@@ -74,6 +74,26 @@
       "purpose": "Transitive vector/SVG image and codec support; original third-party codec notices retained.",
       "distribution": "Selected compiler source input; AOT may remove unused symbols. No package tree, development executables, probes, or non-Linux native implementation is distributed.",
       "obligations": "Retain original main and LICENSE-other.md codec grants/copyrights/disclaimers, including zlib.js/JZLib/bzip2/PointyCastle attribution. Respect no-endorsement, origin and altered-source conditions. No BusyAPI codec modification."
+    },
+    {
+      "name": "args",
+      "version": "2.7.0",
+      "source": "https://pub.dev/packages/args/versions/2.7.0",
+      "archiveSha256": "d0481093c50b1da8910eb0bb301626d4d8eb7284aa739614d2b394ee09e3ea04",
+      "pubspecSha256": "2b4cd847855bfce84a3dabae75c216974804e068c1ed0a5d663abb7d63006303",
+      "notices": [
+        {
+          "file": "args/LICENSE",
+          "sha256": "dfb09c74e29386cd3e2719f32d4995d59526179753931d31840757c77fbf2791"
+        }
+      ],
+      "sourceSha256": "e15e640b10eea617d586278df98d55780f85ec08d17331e986ffdbd75b4c98c5",
+      "sourceFiles": 12,
+      "linuxNativePlugin": false,
+      "license": "BSD-3-Clause",
+      "purpose": "Argument parsing used by the shared Dart dependency closure.",
+      "distribution": "Selected compiler or Linux plugin input. Original release notices retained.",
+      "obligations": "Retain original copyright, licence conditions and disclaimer. Preserve supplied attribution."
     },
     {
       "name": "assorted_layout_widgets",
@@ -136,6 +156,46 @@
       "obligations": "Retain original copyright, redistribution conditions and disclaimer in source and binary documentation; no endorsement."
     },
     {
+      "name": "busystack_git",
+      "version": "0.1.1",
+      "source": "https://github.com/busystack/busystack_git/tree/24467ba0911ae2dacf5004e8634ecc5bb5804d75",
+      "revision": "24467ba0911ae2dacf5004e8634ecc5bb5804d75",
+      "pubspecSha256": "900f4a6ab9d5505ce4b66584009b62cc393aa7442093db8bfb8b7299ac257267",
+      "notices": [
+        {
+          "file": "busystack_git/LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        }
+      ],
+      "sourceSha256": "d97aaaddaaaa56995de533e32d6fd0987734530ba128a0cf6dd042c7f73deafb",
+      "sourceFiles": 31,
+      "linuxNativePlugin": false,
+      "license": "Apache-2.0",
+      "purpose": "Shared Git engine and typed workflow transport.",
+      "distribution": "Selected compiler or Linux plugin input. Original release notices retained.",
+      "obligations": "Retain original copyright, licence conditions and disclaimer. Preserve supplied attribution."
+    },
+    {
+      "name": "busystack_git_flutter",
+      "version": "0.3.0",
+      "source": "https://github.com/busystack/busystack_git_flutter/tree/e3d115018737ed689eb16f077a48f9b5c2c6a1d3",
+      "revision": "e3d115018737ed689eb16f077a48f9b5c2c6a1d3",
+      "pubspecSha256": "ebda7e125b81d9b35a6be434181b73f49af5568c918578396e6639cd425e37e3",
+      "notices": [
+        {
+          "file": "busystack_git_flutter/LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        }
+      ],
+      "sourceSha256": "462d53910bd7bec75c6089e83fd25ab55db2979160d838ec8c7e19ad36ea3d74",
+      "sourceFiles": 51,
+      "linuxNativePlugin": true,
+      "license": "Apache-2.0",
+      "purpose": "Shared Git rendering, native workflow controls and Linux accessibility plugin.",
+      "distribution": "Selected compiler or Linux plugin input. Original release notices retained.",
+      "obligations": "Retain original copyright, licence conditions and disclaimer. Preserve supplied attribution."
+    },
+    {
       "name": "characters",
       "version": "1.4.1",
       "source": "https://pub.dev/packages/characters/versions/1.4.1",
@@ -157,17 +217,17 @@
     },
     {
       "name": "clock",
-      "version": "1.1.2",
-      "source": "https://pub.dev/packages/clock/versions/1.1.2",
-      "archiveSha256": "fddb70d9b5277016c77a80201021d40a2247104d9f4aa7bab7157b7e3f05b84b",
-      "pubspecSha256": "0089e7447cd2f74865403d69b5fab16fefa54fa3a04b9453a3c23c114752e35e",
+      "version": "1.1.3",
+      "source": "https://pub.dev/packages/clock/versions/1.1.3",
+      "archiveSha256": "e51d50bca3217c9a9fa2b41a30e4a38971133f5f9ec7a3d57bae095007f1d28e",
+      "pubspecSha256": "fa84373a6d748d8b6b6f26d4ee34186e01958a58f5f7b9de6282061a446f806c",
       "notices": [
         {
           "file": "clock/LICENSE",
           "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
         }
       ],
-      "sourceSha256": "ec107430b544b35c055ce2ccdf89419af2eb2c2d69629445ba919163fa8bbdd4",
+      "sourceSha256": "c0f9ff1f12f8c87b08bcfe68edef914773d80d0701a7443911b166c90664ba55",
       "sourceFiles": 5,
       "linuxNativePlugin": false,
       "license": "Apache-2.0",
@@ -256,18 +316,38 @@
       "obligations": "Retain original copyright, redistribution conditions and disclaimer in source and binary documentation; no endorsement."
     },
     {
+      "name": "cupertino_ui",
+      "version": "1.1.7",
+      "source": "https://pub.dev/packages/cupertino_ui/versions/1.1.7",
+      "archiveSha256": "c3eaf7f5bdfee36deb0b14a4cbf7602f1b6b8d8b8576b81f38fc08c25881c94c",
+      "pubspecSha256": "6b0eab5c90ed4c4f8963f8986aa8bdc0e2edf569ff13c713e3bb706591a233b0",
+      "notices": [
+        {
+          "file": "cupertino_ui/LICENSE",
+          "sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d"
+        }
+      ],
+      "sourceSha256": "94a7213aec2298a81b27b52f390da16c2747fc320ff18a8a7f2ba512d0403958",
+      "sourceFiles": 174,
+      "linuxNativePlugin": false,
+      "license": "BSD-3-Clause",
+      "purpose": "Flutter widget primitives reached by Material UI.",
+      "distribution": "Selected compiler or Linux plugin input. Original release notices retained.",
+      "obligations": "Retain original copyright, licence conditions and disclaimer. Preserve supplied attribution."
+    },
+    {
       "name": "dbus",
-      "version": "0.7.13",
-      "source": "https://pub.dev/packages/dbus/versions/0.7.13",
-      "archiveSha256": "792974a4007974fbc5c1b5433eb2330a9db3e368c3f906253af4c007d0f49a91",
-      "pubspecSha256": "6ab51039b47c1509efd19d09e3730f79dc9e5c03d5966cefd2dd87193a064851",
+      "version": "0.8.1",
+      "source": "https://pub.dev/packages/dbus/versions/0.8.1",
+      "archiveSha256": "fe6b46eae35441227e9e750656d06a4f40c230fe96e4390da7d7ebc69a60f0b3",
+      "pubspecSha256": "b73b212cb2dc5a48ee8357897813ac7bd902c2bba2d9739484827bb5c563e229",
       "notices": [
         {
           "file": "dbus/LICENSE",
           "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5"
         }
       ],
-      "sourceSha256": "093c2c38ee41deb0e68ecbb43fd89a10495bf2d67b86aa059d61137bf355e3f2",
+      "sourceSha256": "6a565267d7aaf7e6cc5e05bb9f5b2fd4fea3c6b527e9562284c01bea381185c1",
       "sourceFiles": 38,
       "linuxNativePlugin": false,
       "license": "MPL-2.0",
@@ -497,16 +577,16 @@
     },
     {
       "name": "flutter",
-      "version": "3.47.5",
-      "source": "https://github.com/flutter/flutter/tree/6a19cca56475dbfba1478ee68d7bd0c2ef891da1/packages/flutter",
-      "pubspecSha256": "0b3422388c8001cfe2d3b82607902178342ab7f5014d03461d100b5fee027d0a",
+      "version": "3.50.1",
+      "source": "https://github.com/flutter/flutter/tree/ae9b586f34a8443573f82ef57c3bf914a908cbf7/packages/flutter",
+      "pubspecSha256": "bd15e303728baff76fef706640d5e34a0dcd1c0d10e715dbcd8423f8808ed7f7",
       "notices": [
         {
           "file": "flutter/LICENSE",
           "sha256": "a598db94b6290ffbe10b5ecf911057b6a943351c727fdda9e5f2891d68700a20"
         }
       ],
-      "sourceSha256": "c695db5e96044f7407d7da0f70e338e54795b6d18e88a6123f5f3e015f492df4",
+      "sourceSha256": "cda3f6ce2af2f56797caa748b397cfb089cd5c52f007e0bb4e2042d7992bc6d5",
       "sourceFiles": 731,
       "linuxNativePlugin": false,
       "license": "BSD-3-Clause",
@@ -516,9 +596,9 @@
     },
     {
       "name": "flutter_localizations",
-      "version": "3.47.5",
-      "source": "https://github.com/flutter/flutter/tree/6a19cca56475dbfba1478ee68d7bd0c2ef891da1/packages/flutter_localizations",
-      "pubspecSha256": "b2acbef033f4674f0b862daa4127146e6025566ee0045bc733cc8107756fb957",
+      "version": "3.50.1",
+      "source": "https://github.com/flutter/flutter/tree/ae9b586f34a8443573f82ef57c3bf914a908cbf7/packages/flutter_localizations",
+      "pubspecSha256": "26d011ce628899e8cac5951838bfd43232ecb93d564b784f21bbbb3c59917b66",
       "notices": [
         {
           "file": "flutter_localizations/FLUTTER-LICENSE",
@@ -526,8 +606,8 @@
           "inheritedFrom": "Flutter SDK LICENSE"
         }
       ],
-      "sourceSha256": "6446002d3ca65488c13641bb9513d55b60ff73962fabe911af1b50814c8dea20",
-      "sourceFiles": 357,
+      "sourceSha256": "824ad4f5a976191abf3fb4cdec4bf5755d03d1acba71ec643c6922b48fa765de",
+      "sourceFiles": 360,
       "linuxNativePlugin": false,
       "license": "BSD-3-Clause",
       "purpose": "Selected Flutter native widget/semantics/localization framework; upstream engine has a separate source/notice review.",
@@ -576,9 +656,9 @@
     },
     {
       "name": "flutter_test",
-      "version": "3.47.5",
-      "source": "https://github.com/flutter/flutter/tree/6a19cca56475dbfba1478ee68d7bd0c2ef891da1/packages/flutter_test",
-      "pubspecSha256": "9596f58e0496dc277dd753a706feb4cc3495202c8a381ab4b14008d436074b54",
+      "version": "3.50.1",
+      "source": "https://github.com/flutter/flutter/tree/ae9b586f34a8443573f82ef57c3bf914a908cbf7/packages/flutter_test",
+      "pubspecSha256": "73ca55942eccb4171b3b15086949aebc47ea590f8ef80ca0a7bb5862ad17b632",
       "notices": [
         {
           "file": "flutter_test/FLUTTER-LICENSE",
@@ -586,8 +666,8 @@
           "inheritedFrom": "Flutter SDK LICENSE"
         }
       ],
-      "sourceSha256": "69841b201ca5fdb1c78a007fe8c0acd4cdcc0ba7aa3ae55ea6ce1b1f8b009d39",
-      "sourceFiles": 49,
+      "sourceSha256": "0921e005476558506ae3df3a6c0a6000ae39cf8ba29704c3d40278412d7314d5",
+      "sourceFiles": 50,
       "linuxNativePlugin": false,
       "license": "BSD-3-Clause",
       "purpose": "Conservative compiler input reached through the selected Flutter/Riverpod imports; not a shipped test runner or development executable.",
@@ -616,17 +696,17 @@
     },
     {
       "name": "gsettings",
-      "version": "0.2.8",
-      "source": "https://pub.dev/packages/gsettings/versions/0.2.8",
-      "archiveSha256": "1b0ce661f5436d2db1e51f3c4295a49849f03d304003a7ba177d01e3a858249c",
-      "pubspecSha256": "5c026da38c0777b7c40b2b8f15c25771c4fc9c523244d2303a029d02fdeaae39",
+      "version": "0.2.9",
+      "source": "https://pub.dev/packages/gsettings/versions/0.2.9",
+      "archiveSha256": "5e3e299b871a16d142691aa91595a4d73bab7a7fa65d53db0bf2c576959aaefc",
+      "pubspecSha256": "4d5c1edd885b651c77ecc6d3718c83ecdeed8eaa753ec9a7336bad4358a60c8c",
       "notices": [
         {
           "file": "gsettings/LICENSE",
           "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5"
         }
       ],
-      "sourceSha256": "23b885e7b5fb797cf0fc4e8d53c3bd07d9f44df697fed6ec77adac346c477636",
+      "sourceSha256": "b9b6e7614abdfd5beef42d17aaf907b447339872c9e45cf47981821ffa052e42",
       "sourceFiles": 13,
       "linuxNativePlugin": false,
       "license": "MPL-2.0",
@@ -696,10 +776,10 @@
     },
     {
       "name": "image",
-      "version": "4.9.1",
-      "source": "https://pub.dev/packages/image/versions/4.9.1",
-      "archiveSha256": "6300175e00616bbc832e2fc91bfa4d776af5402c81c7151bee6905bb08473c52",
-      "pubspecSha256": "e2c76379a0c8e1836cebadae7c3b7f1809ffd83495caf3e1240e97d11fd29567",
+      "version": "4.10.1",
+      "source": "https://pub.dev/packages/image/versions/4.10.1",
+      "archiveSha256": "a1e7f4951e538a568e14b856702afc9ae1d2f4b202daced8d22c1b9cd211ce89",
+      "pubspecSha256": "b22710f05f64a9b158b3e0da3b39cef951aa3dc539b90c06125b8a6a19798cf7",
       "notices": [
         {
           "file": "image/LICENSE",
@@ -710,8 +790,8 @@
           "sha256": "dea0e9e446e57c0987d241d5471e47e7b66796fb286706ec993c3fa6696cb08e"
         }
       ],
-      "sourceSha256": "b4de2fc1ac7fb0b99640a4bda7040588aaaf994e1a165d0ac68c3602826f8eed",
-      "sourceFiles": 352,
+      "sourceSha256": "0936102104f7ce7560c4b16c972fb3f7fcfcbeea14a8a3443671a79d1d2826d6",
+      "sourceFiles": 384,
       "linuxNativePlugin": false,
       "license": "MIT AND Apache-2.0 AND BSD-3-Clause",
       "purpose": "Transitive vector/SVG image and codec support; original third-party codec notices retained.",
@@ -819,6 +899,26 @@
       "obligations": "Retain original copyright, redistribution conditions and disclaimer in source and binary documentation; no endorsement."
     },
     {
+      "name": "listen",
+      "version": "1.0.1",
+      "source": "https://pub.dev/packages/listen/versions/1.0.1",
+      "archiveSha256": "47501a08016a43fcad79252439d723f50f14f88fa7bfd8a177e0a417e5c9e1f2",
+      "pubspecSha256": "f81a25f4be8ff0ca03effb7b62d280519ad08a49cafc63e8d0c5d2a0176158e3",
+      "notices": [
+        {
+          "file": "listen/LICENSE",
+          "sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d"
+        }
+      ],
+      "sourceSha256": "a96c5304c911eedab51a2a40c6ab3dd9834a11e53be63377c8cfc5eb19de52e1",
+      "sourceFiles": 2,
+      "linuxNativePlugin": false,
+      "license": "BSD-3-Clause",
+      "purpose": "Listenable utilities used by Flutter widget packages.",
+      "distribution": "Selected compiler or Linux plugin input. Original release notices retained.",
+      "obligations": "Retain original copyright, licence conditions and disclaimer. Preserve supplied attribution."
+    },
+    {
       "name": "markdown",
       "version": "7.3.1",
       "source": "https://pub.dev/packages/markdown/versions/7.3.1",
@@ -877,6 +977,26 @@
       "purpose": "Native theme/accent color calculations.",
       "distribution": "Selected compiler source input; AOT may remove unused symbols. No package tree, development executables, probes, or non-Linux native implementation is distributed.",
       "obligations": "Retain Apache 2.0 text and applicable original attribution/NOTICE material; mark modifications if made. Patent/trademark conditions remain applicable; no BusyAPI vendor modification."
+    },
+    {
+      "name": "material_ui",
+      "version": "1.1.0",
+      "source": "https://pub.dev/packages/material_ui/versions/1.1.0",
+      "archiveSha256": "7ba1ca315d50a004791dbab290417c52a61466d56db2822fe3c5c2994903110c",
+      "pubspecSha256": "b4446efe5583a3da89e4d7918e8b94b87ae63be42c7f217b5bc55b60d7b8f895",
+      "notices": [
+        {
+          "file": "material_ui/LICENSE",
+          "sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d"
+        }
+      ],
+      "sourceSha256": "ad9059510b157d91341e3fa23151c5c33f85785d7a17974a6b9a0dabed310693",
+      "sourceFiles": 335,
+      "linuxNativePlugin": false,
+      "license": "BSD-3-Clause",
+      "purpose": "Flutter Material composition and themes shared with Yaru.",
+      "distribution": "Selected compiler or Linux plugin input. Original release notices retained.",
+      "obligations": "Retain original copyright, licence conditions and disclaimer. Preserve supplied attribution."
     },
     {
       "name": "meta",
@@ -980,18 +1100,18 @@
     },
     {
       "name": "platform",
-      "version": "3.1.6",
-      "source": "https://pub.dev/packages/platform/versions/3.1.6",
-      "archiveSha256": "5d6b1b0036a5f331ebc77c850ebc8506cbc1e9416c27e59b439f917a902a4984",
-      "pubspecSha256": "f5a5f8d6babddb3fe6d7ed437537383a5e1c18d36b7e485d381ea528040bf64f",
+      "version": "3.2.0",
+      "source": "https://pub.dev/packages/platform/versions/3.2.0",
+      "archiveSha256": "a36d119c13416516a7b5913fbe8af8531e11633d784c550b2125f76c758524ec",
+      "pubspecSha256": "e120e64b439cab12ec40c115763daa633f05400c553dda40be909a7e0f0aef6b",
       "notices": [
         {
           "file": "platform/LICENSE",
           "sha256": "143839f62c9b7f88143ea9f688361c27050888acde7696b34e04414bd254fafc"
         }
       ],
-      "sourceSha256": "12c39d71d6577ad831b12aa2af779a021aab4b1f98dfe76358159a14753b4c7d",
-      "sourceFiles": 4,
+      "sourceSha256": "2d4106092751e7bfd12ddd6be56646922ca2e54e1dfa980f72b20b74ce571ac2",
+      "sourceFiles": 17,
       "linuxNativePlugin": false,
       "license": "BSD-3-Clause",
       "purpose": "Imported source-location, parsing and platform/path support.",
@@ -1180,17 +1300,17 @@
     },
     {
       "name": "stack_trace",
-      "version": "1.12.1",
-      "source": "https://pub.dev/packages/stack_trace/versions/1.12.1",
-      "archiveSha256": "8b27215b45d22309b5cddda1aa2b19bdfec9df0e765f2de506401c071d38d1b1",
-      "pubspecSha256": "4a268375024e12885ed4d195dbb5a9fc168b43e867932efcf80bebb87ca75520",
+      "version": "1.12.2",
+      "source": "https://pub.dev/packages/stack_trace/versions/1.12.2",
+      "archiveSha256": "277654b3034d17ac6f9f1cb5595db011b1d5d41e8806866db28e0abaa101c490",
+      "pubspecSha256": "344b6425b2bfce54cadd1b45fa9d92f486c87a77c268954c9310b7ea12c7ea77",
       "notices": [
         {
           "file": "stack_trace/LICENSE",
           "sha256": "ff0b91d4f3c32b25cb6ec84985e8da89b0ba2a2b2f7eef353cda5e5423a20390"
         }
       ],
-      "sourceSha256": "f57d816d04d2c9bd67b301ca2fd23b4e6b4689fe4ab39d721339f6590131db27",
+      "sourceSha256": "09ad0b6f8891acd284a559792e95ad27ea5b43c1dd67aba0c76f853fe7e05eb1",
       "sourceFiles": 10,
       "linuxNativePlugin": false,
       "license": "BSD-3-Clause",
@@ -1280,17 +1400,17 @@
     },
     {
       "name": "test",
-      "version": "1.31.1",
-      "source": "https://pub.dev/packages/test/versions/1.31.1",
-      "archiveSha256": "ca578dc12bb8b2f40b67b7d3bd2fac4f31c01a6ff7130a14e2597b919934507f",
-      "pubspecSha256": "ceddf4148e4e58654efb8965232596da97756c807b0ec57d1b45d14690740f9f",
+      "version": "1.32.0",
+      "source": "https://pub.dev/packages/test/versions/1.32.0",
+      "archiveSha256": "de5d145b0afff7921e5e788a880f52d7e5f3ae24068a202f6fd3b58e4ba26323",
+      "pubspecSha256": "262e0b3a0f5ea96769e3e8073a718abd23c44d9d368040f5eaa9c6260410b7ff",
       "notices": [
         {
           "file": "test/LICENSE",
           "sha256": "3c32b53167c7dae9190c38dab5dd9fe1789c53623ebc7d1babcb29914c5b3f16"
         }
       ],
-      "sourceSha256": "9681581018615edfb3bd20b7359328f8e844391b86cf953ca2bdf3cebb1d413e",
+      "sourceSha256": "d54999665e20b8ed07a0046a2fa47310fc949b264a80b9c07078029c831eed6c",
       "sourceFiles": 39,
       "linuxNativePlugin": false,
       "license": "BSD-3-Clause",
@@ -1300,17 +1420,17 @@
     },
     {
       "name": "test_api",
-      "version": "0.7.12",
-      "source": "https://pub.dev/packages/test_api/versions/0.7.12",
-      "archiveSha256": "2a122cbe059f8b610d3a5415f42e255b6c17b1f21eee1d960f31080237fb4f11",
-      "pubspecSha256": "50cbb715c5dcc6cb62f9b682456dd6ba96d85abffc8f02e4b3f9c40b0a014fbb",
+      "version": "0.7.14",
+      "source": "https://pub.dev/packages/test_api/versions/0.7.14",
+      "archiveSha256": "0a10344e901e5b2e63819567951cb6a06673ed6b84f40462188ff5a0c41f371f",
+      "pubspecSha256": "e716168286c1a670a23f9e70b6282c37658b3c73885b31bfc922b9189ae7831d",
       "notices": [
         {
           "file": "test_api/LICENSE",
           "sha256": "ff1b9f0df9036c04be424b1e3ce12789bea880ad5ffc3a48e069ae2d40a087a4"
         }
       ],
-      "sourceSha256": "ef7a7d82470e7a111c09297a84fc47387960a2399d30e61ada1b21303f74cc29",
+      "sourceSha256": "21adc8f1020d7423c4fcb55ec50aa7f9819e48bda3e0443f13aa849e2c6a6dc5",
       "sourceFiles": 44,
       "linuxNativePlugin": false,
       "license": "BSD-3-Clause",
@@ -1320,18 +1440,18 @@
     },
     {
       "name": "test_core",
-      "version": "0.6.18",
-      "source": "https://pub.dev/packages/test_core/versions/0.6.18",
-      "archiveSha256": "d2e98ec12998368dc59ddd47ab709f2cd55acd6b66dc7db764455a44082f4bc5",
-      "pubspecSha256": "cc92e721abe75942c5769586abe7884cfa50e7dd10c9791ff0baef43b82e9486",
+      "version": "0.6.20",
+      "source": "https://pub.dev/packages/test_core/versions/0.6.20",
+      "archiveSha256": "80f3fb49087454e07e7e07c67578cfdd156c8c3a5227d8b3f47c7b2d019c2e93",
+      "pubspecSha256": "71e51950b1de6d25d11a32063b2ec425880f0ba7e0115d83a6a94311a6d01990",
       "notices": [
         {
           "file": "test_core/LICENSE",
           "sha256": "ff1b9f0df9036c04be424b1e3ce12789bea880ad5ffc3a48e069ae2d40a087a4"
         }
       ],
-      "sourceSha256": "cbcf7ccc6862d6ae9e4487052cd26c93bf30776a646a29c96ca6f4c305a3a5b0",
-      "sourceFiles": 75,
+      "sourceSha256": "8af5a2cb84280737b47d8c51f359da8d8a3b08714158104d05abc036334257a0",
+      "sourceFiles": 78,
       "linuxNativePlugin": false,
       "license": "BSD-3-Clause",
       "purpose": "Conservative compiler input reached through the selected Flutter/Riverpod imports; not a shipped test runner or development executable.",
@@ -1440,17 +1560,17 @@
     },
     {
       "name": "vector_math",
-      "version": "2.4.2",
-      "source": "https://pub.dev/packages/vector_math/versions/2.4.2",
-      "archiveSha256": "f36f9f3be64c6198714492bb455c11056e33e2f85d9a0b676a48301e44fdcf47",
-      "pubspecSha256": "a9607bae21e0a36a03558558995828c89af0b0eccbc80581a396f634fcd07486",
+      "version": "2.4.3",
+      "source": "https://pub.dev/packages/vector_math/versions/2.4.3",
+      "archiveSha256": "92b9910f66ed1057fd4da7b040ae7c74cafacf885bdc81be496928d5049b032d",
+      "pubspecSha256": "5cf789d71513a24a68490b275e4ff96a79ecdcd88e9910efdc8e1cdbc1c55254",
       "notices": [
         {
           "file": "vector_math/LICENSE",
           "sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d"
         }
       ],
-      "sourceSha256": "de3f889b3c950981a5605830246cb75067c5a01c1d5e891e21f7fe95e47d7722",
+      "sourceSha256": "463cbde467a0590955f1433c7cb07d0ba8c035053d25e43857730088c4239907",
       "sourceFiles": 73,
       "linuxNativePlugin": false,
       "license": "BSD-3-Clause",
@@ -1560,18 +1680,18 @@
     },
     {
       "name": "yaru",
-      "version": "10.2.0",
-      "source": "https://pub.dev/packages/yaru/versions/10.2.0",
-      "archiveSha256": "95e801c52dfda458bcb772baee6b2575c711fd951616a24910d6d30e70f5fb0d",
-      "pubspecSha256": "f8d54a2d4fdfeb5108fc455373b43e0090738b3be1ced1593ecae358b0b77921",
+      "version": "12.0.0",
+      "source": "https://pub.dev/packages/yaru/versions/12.0.0",
+      "archiveSha256": "22b000cd45d8fe6bc5d2e76df83f7aa81d903ac09f463360d9a2f72f2226e05e",
+      "pubspecSha256": "e87a179c7e6bb72fb80abd1a6f63fa8420f7036b67d7c0adc2f0caf5c7452a5c",
       "notices": [
         {
           "file": "yaru/LICENSE",
-          "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5"
+          "sha256": "2684de17300e0a434686f1ec7f8af6045207a4b457a3fe04b2b9ce655e7c5d50"
         }
       ],
-      "sourceSha256": "21d292a563596b77996df76453e4bc7e27e5d8d5fa37a21f3a235fb7c1a58570",
-      "sourceFiles": 105,
+      "sourceSha256": "510f81a4904d88784de4464476b56286b632d53c3aeccc9f7cd953d8440dbdb1",
+      "sourceFiles": 106,
       "linuxNativePlugin": false,
       "license": "MPL-2.0",
       "purpose": "Established Yaru native widgets and Linux window integration; unmodified covered library/native sources made available separately.",

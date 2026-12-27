@@ -102,7 +102,7 @@ class ResourcePackageAssets(unittest.TestCase):
         self.assertNotIn('webkit',json.dumps(record).lower())
         dart=json.loads((self.bundle/'share/licenses/busyapi-dart/dependencies.json').read_bytes())
         self.assertEqual(dart['scope'],'headless-core-production-closure')
-        self.assertEqual(dart['sdk'],'3.13.4')
+        self.assertEqual(dart['sdk'],'3.14.0')
         self.assertFalse(any(p['license'].startswith('GPL') for p in dart['packages']))
         self.assertTrue((self.bundle/'share/licenses/busyapi-engine/NODE-LICENSE').is_file())
 

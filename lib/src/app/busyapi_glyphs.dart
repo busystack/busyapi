@@ -1,6 +1,6 @@
 // Adapted from BusyMark, Copyright 2026 BusyStack (Apache-2.0).
 // Modified for BusyAPI namespaces and contract authoring.
-import 'package:flutter/material.dart' show Icons;
+import 'package:material_ui/material_ui.dart' show Icons;
 import 'package:flutter/widgets.dart';
 import 'package:yaru/yaru.dart';
 
@@ -24,6 +24,7 @@ abstract final class BusyApiGlyphs {
   static const IconData code = YaruIcons.code;
   static const IconData codeBlock = YaruIcons.terminal;
   static const IconData downArrow = YaruIcons.pan_down;
+  static const IconData leftArrow = YaruIcons.pan_start;
   static const IconData rightArrow = YaruIcons.pan_end;
   static const IconData copy = YaruIcons.copy;
   static const IconData cut = YaruIcons.cut;

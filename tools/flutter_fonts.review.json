@@ -1,19 +1,19 @@
 {
   "version": 1,
-  "frameworkRevision": "6a19cca56475dbfba1478ee68d7bd0c2ef891da1",
+  "frameworkRevision": "ae9b586f34a8443573f82ef57c3bf914a908cbf7",
   "package": {
     "name": "yaru",
-    "version": "10.2.0",
-    "pubspecSha256": "f8d54a2d4fdfeb5108fc455373b43e0090738b3be1ced1593ecae358b0b77921",
-    "archiveSha256": "95e801c52dfda458bcb772baee6b2575c711fd951616a24910d6d30e70f5fb0d"
+    "version": "12.0.0",
+    "pubspecSha256": "e87a179c7e6bb72fb80abd1a6f63fa8420f7036b67d7c0adc2f0caf5c7452a5c",
+    "archiveSha256": "22b000cd45d8fe6bc5d2e76df83f7aa81d903ac09f463360d9a2f72f2226e05e"
   },
   "groups": [
     {
       "name": "Ubuntu",
       "package": "yaru",
-      "version": "10.2.0",
-      "source": "https://pub.dev/api/archives/yaru-10.2.0.tar.gz",
-      "archiveSha256": "95e801c52dfda458bcb772baee6b2575c711fd951616a24910d6d30e70f5fb0d",
+      "version": "12.0.0",
+      "source": "https://pub.dev/api/archives/yaru-12.0.0.tar.gz",
+      "archiveSha256": "22b000cd45d8fe6bc5d2e76df83f7aa81d903ac09f463360d9a2f72f2226e05e",
       "license": "Ubuntu-font-1.0",
       "copyright": "Copyright 2010,2011 Canonical Ltd.; Ubuntu Mono metadata: Copyright 2011 Canonical Ltd.",
       "purpose": "Existing native typography",
@@ -21,19 +21,19 @@
       "notices": [
         {
           "file": "assets/fonts/LICENCE.txt",
-          "sha256": "2f0015108d68627bd788d313f529c21ff4da2c2c42a5e1f3883acc83480f9002"
+          "sha256": "0cebe8aa1ba75c4fdf57946d6109ed0a8ce12ae6bb420bad4e4f302c5c147d78"
         },
         {
           "file": "assets/fonts/copyright.txt",
-          "sha256": "7157a91522724ce079ddfa533a1b1025e31d3b227e194cf8d801593ba6929147"
+          "sha256": "1f73387df7d73290542727e4fd6cc35d4af03058c994de9c404cd2e4fbba8e3a"
         },
         {
           "file": "assets/fonts/TRADEMARKS.txt",
-          "sha256": "e8119cf38bda67ffbf5cdd59aabf2bcaf02033b42f6d591cf3704a147a57ed2d"
+          "sha256": "3b827b794241042bdc42f4869def0139da334b90fb8805baa098eaa019f9c3e0"
         },
         {
           "file": "assets/fonts/README.txt",
-          "sha256": "b250a23f112fd03648aef309a51daf7759c048146d405bc91be86d2e1de16d97"
+          "sha256": "f986df5d3979b54d83679b2e17a320dc5637df87262768f5ab52e29f6632be48"
         }
       ],
       "fonts": [
@@ -84,9 +84,9 @@
     {
       "name": "YaruIcons",
       "package": "yaru",
-      "version": "10.2.0",
-      "source": "https://pub.dev/api/archives/yaru-10.2.0.tar.gz",
-      "archiveSha256": "95e801c52dfda458bcb772baee6b2575c711fd951616a24910d6d30e70f5fb0d",
+      "version": "12.0.0",
+      "source": "https://pub.dev/api/archives/yaru-12.0.0.tar.gz",
+      "archiveSha256": "22b000cd45d8fe6bc5d2e76df83f7aa81d903ac09f463360d9a2f72f2226e05e",
       "license": "CC-BY-SA-4.0",
       "copyright": "Yaru contributors; font metadata: Copyright icon_font_generator 2025",
       "purpose": "Existing native control icon font",
@@ -94,11 +94,11 @@
       "notices": [
         {
           "file": "assets/LICENSE.CCBYSA",
-          "sha256": "7a8af68d18de818e54697230278c0ade42e6bac15d4116ef9560f74176431118"
+          "sha256": "0556d775dd4821dc6721110754c82cab5e077214241eec15c7a8f120c78951f0"
         },
         {
           "file": "README.md",
-          "sha256": "ea258069439fd477f290896c4f6d77b6473fe30eebbd63e1eb180dc192125e37"
+          "sha256": "968401067434922de5f7510e0fa2f896091444197374559fa7750d0ae7d6efa2"
         }
       ],
       "fonts": [
@@ -114,9 +114,9 @@
     {
       "name": "UbuntuMono",
       "package": "yaru",
-      "version": "10.2.0",
-      "source": "https://pub.dev/api/archives/yaru-10.2.0.tar.gz",
-      "archiveSha256": "95e801c52dfda458bcb772baee6b2575c711fd951616a24910d6d30e70f5fb0d",
+      "version": "12.0.0",
+      "source": "https://pub.dev/api/archives/yaru-12.0.0.tar.gz",
+      "archiveSha256": "22b000cd45d8fe6bc5d2e76df83f7aa81d903ac09f463360d9a2f72f2226e05e",
       "license": "Ubuntu-font-1.0",
       "copyright": "Copyright 2010,2011 Canonical Ltd.; Ubuntu Mono metadata: Copyright 2011 Canonical Ltd.",
       "purpose": "Existing native typography",
@@ -124,19 +124,19 @@
       "notices": [
         {
           "file": "assets/fonts/LICENCE.txt",
-          "sha256": "2f0015108d68627bd788d313f529c21ff4da2c2c42a5e1f3883acc83480f9002"
+          "sha256": "0cebe8aa1ba75c4fdf57946d6109ed0a8ce12ae6bb420bad4e4f302c5c147d78"
         },
         {
           "file": "assets/fonts/copyright.txt",
-          "sha256": "7157a91522724ce079ddfa533a1b1025e31d3b227e194cf8d801593ba6929147"
+          "sha256": "1f73387df7d73290542727e4fd6cc35d4af03058c994de9c404cd2e4fbba8e3a"
         },
         {
           "file": "assets/fonts/TRADEMARKS.txt",
-          "sha256": "e8119cf38bda67ffbf5cdd59aabf2bcaf02033b42f6d591cf3704a147a57ed2d"
+          "sha256": "3b827b794241042bdc42f4869def0139da334b90fb8805baa098eaa019f9c3e0"
         },
         {
           "file": "assets/fonts/README.txt",
-          "sha256": "b250a23f112fd03648aef309a51daf7759c048146d405bc91be86d2e1de16d97"
+          "sha256": "f986df5d3979b54d83679b2e17a320dc5637df87262768f5ab52e29f6632be48"
         }
       ],
       "fonts": [

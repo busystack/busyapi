@@ -1,12 +1,13 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:busystack_git/busystack_git.dart' as shared;
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 import 'engine_process.dart';
+import 'git_runtime.dart';
 import 'model.dart';
 import 'project.dart';
 import 'storage.dart';
@@ -90,7 +91,6 @@ class _GitResult {
   final int exitCode;
   final Uint8List stdout, stderr;
   String get out => utf8.decode(stdout, allowMalformed: true);
-  String get err => utf8.decode(stderr, allowMalformed: true);
 }
 
 /// Immutable bytes displayed by one repository/path/mode review. Only its
@@ -124,7 +124,15 @@ class GitFileReview {
 }
 
 class GitRepository {
-  GitRepository._(this.info, this.executable, this._trusted);
+  GitRepository._(
+    this.info,
+    this.executable,
+    this._trusted,
+    this._repository,
+    this._engine,
+  );
+  final shared.RepositoryId _repository;
+  final shared.GitEngine _engine;
   final GitRepositoryInfo info;
   final String executable;
 
@@ -151,7 +159,8 @@ class GitRepository {
             source.startsWith('./') ||
             source.startsWith('../') ||
             p.isAbsolute(source))) {
-      source = p.normalize(p.join(sourceDirectory ?? p.current, source));
+      final local = p.normalize(p.join(sourceDirectory ?? p.current, source));
+      source = Uri.file(local).toString().replaceAll('::', '%3A%3A');
     }
     final uri = Uri.tryParse(source);
     if (source.isEmpty ||
@@ -171,45 +180,28 @@ class GitRepository {
         'Choose a local path or a supported credential-free Git transport',
       );
     }
-    final executable = await _locate();
-    if (executable == null)
-      throw GitFailure(
-        'git.executable',
-        'Trusted Git executable is unavailable',
+    final runtime = BusyApiGitRuntime();
+    final process = shared.ProcessGitRunner(
+      executable: runtime.executable,
+      helperPath: runtime.helper,
+    );
+    final engine = shared.GitEngine(runner: _PrivateCloneRunner(process));
+    return _gitCall(cancellation, (token) async {
+      final version = await process.verify();
+      final outcome = await engine.create(
+        shared.CloneRepository(source, stage),
+        cancellation: token,
       );
-    await _runStatic(
-      executable,
-      p.dirname(stage),
-      [
-        '-c',
-        'core.hooksPath=/dev/null',
-        '-c',
-        'protocol.ext.allow=never',
-        'clone',
-        '--no-recurse-submodules',
-        '--',
-        source,
-        stage,
-      ],
-      isolatedConfiguration: true,
-      cancellation: cancellation,
-    );
-    final version = await _runStatic(
-      executable,
-      stage,
-      const ['--version'],
-      isolatedConfiguration: true,
-      cancellation: cancellation,
-    );
-    return (
-      version: version.out.trim(),
-      commit: await _head(
-        executable,
-        stage,
-        cancellation,
-        isolatedConfiguration: true,
-      ),
-    );
+      final repository = outcome.repository;
+      if (outcome.phase != shared.GitOperationPhase.completed ||
+          repository == null ||
+          !p.equals(repository.root, stage)) {
+        throw outcome.error ??
+            const shared.GitException(shared.GitErrorCode.unsafePath);
+      }
+      final snapshot = await engine.status(repository, cancellation: token);
+      return (version: 'git version $version', commit: snapshot.head?.value);
+    });
   }
 
   static Future<GitRepository?> discover(
@@ -218,28 +210,23 @@ class GitRepository {
     bool trusted = false,
     RunCancellation? cancellation,
   }) async {
-    executable ??= await _locate();
-    if (executable == null) return null;
-    final directory = FileSystemEntity.isDirectorySync(workspace)
-        ? p.absolute(workspace)
-        : p.dirname(p.absolute(workspace));
-    final root = await _runStatic(
-      executable,
-      directory,
-      const ['rev-parse', '--show-toplevel'],
-      readOnly: true,
-      allowFailure: true,
-      cancellation: cancellation,
+    final runtime = BusyApiGitRuntime(executable: executable);
+    executable = runtime.executable;
+    final runner = shared.ProcessGitRunner(
+      executable: executable,
+      helperPath: runtime.helper,
     );
-    if (root.exitCode != 0) return null;
-    final rootPath = p.normalize(root.out.trimRight());
-    final gitDir = await _required(
-      executable,
-      rootPath,
-      const ['rev-parse', '--git-dir'],
-      readOnly: true,
-      cancellation: cancellation,
+    GitRepository? adapter;
+    final engine = shared.GitEngine(
+      runner: runner,
+      authorize: (_) => adapter?.trusted ?? false,
     );
+    final repository = await _gitCall(
+      cancellation,
+      (token) => engine.discover(workspace, cancellation: token),
+    );
+    if (repository == null || repository.bare) return null;
+    final rootPath = repository.root;
     final commit = await _head(executable, rootPath, cancellation);
     final branchResult = await _runStatic(
       executable,
@@ -247,13 +234,6 @@ class GitRepository {
       const ['symbolic-ref', '--quiet', '--short', 'HEAD'],
       readOnly: true,
       allowFailure: true,
-      cancellation: cancellation,
-    );
-    final bare = await _required(
-      executable,
-      rootPath,
-      const ['rev-parse', '--is-bare-repository'],
-      readOnly: true,
       cancellation: cancellation,
     );
     String? progress;
@@ -275,31 +255,30 @@ class GitRepository {
         break;
       }
     }
-    return GitRepository._(
+    return adapter = GitRepository._(
       GitRepositoryInfo(
         root: rootPath,
-        gitDirectory: p.isAbsolute(gitDir.out.trim())
-            ? p.normalize(gitDir.out.trim())
-            : p.normalize(p.join(rootPath, gitDir.out.trim())),
+        gitDirectory: repository.gitDir,
         commit: commit,
         branch: branchResult.exitCode == 0
             ? branchResult.out.trimRight()
             : null,
         detached: branchResult.exitCode != 0,
-        bare: bare.out.trim() == 'true',
+        bare: repository.bare,
         inProgress: progress,
       ),
       executable,
       trusted,
+      repository,
+      engine,
     );
   }
 
   static Future<String?> _head(
     String executable,
     String root,
-    RunCancellation? cancellation, {
-    bool isolatedConfiguration = false,
-  }) async {
+    RunCancellation? cancellation,
+  ) async {
     final result = await _runStatic(
       executable,
       root,
@@ -307,7 +286,6 @@ class GitRepository {
       readOnly: true,
       allowFailure: true,
       cancellation: cancellation,
-      isolatedConfiguration: isolatedConfiguration,
     );
     if (result.exitCode == 0 &&
         RegExp(r'^[0-9a-f]{40,64}$').hasMatch(result.out.trim()))
@@ -320,7 +298,6 @@ class GitRepository {
         readOnly: true,
         allowFailure: true,
         cancellation: cancellation,
-        isolatedConfiguration: isolatedConfiguration,
       );
       if (symbolic.exitCode == 0 &&
           symbolic.out.trim().startsWith('refs/heads/')) {
@@ -331,7 +308,6 @@ class GitRepository {
           readOnly: true,
           allowFailure: true,
           cancellation: cancellation,
-          isolatedConfiguration: isolatedConfiguration,
         );
         if (ref.exitCode == 1)
           return null; // Exactly an absent symbolic branch.
@@ -344,146 +320,56 @@ class GitRepository {
     );
   }
 
-  static Future<String?> _locate() async {
-    final candidates = <String>[
-      if (Platform.environment['SNAP'] case final snap?) '$snap/usr/bin/git',
-      '/usr/bin/git',
-      '/bin/git',
-    ];
-    for (final candidate in candidates) {
-      if (await File(candidate).exists()) return candidate;
-    }
-    return null;
+  Future<GitStatus> status({RunCancellation? cancellation}) async {
+    final snapshot = await _snapshot(cancellation);
+    await onPhase?.call('status:captured');
+    return GitStatus(
+      commit: snapshot.head?.value,
+      branch: snapshot.branch,
+      upstream: snapshot.upstream,
+      ahead: snapshot.ahead,
+      behind: snapshot.behind,
+      changes: List.unmodifiable([
+        for (final change in snapshot.changes)
+          GitChange(
+            path: change.path.display,
+            originalPath: change.originalPath?.display,
+            index: change.index,
+            worktree: change.worktree,
+            untracked: change.untracked,
+            ignored: change.ignored,
+          ),
+      ]),
+    );
   }
 
-  Future<GitStatus> status({RunCancellation? cancellation}) async {
-    final result = await _command(
-      const [
-        'status',
-        '--porcelain=v2',
-        '-z',
-        '--branch',
-        '--untracked-files=all',
-      ],
-      readOnly: true,
-      cancellation: cancellation,
+  Future<shared.GitSnapshot> _snapshot(RunCancellation? cancellation) =>
+      _gitCall(
+        cancellation,
+        (token) => _engine.status(
+          _repository,
+          cancellation: token,
+          policy: trusted
+              ? shared.GitReadPolicy.authorized
+              : shared.GitReadPolicy.restricted,
+        ),
+      );
+
+  Future<shared.GitOutcome> _mutate(
+    shared.GitMutation request,
+    RunCancellation? cancellation,
+  ) => _gitCall(cancellation, (token) async {
+    final outcome = await _engine.mutate(
+      _repository,
+      request,
+      cancellation: token,
     );
-    await onPhase?.call('status:captured');
-    var commit = info.commit, ahead = 0, behind = 0;
-    String? branch = info.branch, upstream;
-    final fields = utf8
-        .decode(result.stdout, allowMalformed: false)
-        .split('\u0000');
-    final changes = <GitChange>[];
-    for (var index = 0; index < fields.length; index++) {
-      final field = fields[index];
-      if (field.isEmpty) continue;
-      if (field.startsWith('# ')) {
-        if (field.startsWith('# branch.oid ')) {
-          final value = field.substring(13);
-          commit = value == '(initial)' ? null : value;
-        }
-        if (field.startsWith('# branch.head ')) {
-          final value = field.substring(14);
-          branch = value == '(detached)' ? null : value;
-        }
-        if (field.startsWith('# branch.upstream ')) {
-          upstream = field.substring(18);
-        }
-        if (field.startsWith('# branch.ab ')) {
-          final match = RegExp(r'^# branch\.ab \+(\d+) -(\d+)$')
-              .firstMatch(field);
-          if (match != null) {
-            ahead = int.parse(match.group(1)!);
-            behind = int.parse(match.group(2)!);
-          }
-        }
-        continue;
-      }
-      if (field.startsWith('? ')) {
-        changes.add(
-          GitChange(
-            path: field.substring(2),
-            index: '?',
-            worktree: '?',
-            untracked: true,
-          ),
-        );
-      } else if (field.startsWith('! ')) {
-        changes.add(
-          GitChange(
-            path: field.substring(2),
-            index: '!',
-            worktree: '!',
-            ignored: true,
-          ),
-        );
-      } else if (field.startsWith('1 ')) {
-        final match = RegExp(
-          r'^1 ([^ ]{2}) (?:[^ ]+ ){6}(.*)$',
-          dotAll: true,
-        ).firstMatch(field);
-        if (match == null) {
-          throw GitFailure(
-            'git.protocol',
-            'Git returned malformed status data',
-          );
-        }
-        changes.add(
-          GitChange(
-            path: match.group(2)!,
-            index: match.group(1)![0],
-            worktree: match.group(1)![1],
-          ),
-        );
-      } else if (field.startsWith('2 ')) {
-        final match = RegExp(
-          r'^2 ([^ ]{2}) (?:[^ ]+ ){7}(.*)$',
-          dotAll: true,
-        ).firstMatch(field);
-        if (match == null || index + 1 >= fields.length) {
-          throw GitFailure(
-            'git.protocol',
-            'Git returned malformed rename status data',
-          );
-        }
-        changes.add(
-          GitChange(
-            path: match.group(2)!,
-            originalPath: fields[++index],
-            index: match.group(1)![0],
-            worktree: match.group(1)![1],
-          ),
-        );
-      } else if (field.startsWith('u ')) {
-        final match = RegExp(
-          r'^u ([^ ]{2}) (?:[^ ]+ ){8}(.*)$',
-          dotAll: true,
-        ).firstMatch(field);
-        if (match == null) {
-          throw GitFailure(
-            'git.protocol',
-            'Git returned malformed conflict status data',
-          );
-        }
-        changes.add(
-          GitChange(
-            path: match.group(2)!,
-            index: match.group(1)![0],
-            worktree: match.group(1)![1],
-          ),
-        );
-      }
+    if (!outcome.completed) {
+      throw outcome.error ??
+          const shared.GitException(shared.GitErrorCode.commandFailed);
     }
-    return GitStatus(
-      commit: commit,
-      branch: branch,
-      upstream: upstream,
-      ahead: ahead,
-      behind: behind,
-      changes: List.unmodifiable(changes),
-    );
-  }
+    return outcome;
+  });
 
   Future<String> diff({
     bool staged = false,
@@ -491,22 +377,28 @@ class GitRepository {
     RunCancellation? cancellation,
   }) async {
     for (final path in paths) _path(path);
-    final result = await _command(
-      [
-        '--literal-pathspecs',
-        'diff',
-        if (staged) '--cached',
-        '--no-ext-diff',
-        '--no-textconv',
-        '--no-color',
-        '--find-renames',
-        '--find-copies',
-        if (paths.isNotEmpty) ...['--', ...paths],
-      ],
-      readOnly: true,
-      cancellation: cancellation,
+    final head = staged
+        ? await _head(executable, info.root, cancellation)
+        : null;
+    final comparison = shared.GitDiffSpec(
+      staged
+          ? head == null
+                ? const shared.ContentVersion.absent()
+                : shared.ContentVersion(
+                    shared.ContentKind.commit,
+                    revision: shared.GitOid(head),
+                  )
+          : const shared.ContentVersion.index(),
+      staged
+          ? const shared.ContentVersion.index()
+          : const shared.ContentVersion.working(),
+      paths: paths.map(shared.RepoPath.text).toList(),
     );
-    return utf8.decode(result.stdout, allowMalformed: true);
+    final patch = await _gitCall(
+      cancellation,
+      (token) => _engine.patch(_repository, comparison, cancellation: token),
+    );
+    return utf8.decode(patch.bytes, allowMalformed: true);
   }
 
   Future<void> stageShown(
@@ -856,31 +748,29 @@ class GitRepository {
   Future<void> stagePaths(
     List<String> paths, {
     RunCancellation? cancellation,
-  }) async {
-    _requireTrust();
-    if (paths.isEmpty) return;
-    for (final path in paths) _path(path);
-    await _command([
-      '--literal-pathspecs',
-      'add',
-      '--',
-      ...paths,
-    ], cancellation: cancellation);
-  }
+  }) => _changeStage(paths, cancellation, unstage: false);
 
-  Future<void> unstage(
-    List<String> paths, {
-    RunCancellation? cancellation,
+  Future<void> unstage(List<String> paths, {RunCancellation? cancellation}) =>
+      _changeStage(paths, cancellation, unstage: true);
+
+  Future<void> _changeStage(
+    List<String> paths,
+    RunCancellation? cancellation, {
+    required bool unstage,
   }) async {
     _requireTrust();
     if (paths.isEmpty) return;
     for (final path in paths) _path(path);
-    final head = await _head(executable, info.root, cancellation);
-    await _command(
-      head == null
-          ? ['--literal-pathspecs', 'rm', '--cached', '--', ...paths]
-          : ['--literal-pathspecs', 'restore', '--staged', '--', ...paths],
-      cancellation: cancellation,
+    final snapshot = await _snapshot(cancellation);
+    await _mutate(
+      shared.StagePaths(
+        paths.map(shared.RepoPath.text).toList(),
+        unstage: unstage,
+        expectedHead: snapshot.head,
+        expectedIndex: snapshot.indexToken,
+        expectedSnapshot: snapshot.token,
+      ),
+      cancellation,
     );
   }
 
@@ -891,71 +781,85 @@ class GitRepository {
         message.contains('\u0000')) {
       throw GitFailure('git.commit.message', 'Enter a bounded commit message');
     }
-    await _command(['commit', '-m', message], cancellation: cancellation);
-    return resolveRevision('HEAD', cancellation: cancellation);
+    final snapshot = await _snapshot(cancellation);
+    final outcome = await _mutate(
+      shared.CommitIndex(
+        message,
+        expectedHead: snapshot.head,
+        expectedIndex: snapshot.indexToken,
+      ),
+      cancellation,
+    );
+    return outcome.createdCommit?.value ??
+        (throw GitFailure(
+          'git.protocol',
+          'Git did not return the created commit',
+        ));
   }
 
   Future<List<String>> branches({RunCancellation? cancellation}) async {
-    final result = await _command(
-      const ['for-each-ref', '--format=%(refname:short)', 'refs/heads'],
-      readOnly: true,
-      cancellation: cancellation,
+    final refs = await _gitCall(
+      cancellation,
+      (_) => _engine.references(_repository),
     );
-    return const LineSplitter()
-        .convert(utf8.decode(result.stdout, allowMalformed: false))
-        .where((value) => value.isNotEmpty)
-        .toList();
+    cancellation?.throwIfCancelled();
+    return [
+      for (final ref in refs)
+        if (ref.name.startsWith('refs/heads/')) ref.shortName,
+    ];
   }
 
   Future<void> createBranch(
     String name, {
     bool hasUnsavedBuffers = false,
     RunCancellation? cancellation,
-  }) async {
-    _requireTrust();
-    _branch(name);
-    await _protectCheckout(
-      hasUnsavedBuffers: hasUnsavedBuffers,
-      cancellation: cancellation,
-    );
-    await _command(['switch', '-c', name], cancellation: cancellation);
-  }
+  }) => _checkout(name, hasUnsavedBuffers, cancellation, create: true);
 
   Future<void> switchBranch(
     String name, {
     bool hasUnsavedBuffers = false,
     RunCancellation? cancellation,
+  }) => _checkout(name, hasUnsavedBuffers, cancellation, create: false);
+
+  Future<void> _checkout(
+    String name,
+    bool hasUnsavedBuffers,
+    RunCancellation? cancellation, {
+    required bool create,
   }) async {
     _requireTrust();
-    _branch(name);
-    await _protectCheckout(
-      hasUnsavedBuffers: hasUnsavedBuffers,
-      cancellation: cancellation,
+    final snapshot = await _checkoutSnapshot(hasUnsavedBuffers, cancellation);
+    await _mutate(
+      shared.BranchMutation(
+        create ? shared.BranchAction.create : shared.BranchAction.switchBranch,
+        name,
+        start: create ? snapshot.head : null,
+        switchAfterCreate: create,
+        expectedHead: snapshot.head,
+        expectedIndex: snapshot.indexToken,
+      ),
+      cancellation,
     );
-    await _command(['switch', name], cancellation: cancellation);
   }
 
-  Future<void> _protectCheckout({
-    bool hasUnsavedBuffers = false,
+  Future<shared.GitSnapshot> _checkoutSnapshot(
+    bool hasUnsavedBuffers,
     RunCancellation? cancellation,
-  }) async {
+  ) async {
     if (hasUnsavedBuffers) {
       throw GitFailure(
         'git.unsaved',
         'Save or discard editor buffers and request drafts before changing the checkout',
       );
     }
-    if (!(await status(cancellation: cancellation)).clean) {
+    final snapshot = await _snapshot(cancellation);
+    if (snapshot.changes.any((change) => !change.ignored)) {
       throw GitFailure(
         'git.dirty',
-        'Save, stage or discard working-tree changes before changing branches',
+        'Save, stage or discard working-tree changes before changing the checkout',
       );
     }
-    if (info.inProgress != null)
-      throw GitFailure(
-        'git.in-progress',
-        'Resolve the current ${info.inProgress} before changing branches',
-      );
+    return snapshot;
   }
 
   Future<List<GitCommit>> history({
@@ -967,45 +871,52 @@ class GitRepository {
         'git.history.limit',
         'History limit must be between 1 and 1000',
       );
-    if (await _head(executable, info.root, cancellation) == null)
-      return const [];
-    final result = await _command(
-      [
-        'log',
-        '-$limit',
-        '--date=iso-strict',
-        '--format=%x1e%H%x1f%P%x1f%an%x1f%ae%x1f%ad%x1f%s',
-      ],
-      readOnly: true,
-      cancellation: cancellation,
-    );
+    final tip = await _head(executable, info.root, cancellation);
+    if (tip == null) return const [];
     final commits = <GitCommit>[];
-    for (final record in result.out.split('\u001e')) {
-      if (record.trim().isEmpty) continue;
-      final fields = record.trimLeft().split('\u001f');
-      if (fields.length != 6)
-        throw GitFailure('git.protocol', 'Git returned malformed history data');
-      commits.add(
-        GitCommit(
-          id: fields[0],
-          parents: fields[1].isEmpty ? const [] : fields[1].split(' '),
-          author: fields[2],
-          email: fields[3],
-          timestamp: fields[4],
-          subject: fields[5].trimRight(),
+    String? anchor;
+    while (commits.length < limit) {
+      final remaining = limit - commits.length;
+      final page = await _gitCall(
+        cancellation,
+        (token) => _engine.history(
+          _repository,
+          filter: shared.HistoryFilter(reference: tip),
+          offset: commits.length,
+          limit: remaining > 300 ? 300 : remaining,
+          anchor: anchor,
+          cancellation: token,
         ),
       );
+      commits.addAll(
+        page.commits.map(
+          (commit) => GitCommit(
+            id: commit.oid.value,
+            parents: commit.parents.map((parent) => parent.value).toList(),
+            author: commit.author,
+            email: commit.email,
+            timestamp: commit.date.toIso8601String(),
+            subject: commit.subject,
+          ),
+        ),
+      );
+      anchor = page.anchor;
+      if (!page.hasMore) break;
     }
     return commits;
   }
 
   Future<void> fetch({String? remote, RunCancellation? cancellation}) async {
     _requireTrust();
-    if (remote != null) _remote(remote);
-    await _command(
-      ['fetch', if (remote != null) remote],
-      interactive: true,
-      cancellation: cancellation,
+    final snapshot = await _snapshot(cancellation);
+    final target = _remoteTarget(snapshot, remote: remote);
+    await _mutate(
+      shared.FetchRemote(
+        target.remote,
+        expectedHead: snapshot.head,
+        expectedIndex: snapshot.indexToken,
+      ),
+      cancellation,
     );
   }
 
@@ -1017,25 +928,17 @@ class GitRepository {
     RunCancellation? cancellation,
   }) async {
     _requireTrust();
-    if (remote != null) _remote(remote);
-    if (branch != null) _branch(branch);
-    await _protectCheckout(
-      hasUnsavedBuffers: hasUnsavedBuffers,
-      cancellation: cancellation,
-    );
-    await _command(
-      [
-        'pull',
-        switch (strategy) {
-          GitPullStrategy.fastForwardOnly => '--ff-only',
-          GitPullStrategy.merge => '--no-rebase',
-          GitPullStrategy.rebase => '--rebase',
-        },
-        if (remote != null) remote,
-        if (branch != null) branch,
-      ],
-      interactive: true,
-      cancellation: cancellation,
+    final snapshot = await _checkoutSnapshot(hasUnsavedBuffers, cancellation);
+    final target = _remoteTarget(snapshot, remote: remote, branch: branch);
+    await _mutate(
+      shared.PullRemote(
+        target.remote,
+        target.branch ?? (throw GitFailure('git.branch', 'Choose a branch')),
+        shared.PullStrategy.values.byName(strategy.name),
+        expectedHead: snapshot.head,
+        expectedIndex: snapshot.indexToken,
+      ),
+      cancellation,
     );
   }
 
@@ -1045,12 +948,50 @@ class GitRepository {
     RunCancellation? cancellation,
   }) async {
     _requireTrust();
-    if (remote != null) _remote(remote);
-    if (branch != null) _branch(branch);
-    await _command(
-      ['push', if (remote != null) remote, if (branch != null) branch],
-      interactive: true,
-      cancellation: cancellation,
+    final snapshot = await _snapshot(cancellation);
+    final target = _remoteTarget(snapshot, remote: remote, branch: branch);
+    final destination =
+        target.branch ?? (throw GitFailure('git.branch', 'Choose a branch'));
+    final review = await _gitCall(
+      cancellation,
+      (token) => _engine.inspect(
+        _repository,
+        shared.GitInspection(
+          shared.GitInspectionKind.pushReview,
+          remote: target.remote,
+          destination: 'refs/heads/$destination',
+          revision: snapshot.head,
+        ),
+        cancellation: token,
+      ),
+    );
+    await _mutate(
+      shared.PushReviewed(
+        review['token'] as String,
+        expectedHead: snapshot.head,
+        expectedIndex: snapshot.indexToken,
+      ),
+      cancellation,
+    );
+  }
+
+  ({String remote, String? branch}) _remoteTarget(
+    shared.GitSnapshot snapshot, {
+    String? remote,
+    String? branch,
+  }) {
+    final upstream = snapshot.upstream;
+    final slash = upstream?.indexOf('/') ?? -1;
+    final trackingRemote = slash > 0 ? upstream!.substring(0, slash) : null;
+    final trackingBranch = slash > 0 ? upstream!.substring(slash + 1) : null;
+    return (
+      remote: remote ?? trackingRemote ?? 'origin',
+      branch:
+          branch ??
+          (remote == null || remote == trackingRemote
+              ? trackingBranch
+              : null) ??
+          snapshot.branch,
     );
   }
 
@@ -1070,7 +1011,7 @@ class GitRepository {
       );
     }
     final result = await _command(
-      ['rev-parse', '--verify', '$revision^{commit}'],
+      ['rev-parse', '--verify', '--end-of-options', '$revision^{commit}'],
       readOnly: true,
       cancellation: cancellation,
     );
@@ -1399,27 +1340,9 @@ class GitRepository {
     return value;
   }
 
-  static void _branch(String value) {
-    if (value.isEmpty ||
-        value.length > 1024 ||
-        value.startsWith('-') ||
-        value.contains('\u0000') ||
-        value.contains('..'))
-      throw GitFailure('git.branch', 'Choose a bounded branch name');
-  }
-
-  static void _remote(String value) {
-    if (value.isEmpty ||
-        value.length > 1024 ||
-        value.startsWith('-') ||
-        value.contains('\u0000'))
-      throw GitFailure('git.remote', 'Choose a configured remote name');
-  }
-
   Future<_GitResult> _command(
     List<String> arguments, {
     bool readOnly = false,
-    bool interactive = false,
     bool allowFailure = false,
     RunCancellation? cancellation,
     String? indexFile,
@@ -1430,192 +1353,140 @@ class GitRepository {
     info.root,
     arguments,
     readOnly: readOnly,
-    interactive: interactive,
     allowFailure: allowFailure,
     cancellation: cancellation,
     indexFile: indexFile,
     objectDirectory: objectDirectory,
     input: input,
   );
-  static Future<_GitResult> _required(
-    String executable,
-    String directory,
-    List<String> args, {
-    required bool readOnly,
-    RunCancellation? cancellation,
-  }) => _runStatic(
-    executable,
-    directory,
-    args,
-    readOnly: readOnly,
-    cancellation: cancellation,
-  );
-
   static Future<_GitResult> _runStatic(
     String executable,
     String directory,
     List<String> arguments, {
     bool readOnly = false,
-    bool interactive = false,
     bool allowFailure = false,
     RunCancellation? cancellation,
-    bool isolatedConfiguration = false,
     String? indexFile,
     String? objectDirectory,
     Uint8List? input,
   }) async {
-    cancellation?.throwIfCancelled();
-    final prefix = <String>[
-      if (readOnly) ...[
-        '--no-optional-locks',
-        '-c',
-        'core.fsmonitor=false',
-        '-c',
-        'core.untrackedCache=false',
-      ],
-    ];
-    final snap = Platform.environment['SNAP'],
-        setsid = snap != null && File('$snap/usr/bin/setsid').existsSync()
-            ? '$snap/usr/bin/setsid'
-            : '/usr/bin/setsid';
-    final grouped = Platform.isLinux && File(setsid).existsSync();
-    final environment = <String, String>{
-      for (final entry in Platform.environment.entries)
-        if (!entry.key.startsWith('GIT_') &&
-            (!isolatedConfiguration ||
-                const {'HOME', 'SSH_AUTH_SOCK'}.contains(entry.key) ||
-                snap != null &&
-                    const {
-                      'LD_LIBRARY_PATH',
-                      'SSL_CERT_FILE',
-                      'SSL_CERT_DIR',
-                    }.contains(entry.key)))
-          entry.key: entry.value,
-      if (isolatedConfiguration)
-        'PATH': snap == null ? '/usr/bin:/bin' : '$snap/usr/bin:/usr/bin:/bin',
-      'GIT_PAGER': 'cat',
-      'LC_ALL': 'C.UTF-8',
-      if (indexFile != null) 'GIT_INDEX_FILE': indexFile,
-      if (objectDirectory != null) 'GIT_OBJECT_DIRECTORY': objectDirectory,
-      if (!interactive) 'GIT_TERMINAL_PROMPT': '0',
-      if (isolatedConfiguration) ...{
-        'GIT_CONFIG_NOSYSTEM': '1',
-        'GIT_CONFIG_GLOBAL': '/dev/null',
-      },
-      if (snap != null) ...{
-        'GIT_EXEC_PATH': '$snap/usr/lib/git-core',
-        'GIT_TEMPLATE_DIR': '$snap/usr/share/git-core/templates',
-        'GIT_SSH': '$snap/usr/bin/ssh',
-      },
-    };
-    final process = await Process.start(
-      grouped ? setsid : executable,
-      grouped
-          ? ['--wait', '--', executable, ...prefix, ...arguments]
-          : [...prefix, ...arguments],
-      workingDirectory: directory,
-      environment: environment,
-      includeParentEnvironment: false,
-      runInShell: false,
+    final runtime = BusyApiGitRuntime(executable: executable);
+    final runner = shared.ProcessGitRunner(
+      executable: runtime.executable,
+      helperPath: runtime.helper,
     );
-    final output = BytesBuilder(copy: false),
-        errors = BytesBuilder(copy: false);
-    var total = 0, limited = false;
-    Future<void> collect(
-      Stream<List<int>> stream,
-      BytesBuilder destination,
-    ) async {
-      await for (final chunk in stream) {
-        if (limited) continue;
-        final remaining = gitOutputLimitBytes - total;
-        if (chunk.length > remaining) {
-          if (remaining > 0) destination.add(chunk.sublist(0, remaining));
-          limited = true;
-          _terminate(process, grouped);
-          continue;
-        }
-        destination.add(chunk);
-        total += chunk.length;
-      }
-    }
-
-    final out = collect(process.stdout, output),
-        err = collect(process.stderr, errors);
-    if (input != null) process.stdin.add(input);
-    await process.stdin.close();
-    final cancelled = cancellation?.whenCancelled.then((_) {
-      _terminate(process, grouped);
-      return -1;
-    });
-    final code =
-        await Future.any<int>([
-          process.exitCode,
-          if (cancelled != null) cancelled,
-        ]).timeout(
-          const Duration(minutes: 2),
-          onTimeout: () {
-            _terminate(process, grouped);
-            return -2;
+    final result = await _gitCall(
+      cancellation,
+      (token) => runner.run(
+        [
+          if (readOnly) ...[
+            '--no-optional-locks',
+            '-c',
+            'core.fsmonitor=false',
+            '-c',
+            'core.untrackedCache=false',
+          ],
+          ...arguments,
+        ],
+        cwd: directory,
+        input: input,
+        cancellation: token,
+        deadline: const Duration(minutes: 2),
+        environment: {
+          // Historical objects describe the selected commit, without local
+          // replacements or on-demand fetches from a promisor remote.
+          if (readOnly) ...{
+            'GIT_NO_REPLACE_OBJECTS': '1',
+            'GIT_NO_LAZY_FETCH': '1',
           },
-        );
-    await Future.wait([out, err]);
-    if (cancellation?.cancelled == true)
-      throw GitFailure('cancelled', 'Git operation was cancelled');
-    if (code == -2)
-      throw GitFailure(
-        'git.timeout',
-        'Git command exceeded two minutes',
-        command: arguments.first,
-      );
-    if (limited)
-      throw GitFailure(
-        'git.output.limit',
-        'Git output exceeded 32 MiB',
-        command: arguments.first,
-      );
-    final result = _GitResult(code, output.takeBytes(), errors.takeBytes());
-    if (code != 0 && !allowFailure)
+          if (indexFile != null) 'GIT_INDEX_FILE': indexFile,
+          if (objectDirectory != null) 'GIT_OBJECT_DIRECTORY': objectDirectory,
+        },
+      ),
+    );
+    if (!result.success && !allowFailure) {
       throw GitFailure(
         'git.command',
-        'Git ${arguments.first} failed: ${_boundedError(result.err)}',
+        'Git ${arguments.first} failed: ${result.diagnostic}',
         command: arguments.first,
-        exitCode: code,
-      );
-    return result;
-  }
-
-  static void _terminate(Process process, bool group) {
-    if (group) {
-      Process.killPid(-process.pid, ProcessSignal.sigterm);
-      Future<void>.delayed(
-        const Duration(milliseconds: 250),
-        () => Process.killPid(-process.pid, ProcessSignal.sigkill),
-      );
-    } else {
-      process.kill(ProcessSignal.sigterm);
-      Future<void>.delayed(
-        const Duration(milliseconds: 250),
-        () => process.kill(ProcessSignal.sigkill),
+        exitCode: result.exitCode,
       );
     }
+    return _GitResult(result.exitCode, result.stdout, result.stderr);
   }
+}
 
-  static String _boundedError(String value) {
-    final clean = value
-        .replaceAllMapped(
-          RegExp(r'([A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]+@'),
-          (match) => '${match.group(1)}[redacted]@',
-        )
-        .replaceAll(
-          RegExp(
-            r'(authorization:|password|token|secret)[^\r\n]*',
-            caseSensitive: false,
-          ),
-          '[redacted]',
-        )
-        .trim();
-    return clean.length <= 2000 ? clean : '${clean.substring(0, 2000)}…';
+Future<T> _gitCall<T>(
+  RunCancellation? cancellation,
+  Future<T> Function(shared.GitCancellation) operation,
+) async {
+  final token = shared.GitCancellation();
+  final stopListening = cancellation?.listen(token.cancel);
+  try {
+    token.check();
+    return await operation(token);
+  } on shared.GitException catch (error) {
+    final code = switch (error.code) {
+      shared.GitErrorCode.cancelled => 'cancelled',
+      shared.GitErrorCode.deadline => 'git.timeout',
+      shared.GitErrorCode.outputLimit => 'git.output.limit',
+      shared.GitErrorCode.trustRequired => 'git.trust',
+      _ => 'git.command',
+    };
+    throw GitFailure(
+      code,
+      error.diagnostic.isEmpty
+          ? 'Git operation failed: ${error.code.name}'
+          : error.diagnostic,
+      command: error.command.isEmpty ? null : error.command,
+      exitCode: error.exitCode,
+    );
+  } finally {
+    stopListening?.call();
   }
+}
+
+/// Imports use BusyAPI's private stage and ignore user/system Git
+/// configuration. The engine still owns validation, cloning and cancellation.
+class _PrivateCloneRunner implements shared.GitRunner {
+  const _PrivateCloneRunner(this.process);
+  final shared.ProcessGitRunner process;
+
+  @override
+  Future<shared.GitRunResult> run(
+    List<String> arguments, {
+    required String cwd,
+    List<int>? input,
+    shared.GitCancellation? cancellation,
+    Duration? deadline,
+    void Function(List<int>)? onStdout,
+    void Function(String)? onProgress,
+    String Function(String)? redactDiagnostic,
+    Map<String, String> environment = const {},
+    Map<int, List<int>> byteArguments = const {},
+    int? maximumBytes,
+  }) => process.run(
+    arguments,
+    cwd: cwd,
+    input: input,
+    cancellation: cancellation,
+    deadline: deadline,
+    onStdout: onStdout,
+    onProgress: onProgress,
+    redactDiagnostic: redactDiagnostic,
+    environment: {
+      ...environment,
+      'GIT_CONFIG_NOSYSTEM': '1',
+      'GIT_CONFIG_GLOBAL': '/dev/null',
+      'GIT_CONFIG_COUNT': '2',
+      'GIT_CONFIG_KEY_0': 'core.hooksPath',
+      'GIT_CONFIG_VALUE_0': '/dev/null',
+      'GIT_CONFIG_KEY_1': 'protocol.ext.allow',
+      'GIT_CONFIG_VALUE_1': 'never',
+    },
+    byteArguments: byteArguments,
+    maximumBytes: maximumBytes,
+  );
 }
 
 class GitHistoricalSnapshot {
