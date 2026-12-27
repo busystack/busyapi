@@ -114,8 +114,8 @@ For `diff`, code `1` means the chosen failure threshold was met; for `test`, it 
 ### Requirements
 
 - **Flutter 3.50.1 / Dart 3.14.0**, **Node 24.15.0** (complete matching distribution, including npm), and **Python 3.11+**.
-- GTK 3, libhandy, libsecret, and GTK3-compatible **WebKitGTK 4.1**, plus `clang`, `cmake`, `ninja-build`, and `pkg-config`.
-- On distributions using Debian-style development packages: `libgtk-3-dev`, `libhandy-1-dev`, `libwebkit2gtk-4.1-dev`, and `libsecret-1-dev`.
+- GTK 3, libhandy, libsecret, and GTK3-compatible **WebKitGTK 4.1**, plus `clang`, CMake 3.24 or newer, `ninja-build`, `make`, and `pkg-config`.
+- On distributions using Debian-style development packages: `libgtk-3-dev`, `libhandy-1-dev`, `libwebkit2gtk-4.1-dev`, and `libsecret-1-dev`. The bundled Git build also uses `libcurl4-openssl-dev`, `libssl-dev`, `libexpat1-dev`, and `zlib1g-dev`.
 - The official, unmodified Flutter SDK at the pinned revision. Linux builds use its mode-matched engine and bundled Dart SDK.
 
 Set `BUSYAPI_FLUTTER` to the pinned Flutter SDK and `BUSYAPI_NODE` to the verified Node executable from its matching distribution. Dependency and tool preparation is explicit; BusyAPI does not install npm packages or download executable tools at application runtime.
@@ -141,6 +141,7 @@ Prepare locked dependencies explicitly:
 
 ```sh
 flutter pub get --enforce-lockfile
+(cd packages/busyapi_core && dart pub get --enforce-lockfile)
 tools/build_engine.sh prepare
 tools/build_documentation_assets.sh prepare
 # Explicitly provision the browser used only by renderer qualification:
