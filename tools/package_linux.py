@@ -1,6 +1,7 @@
 """Bundle non-glibc shared dependencies. Never modifies a system installation."""
 import argparse, pathlib, os, json, hashlib
 from native_distribution import assemble as assemble_native_distribution
+from native_distribution import verify_desktop_runpath
 from verify_font_assets import verify as verify_font_assets
 from verify_application_assets import verify as verify_application_assets
 from verify_documentation_runtime import verify as verify_documentation_runtime
@@ -51,6 +52,7 @@ verify_m3_assets(bundle)
 verify_generator(bundle/'libexec/busyapi/generator')
 verify_flutter_sdk(bundle)
 verify_git_runtime(bundle)
+verify_desktop_runpath(bundle)
 # A profile/debug build can leave its kernel asset in shared native staging.
 # The shipped AOT application reads libapp.so; do not package an old kernel.
 if (bundle/'lib/libapp.so').is_file():

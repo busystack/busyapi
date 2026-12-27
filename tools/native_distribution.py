@@ -57,6 +57,13 @@ def dynamic(path: Path) -> dict:
     return fields
 
 
+def verify_desktop_runpath(bundle: Path) -> None:
+    fields = dynamic(bundle / 'busyapi-desktop')
+    search_paths = fields.get('rpath', []) + fields.get('runpath', [])
+    if search_paths != ['$ORIGIN/lib']:
+        raise RuntimeError('The installed desktop must load libraries from its relative lib directory')
+
+
 def resolved_libraries(output: str) -> dict[str, Path]:
     result = {}
     for line in output.splitlines():

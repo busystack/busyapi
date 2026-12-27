@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from tools.native_distribution import (assemble, cached_libraries, collect, common_licences, licence_fields,
-                                       original_library, package_owners, resolved_libraries)
+                                       original_library, package_owners, resolved_libraries, verify_desktop_runpath)
 
 ROOT = Path(__file__).resolve().parent.parent
 BUNDLE = Path(os.environ.get('BUSYAPI_TEST_BUNDLE',
@@ -17,6 +17,16 @@ BUNDLE = Path(os.environ.get('BUSYAPI_TEST_BUNDLE',
 
 
 class NativeDistribution(unittest.TestCase):
+    def test_desktop_runpath_requires_only_its_installed_lib_directory(self):
+        with patch('tools.native_distribution.dynamic', return_value={'runpath': ['$ORIGIN/lib']}):
+            verify_desktop_runpath(BUNDLE)
+        for search_path in ['/private/build/plugins', '$ORIGIN/lib:/private/build/plugins', '$ORIGIN/lib:']:
+            with self.subTest(search_path=search_path), patch(
+                'tools.native_distribution.dynamic', return_value={'runpath': [search_path]}
+            ):
+                with self.assertRaisesRegex(RuntimeError, 'relative lib directory'):
+                    verify_desktop_runpath(BUNDLE)
+
     def test_original_system_library_attribution_requires_unique_bytes_not_only_a_soname(self):
         with tempfile.TemporaryDirectory(prefix='busyapi-native-original-') as temporary:
             root = Path(temporary)

@@ -66,6 +66,7 @@ def verify(prime, *, packaged=False, application_assets=False):
             raise RuntimeError('Unexpected packaged configure handoff')
     verify_desktop(prime, packaged=packaged)
     if application_assets:
+        from tools.native_distribution import verify_desktop_runpath
         from tools.verify_m3_assets import verify as verify_m3_assets
         verify_m3_assets(prime)
         from tools.prepare_generator import verify as verify_generator
@@ -74,6 +75,7 @@ def verify(prime, *, packaged=False, application_assets=False):
         verify_flutter_sdk(prime)
         from tools.verify_git_runtime import verify as verify_git_runtime
         verify_git_runtime(prime)
+        verify_desktop_runpath(prime)
 
 
 if __name__ == '__main__':
