@@ -37,7 +37,7 @@ class DartAssetTests(unittest.TestCase):
         inventory = json.loads((output / 'dependencies.json').read_text())
         self.assertEqual(inventory['scope'], 'headless-core-production-closure')
         self.assertEqual({record['name'] for record in inventory['packages']}, {
-            'args', 'collection', 'crypto', 'ffi', 'markdown', 'meta', 'path',
+            'args', 'busystack_git', 'collection', 'crypto', 'ffi', 'markdown', 'meta', 'path',
             'source_span', 'string_scanner', 'term_glyph', 'typed_data', 'yaml'})
         self.assertEqual(hashlib.sha256((output/'DART-LICENSE').read_bytes()).hexdigest(),
                          inventory['sdkNoticeSha256'])
@@ -51,7 +51,7 @@ class DartAssetTests(unittest.TestCase):
         self.assertIn('Copyright © WHATWG', (output/'datasets/WHATWG-HTML-ENTITIES-LICENSE').read_text())
         self.assertIn('Kirill Simonov', (output/'yaml/LICENSE').read_text())
         runtime=inventory['runtime']
-        self.assertEqual(runtime['sdkRevision'],'b530c21f7de367b94fb04787bfed9d8e989d75e8')
+        self.assertEqual(runtime['sdkRevision'],'fa8c1270c374c1346931583a17c3b7f278d3822d')
         self.assertEqual(len(runtime['components']),10)
         self.assertEqual(json.loads((output/'runtime/dependencies.json').read_bytes()),runtime)
         for component in runtime['components']:
